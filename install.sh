@@ -19,13 +19,20 @@ if [[ -f "$PAGEHUB_SOURCE/offline.env" ]]; then
 fi
 if [[ -n "$config_file" ]]; then
   source "$PAGEHUB_SOURCE/scripts/bootstrap-config.sh"
-  [[ ! -L /etc/pagehub && ! -L /etc/pagehub/pagehub.yaml ]] || die '声明式配置目录和文件须为普通路径'
-  install -d -m 0700 /etc/pagehub
-  if [[ "$config_file" != /etc/pagehub/pagehub.yaml ]]; then install -m 0600 "$config_file" /etc/pagehub/pagehub.yaml; fi
-  chown root:root /etc/pagehub /etc/pagehub/pagehub.yaml
-  chmod 0600 /etc/pagehub/pagehub.yaml
 fi
 platform_lock
+if [[ -n "$config_file" ]]; then
+  [[ ! -L /etc/pagehub && ! -L /etc/pagehub/pagehub.yaml ]] || die '声明式配置目录和文件须为普通路径'
+  install -d -m 0700 -o root -g root /etc/pagehub
+  if [[ -f /etc/pagehub/pagehub.yaml ]]; then
+    # 已有配置由 Runner 在审批并成功应用候选配置后原子替换。
+    chown root:root /etc/pagehub/pagehub.yaml
+    chmod 0600 /etc/pagehub/pagehub.yaml
+  elif [[ ! -f "$PAGEHUB_ROOT/state/install-state.json" ]]; then
+    # 首装保留配置，便于日记初始化中断后用 pagehub apply 继续。
+    install -m 0600 -o root -g root "$config_file" /etc/pagehub/pagehub.yaml
+  fi
+fi
 if [[ -f "$PAGEHUB_ROOT/state/install-state.json" ]]; then
   log '检测到已安装平台，保留配置与凭据并执行恢复'
   if [[ -n "$config_file" ]]; then
@@ -34,12 +41,18 @@ if [[ -f "$PAGEHUB_ROOT/state/install-state.json" ]]; then
     source "$PAGEHUB_ROOT/config/pagehub.env"
     set +a
     runner desired validate -c "$config_file"
-    if ! grep -q '^PAGEHUB_CONFIG_FILE=' "$PAGEHUB_ROOT/config/pagehub.env"; then printf 'PAGEHUB_CONFIG_FILE=/etc/pagehub/pagehub.yaml\n' >> "$PAGEHUB_ROOT/config/pagehub.env"; fi
     export PAGEHUB_CONFIG_FILE=/etc/pagehub/pagehub.yaml
   fi
   bash "$PAGEHUB_ROOT/current/scripts/start-services.sh"
   flock -u 9
-  if [[ -n "$config_file" ]]; then runner desired apply -c "$config_file" "${apply_options[@]}"; fi
+  if [[ -n "$config_file" ]]; then
+    runner desired apply -c "$config_file" "${apply_options[@]}"
+    flock 9
+    if ! grep -q '^PAGEHUB_CONFIG_FILE=' "$PAGEHUB_ROOT/config/pagehub.env"; then
+      printf 'PAGEHUB_CONFIG_FILE=/etc/pagehub/pagehub.yaml\n' >> "$PAGEHUB_ROOT/config/pagehub.env"
+      systemctl restart pagehub-runner.service
+    fi
+  fi
   exit 0
 fi
 bash "$PAGEHUB_SOURCE/scripts/preflight.sh"

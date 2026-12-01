@@ -27,6 +27,14 @@ jobs:
           CGO_ENABLED=0 go build -o ../bin/pagehub-runner ./cmd/runner
           CGO_ENABLED=0 go build -o ../bin/pagehub-manager ./cmd/manager
           CGO_ENABLED=0 go build -o ../bin/pagehub-social ./cmd/social
+      - uses: actions/checkout@v4
+        with:
+          repository: double-cloth-studio/travel-diary
+          ref: ddd2feddbf913d367d90c5652dec55409db8e56f
+          path: tmp/travel-diary
+          persist-credentials: false
+      - name: 构建联调用的日记镜像
+        run: docker build --build-arg "VCS_REF=$(git -C tmp/travel-diary rev-parse HEAD)" -t travel-diary:integration tmp/travel-diary
       - run: |
           bash scripts/package-release.sh source
           mkdir -p /tmp/pagehub-release
@@ -38,4 +46,8 @@ jobs:
           docker build -t pagehub-test-tools -f tests/integration/Dockerfile .
           docker volume create pagehub-test-runtime
           root=$(docker volume inspect pagehub-test-runtime --format '{{.Mountpoint}}')
-          docker run --rm --network host -e PAGEHUB_ROOT="$root" -e PAGEHUB_GATEWAY_PORT=18080 -v /var/run/docker.sock:/var/run/docker.sock -v "$root:$root" -v /run/pagehub-public:/run/pagehub-public -v /run/pagehub-social:/run/pagehub-social -v /tmp/pagehub-release:/workspace:ro pagehub-test-tools /workspace/tests/integration/run.sh
+          docker run --rm --network host -e PAGEHUB_ROOT="$root" -e PAGEHUB_GATEWAY_PORT=18080 \
+            -e PAGEHUB_TEST_DIARY_IMAGE=travel-diary:integration -e PAGEHUB_TEST_DIARY_SOURCE=/diary \
+            -v "$PWD/tmp/travel-diary:/diary:ro" -v /var/run/docker.sock:/var/run/docker.sock \
+            -v "$root:$root" -v /run/pagehub-public:/run/pagehub-public -v /run/pagehub-social:/run/pagehub-social \
+            -v /tmp/pagehub-release:/workspace:ro pagehub-test-tools /workspace/tests/integration/run.sh

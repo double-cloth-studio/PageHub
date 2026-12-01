@@ -193,7 +193,7 @@ func (s Service) applyApp(ctx context.Context, app desired.App, origin string, c
 			}
 		} else {
 			if candidate.BackupReceipt, err = s.backupLocked(ctx, *old, false); err != nil {
-				return fmt.Errorf("升级前原生备份失败，应用保持维护状态: %w", err)
+				return fmt.Errorf("升级前原生备份失败，未切换日记版本: %w", err)
 			}
 		}
 	}
@@ -239,7 +239,7 @@ func (s Service) switchRelease(ctx context.Context, candidate registry.Record, o
 			if old != nil && old.Managed != nil && candidate.Managed.Image != old.Managed.Image {
 				restoreErr := stopErr
 				if restoreErr == nil {
-					restoreErr = s.VerifyBackup(recovery, old.Manifest.ID, candidate.BackupReceipt)
+					restoreErr = s.verifyBackupFor(recovery, *old, candidate.BackupReceipt)
 				}
 				if restoreErr == nil {
 					restoreErr = s.native(recovery, *old, candidate.BackupReceipt, "restore", "/var/lib/travel-diary", "/backups/data", fmt.Sprintf("/backups/pre-recovery-%d", time.Now().UnixNano()), "--confirm")
@@ -256,6 +256,10 @@ func (s Service) switchRelease(ctx context.Context, candidate registry.Record, o
 			}
 			if old != nil && !old.Disabled {
 				err = errors.Join(err, stopErr, s.Legacy.Adapter.Start(recovery, *old))
+			} else if old != nil && old.Managed != nil && old.Managed.SourceUnknown && stopErr == nil {
+				// 接管前已停止的原容器也须切回原镜像，并保持停止。
+				_, createErr := s.Legacy.Adapter.Docker.Compose(recovery, *old, "create", "--no-build", "--pull", "never", "app")
+				err = errors.Join(err, createErr)
 			} else {
 				err = errors.Join(err, stopErr)
 			}

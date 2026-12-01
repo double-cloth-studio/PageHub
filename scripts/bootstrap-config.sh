@@ -6,6 +6,11 @@ command -v docker >/dev/null || bash "$PAGEHUB_SOURCE/scripts/setup-docker.sh"
 docker info >/dev/null
 bootstrap_dir="$(mktemp -d)"
 trap 'rm -rf -- "$bootstrap_dir"' EXIT
+if [[ "$config_file" != /etc/pagehub/pagehub.yaml ]]; then
+  # 解析、审批和保存都使用同一份副本，部署期间编辑源文件不会改变已审内容。
+  install -m 0400 "$config_file" "$bootstrap_dir/candidate.yaml"
+  config_file="$bootstrap_dir/candidate.yaml"
+fi
 if [[ "$PAGEHUB_OFFLINE" == true ]]; then
   bootstrap_runner="$PAGEHUB_SOURCE/bin/pagehub-runner"
   [[ -x "$bootstrap_runner" ]] || die '离线包缺少 pagehub-runner'

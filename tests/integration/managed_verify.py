@@ -48,7 +48,7 @@ def run(*args, expected=True, input=None):
         raise AssertionError(result.stderr)
     if not expected and result.returncode == 0:
         raise AssertionError("操作应失败")
-    return result.stdout
+    return result.stdout if expected else result.stderr
 
 
 def docker(*args):
@@ -60,6 +60,14 @@ def status_code(path):
         return urllib.request.urlopen(origin + path, timeout=5).status
     except urllib.error.HTTPError as error:
         return error.code
+
+
+def wait_diary_ready():
+    for _ in range(30):
+        if status_code("/managed-diary/readyz") == 200:
+            return
+        time.sleep(1)
+    raise AssertionError("日记公开入口未恢复")
 
 
 for commit, text in [("a" * 40, "managed-v1"), ("b" * 40, "managed-v2")]:
@@ -117,15 +125,19 @@ image = os.environ.get("PAGEHUB_TEST_DIARY_IMAGE")
 if image:
     source = fixture / ("c" * 40)
     source.mkdir()
-    (source / "Dockerfile").write_text("FROM " + image + "\n")
+    dockerfile = f'FROM {image}\nARG VCS_REF\nLABEL org.opencontainers.image.revision="$VCS_REF"\n'
+    (source / "Dockerfile").write_text(dockerfile)
     (source / "compose.yaml").write_text(json.dumps({
         "services": {"app": {"build": ".", "image": "${TRAVEL_IMAGE}", "init": True,
                              "environment": {"TRAVEL_LOCAL": "false", "TRAVEL_PORT": "9000", "TRAVEL_MAX_PORT_RETRIES": "1", "SITE_DOMAIN": "${SITE_DOMAIN}", "SITE_SCHEME": "${SITE_SCHEME}", "TRAVEL_PUBLIC_ORIGIN": "${TRAVEL_PUBLIC_ORIGIN}", "TRAVEL_BASE_PATH": "${TRAVEL_BASE_PATH}", "TRAVEL_WRITE_MODE": "${TRAVEL_WRITE_MODE}"},
                              "volumes": ["runtime:/var/lib/travel-diary"], "expose": ["9000"]}},
         "volumes": {"runtime": {}}
     }))
-    (source / "compose.build.yaml").write_text('{"services":{"app":{"build":"."}}}')
+    (source / "compose.build.yaml").write_text('{"services":{"app":{"build":{"context":".","args":{"VCS_REF":"${VCS_REF:-unknown}"}}}}}')
     (source / "compose.portal.yaml").write_text(json.dumps({"services": {"app": {"networks": {"default": {}, "portal": {"aliases": ["${TRAVEL_PORTAL_ALIAS}"]}}}}, "networks": {"portal": {"external": True, "name": "${TRAVEL_PORTAL_NETWORK}"}}}))
+    if diary_source := os.environ.get("PAGEHUB_TEST_DIARY_SOURCE"):
+        for name in ("compose.yaml", "compose.build.yaml", "compose.portal.yaml"):
+            shutil.copyfile(Path(diary_source, name), source / name)
     docker("volume", "create", "travel-managed-test_runtime")
     code = 'const a=require("/opt/travel-diary/js/auth.js"),crypto=require("node:crypto");require("/opt/travel-diary/js/server.js").ensureDataStructure("/var/lib/travel-diary").then(async()=>{let config;for(let i=0;i<10&&!config;i++){try{config=await a.createAuthConfig(Array.from(crypto.randomBytes(a.PASSWORD_LENGTH),n=>n%10).join(""))}catch{}}if(!config)throw Error("test auth initialization failed");await a.writeAuthConfig("/var/lib/travel-diary",config)}).catch(e=>{console.error(e.message);process.exit(1)})'
     docker("run", "--rm", "-v", "travel-managed-test_runtime:/var/lib/travel-diary", image, "node", "-e", code)
@@ -133,6 +145,20 @@ if image:
     apply()
     diary = record("managed-diary")
     assert diary["project"] == "travel-managed-test"
+    revision_format = '{{index .Config.Labels "org.opencontainers.image.revision"}}'
+    assert docker("image", "inspect", diary["managed"]["image"], "--format", revision_format) == diary["managed"]["commit"]
+    assert status_code("/managed-diary/readyz") == 200
+    with urllib.request.urlopen(origin + "/managed-diary/data/travel_data.json") as response:
+        assert json.load(response) == []
+    # 来源标签错误时在停写前拒绝候选版本。
+    mismatch = fixture / ("f" * 40)
+    shutil.copytree(source, mismatch)
+    (mismatch / "Dockerfile").write_text(dockerfile + 'LABEL org.opencontainers.image.revision="unknown"\n')
+    state.write_text(json.dumps({"static": "b" * 40, "diary": "f" * 40}))
+    review = json.loads(run("desired", "update", "managed-diary", "--check"))
+    rejected = run("desired", "update", "managed-diary", "--approved-plan", review["sha256"], expected=False)
+    assert "revision 标签" in rejected, rejected
+    assert record("managed-diary")["digest"] == diary["digest"] and status_code("/managed-diary/readyz") == 200
     auth = docker("run", "--rm", "-v", "travel-managed-test_runtime:/var/lib/travel-diary", image, "sha256sum", "/var/lib/travel-diary/.secrets/auth.json")
     backup = run("backup", "managed-diary").strip()
     run("backup", "verify", "managed-diary", backup)
@@ -167,9 +193,22 @@ if image:
 
     upgraded = fixture / ("d" * 40)
     shutil.copytree(source, upgraded)
-    (upgraded / "Dockerfile").write_text("FROM " + image + "\nLABEL pagehub.test.version=2\n")
+    (upgraded / "Dockerfile").write_text(dockerfile + "LABEL pagehub.test.version=2\n")
     state.write_text(json.dumps({"static": "b" * 40, "diary": "d" * 40}))
     review = json.loads(run("desired", "update", "managed-diary", "--check"))
+    # 模拟备份目标不可创建，旧日记应恢复服务，同一计划可以重试。
+    backup_root = Path(backup).parent
+    saved_backups = backup_root.with_name("saved-diary-backups")
+    backup_root.rename(saved_backups)
+    try:
+        backup_root.touch()
+        rejected = run("desired", "update", "managed-diary", "--approved-plan", review["sha256"], expected=False)
+        assert "升级前原生备份失败" in rejected, rejected
+        assert record("managed-diary")["digest"] == diary["digest"]
+        wait_diary_ready()
+    finally:
+        backup_root.unlink(missing_ok=True)
+        saved_backups.rename(backup_root)
     run("desired", "update", "managed-diary", "--approved-plan", review["sha256"])
     current = record("managed-diary")
     assert current["managed"]["commit"] == "d" * 40
@@ -181,25 +220,49 @@ if image:
 
     broken = fixture / ("e" * 40)
     shutil.copytree(upgraded, broken)
-    (broken / "Dockerfile").write_text("FROM " + image + "\nLABEL pagehub.test.version=broken\n")
-    failing = json.loads((broken / "compose.yaml").read_text())
-    failing["services"]["app"]["command"] = ["node", "-e", "process.exit(1)"]
-    (broken / "compose.yaml").write_text(json.dumps(failing))
+    (broken / "Dockerfile").write_text(dockerfile + 'CMD ["node", "-e", "process.exit(1)"]\n')
     state.write_text(json.dumps({"static": "b" * 40, "diary": "e" * 40}))
     review = json.loads(run("desired", "update", "managed-diary", "--check"))
     run("desired", "update", "managed-diary", "--approved-plan", review["sha256"], expected=False)
     assert record("managed-diary")["managed"]["commit"] == "d" * 40
-    for _ in range(30):
-        if status_code("/managed-diary/readyz") == 200: break
-        time.sleep(1)
-    assert status_code("/managed-diary/readyz") == 200
+    wait_diary_ready()
     assert auth == docker("run", "--rm", "-v", "travel-managed-test_runtime:/var/lib/travel-diary", image, "sha256sum", "/var/lib/travel-diary/.secrets/auth.json")
     run("desired", "uninstall", "managed-diary")
     docker("volume", "inspect", "travel-managed-test_runtime")
     assert Path(backup, "receipt.json").exists()
 
     # 重新接管保留数据的独立工程，审批摘要绑定真实原镜像和卷。
-    docker("compose", "--project-name", "travel-managed-test", "-f", str(Path(current["directory"], "pagehub.runtime.json")), "up", "-d", "--no-build", "--pull", "never")
+    independent = ("compose", "--project-name", "travel-managed-test", "-f", str(Path(current["directory"], "pagehub.runtime.json")))
+    docker(*independent, "up", "-d", "--no-build", "--pull", "never")
+    previous_registry = (root / "config/apps.yaml").read_bytes()
+    previous_routes = (root / "gateway/Caddyfile").read_bytes()
+    adoption_commit = "1" * 40
+    failed_adoption = fixture / adoption_commit
+    shutil.copytree(source, failed_adoption)
+    (failed_adoption / "Dockerfile").write_text(dockerfile + 'ENTRYPOINT ["/missing-adoption-entrypoint"]\n')
+    # 让 OCI 直接执行缺失的入口，避免等待 init 进程退出后的健康超时。
+    (failed_adoption / "compose.build.yaml").write_text(json.dumps({"services": {"app": {
+        "init": False, "build": {"context": ".", "args": {"VCS_REF": '${VCS_REF:-unknown}'}}}}}))
+    state.write_text(json.dumps({"static": "b" * 40, "diary": adoption_commit}))
+    original = json.loads(docker("inspect", docker(*independent, "ps", "-q", "app")))[0]
+    for running in (True, False):
+        if not running:
+            docker(*independent, "stop", "app")
+        before_id = docker("inspect", "--format", "{{.Id}}", docker(*independent, "ps", "--all", "-q", "app"))
+        review = json.loads(run("desired", "plan", "--adopt", "-c", str(file)))
+        assert next(change for change in review["plan"]["changes"] if change["id"] == "managed-diary")["target_commit"] == adoption_commit
+        run("desired", "apply", "--adopt", "-c", str(file), "--approved-plan", review["sha256"], expected=False)
+        assert (root / "config/apps.yaml").read_bytes() == previous_registry
+        assert (root / "gateway/Caddyfile").read_bytes() == previous_routes
+        recovered = json.loads(docker("inspect", docker(*independent, "ps", "--all", "-q", "app")))[0]
+        assert recovered["Id"] != before_id, "演练未触发容器切换"
+        assert recovered["State"]["Running"] == running and recovered["Image"] == original["Image"]
+        assert recovered["Mounts"][0]["Name"] == "travel-managed-test_runtime"
+        for key in ("Init", "CapDrop", "SecurityOpt", "LogConfig"):
+            assert recovered["HostConfig"][key] == original["HostConfig"][key], key
+        assert recovered["Config"].get("Healthcheck") == original["Config"].get("Healthcheck")
+        assert recovered["Config"].get("StopTimeout") == original["Config"].get("StopTimeout")
+        assert auth == docker("run", "--rm", "-v", "travel-managed-test_runtime:/var/lib/travel-diary", image, "sha256sum", "/var/lib/travel-diary/.secrets/auth.json")
     state.write_text(json.dumps({"static": "b" * 40, "diary": "d" * 40}))
     review = json.loads(run("desired", "plan", "--adopt", "-c", str(file)))
     run("desired", "apply", "--adopt", "-c", str(file), "--approved-plan", review["sha256"])

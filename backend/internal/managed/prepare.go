@@ -20,7 +20,12 @@ import (
 )
 
 func (s Service) prepare(ctx context.Context, app desired.App, origin, commit string) (registry.Record, error) {
-	digest := desired.Digest([]string{commit, configDigest(app, origin)})
+	inputs := []string{commit, configDigest(app, origin)}
+	if app.Deployment.Driver == "managed-compose" {
+		// 旧发行目录中的镜像没有经过提交标签校验，保留它们用于回滚。
+		inputs = append(inputs, "org.opencontainers.image.revision")
+	}
+	digest := desired.Digest(inputs)
 	dir := s.Legacy.Store.Path("apps", app.ID, "releases", digest)
 	m := manifests.Manifest{SchemaVersion: 1, ID: app.ID, Name: app.Name, Description: app.Description, IconPath: app.IconPath, Version: commit, Kind: "static", Path: app.Path, Startup: "always", Visibility: "public", RouteMode: "strip_prefix", Health: manifests.Health{Path: "/", IntervalSeconds: 15, TimeoutSeconds: 5}}
 	m.Source.StaticDir = "dist"
@@ -103,6 +108,7 @@ func (s Service) prepareCompose(ctx context.Context, a *registry.Record, stage, 
 	env := app.Environment(a.Managed.Origin)
 	tag := "pagehub-managed-" + app.ID + ":" + a.Managed.Commit
 	env["TRAVEL_IMAGE"] = tag
+	env["VCS_REF"] = a.Managed.Commit
 	keys := make([]string, 0, len(env))
 	for key := range env {
 		keys = append(keys, key)
@@ -150,9 +156,6 @@ func (s Service) prepareCompose(ctx context.Context, a *registry.Record, stage, 
 		return err
 	}
 	buildFile := filepath.Join(stage, "build.json")
-	if err = registry.WriteJSON(buildFile, config, 0600); err != nil {
-		return err
-	}
 	// 给本次构建设置 SHA 标签，随后只使用真实镜像 ID。
 	web["image"] = tag
 	if err = registry.WriteJSON(buildFile, config, 0600); err != nil {
@@ -161,14 +164,15 @@ func (s Service) prepareCompose(ctx context.Context, a *registry.Record, stage, 
 	if _, err = s.Legacy.Adapter.Docker.Run(ctx, source, "compose", "--project-name", a.Project, "-f", buildFile, "build", app.Deployment.Service); err != nil {
 		return fmt.Errorf("构建托管镜像失败: %w", err)
 	}
-	out, err = s.Legacy.Adapter.Docker.Run(ctx, "", "image", "inspect", tag, "--format", "{{.Id}}")
+	out, err = s.Legacy.Adapter.Docker.Run(ctx, "", "image", "inspect", tag, "--format", `{{.Id}} {{index .Config.Labels "org.opencontainers.image.revision"}}`)
 	if err != nil {
 		return err
 	}
-	a.Managed.Image = strings.TrimSpace(string(out))
-	if !manifests.ValidImage(a.Managed.Image, false) {
-		return errors.New("构建未返回固定镜像 ID")
+	fields := strings.Fields(string(out))
+	if len(fields) != 2 || !manifests.ValidImage(fields[0], false) || fields[1] != a.Managed.Commit {
+		return errors.New("日记镜像 ID 无效或 revision 标签与计划锁定的 Git 提交不一致")
 	}
+	a.Managed.Image = fields[0]
 	delete(web, "build")
 	web["image"] = a.Managed.Image
 	if err = checkDiaryCompose(config, source, a.Project); err != nil {

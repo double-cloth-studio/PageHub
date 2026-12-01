@@ -195,16 +195,30 @@ type Job struct {
 	UpdatedAt time.Time         `json:"updated_at"`
 }
 type Manager struct {
-	Store     registry.Store
-	Runner    RunnerClient
-	TokenFile string
-	Frontend  string
-	Sessions  auth.Store
-	mu        sync.Mutex
-	active    map[string]bool
+	Store        registry.Store
+	Runner       RunnerClient
+	TokenFile    string
+	Frontend     string
+	PublicOrigin string
+	Sessions     auth.Store
+	mu           sync.Mutex
+	active       map[string]bool
 }
 
 func (m *Manager) Public() http.Handler {
+	return m.public("")
+}
+
+func writeCatalog(w http.ResponseWriter, apps []gateway.PublicApp, origin string) {
+	if origin != "" {
+		for i := range apps {
+			apps[i].PublicURL = origin + apps[i].Path
+		}
+	}
+	JSON(w, 200, apps)
+}
+
+func (m *Manager) public(origin string) http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /_pagehub/api/portal", func(w http.ResponseWriter, r *http.Request) {
 		settings, err := presentation.Public(m.Store)
@@ -221,7 +235,7 @@ func (m *Manager) Public() http.Handler {
 			Fail(w, 503, "应用清单暂不可用")
 			return
 		}
-		JSON(w, 200, gateway.CatalogWithReadiness(rgy, m.Store))
+		writeCatalog(w, gateway.CatalogWithReadiness(rgy, m.Store), origin)
 	})
 	mux.HandleFunc("GET /_pagehub/api/apps/{id}/status", func(w http.ResponseWriter, r *http.Request) {
 		id := r.PathValue("id")
@@ -301,7 +315,7 @@ func (m *Manager) Admin() http.Handler {
 		}
 		JSON(w, 200, plan)
 	})
-	mux.Handle("/_pagehub/api/", m.Public())
+	mux.Handle("/_pagehub/api/", m.public(m.PublicOrigin))
 	mux.HandleFunc("GET /admin/api/apps", func(w http.ResponseWriter, r *http.Request) {
 		if !m.authorized(w, r) {
 			return
@@ -324,7 +338,7 @@ func (m *Manager) Admin() http.Handler {
 			entry.DisplayReady = presentation.DisplayReady(m.Store, a)
 			apps = append(apps, entry)
 		}
-		JSON(w, 200, apps)
+		writeCatalog(w, apps, m.PublicOrigin)
 	})
 	mux.HandleFunc("GET /admin/api/apps/{id}/status", func(w http.ResponseWriter, r *http.Request) {
 		if !m.authorized(w, r) {

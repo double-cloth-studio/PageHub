@@ -1,6 +1,7 @@
 package control
 
 import (
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -8,9 +9,42 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/double-cloth-studio/PageHub/backend/internal/gateway"
 	"github.com/double-cloth-studio/PageHub/backend/internal/manifests"
 	"github.com/double-cloth-studio/PageHub/backend/internal/registry"
 )
+
+func TestCatalogAppLinksOnAdminPort(t *testing.T) {
+	store := registry.Store{Root: t.TempDir()}
+	app := registry.Record{Manifest: manifests.Manifest{ID: "travel-diary", Path: "/family/diary/", Visibility: "public"}}
+	if err := store.Save(registry.Registry{SchemaVersion: 1, Apps: []registry.Record{app}}); err != nil {
+		t.Fatal(err)
+	}
+	token := store.Path("token")
+	if err := os.WriteFile(token, []byte("test-token"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	m := Manager{Store: store, TokenFile: token, PublicOrigin: "https://diary.example:63445"}
+	admin := m.Admin()
+	for _, tc := range []struct {
+		handler http.Handler
+		path    string
+		wantURL string
+	}{
+		{admin, "/admin/api/apps", "https://diary.example:63445/family/diary/"},
+		{admin, "/_pagehub/api/apps", "https://diary.example:63445/family/diary/"},
+		{m.Public(), "/_pagehub/api/apps", ""},
+	} {
+		r := httptest.NewRequest(http.MethodGet, "http://localhost"+tc.path, nil)
+		r.Header.Set("Authorization", "Bearer test-token")
+		w := httptest.NewRecorder()
+		tc.handler.ServeHTTP(w, r)
+		var apps []gateway.PublicApp
+		if err := json.Unmarshal(w.Body.Bytes(), &apps); err != nil || w.Code != 200 || len(apps) != 1 || apps[0].Path != app.Manifest.Path || apps[0].PublicURL != tc.wantURL {
+			t.Fatalf("应用访问地址不匹配: %s %s", tc.path, w.Body.String())
+		}
+	}
+}
 
 func TestAdminAuthentication(t *testing.T) {
 	root := t.TempDir()

@@ -44,6 +44,8 @@ func TestRejectInvalidConfiguration(t *testing.T) {
 		"untrusted repository": strings.Replace(base, "double-cloth-studio/travel-diary.git", "attacker/travel-diary.git", 1),
 		"origin path":          strings.Replace(base, "https://example.com:63445", "https://example.com:63445/diary", 1),
 		"origin credentials":   strings.Replace(base, "https://example.com:63445", "https://user:password@example.com", 1),
+		"empty port":           strings.Replace(base, "https://example.com:63445", "https://example.com:", 1),
+		"zero port":            strings.Replace(base, "https://example.com:63445", "https://example.com:00", 1),
 		"port collision":       strings.Replace(base, "port: 8091", "port: 8080", 1),
 		"admin exposure":       strings.Replace(base, "bind: 127.0.0.1", "bind: 0.0.0.0", 1),
 		"duplicate id":         strings.Replace(base, "id: whalgebra", "id: travel-diary", 1),
@@ -61,5 +63,22 @@ func TestRejectInvalidConfiguration(t *testing.T) {
 				t.Fatal("无效配置被接受")
 			}
 		})
+	}
+}
+
+func TestDiaryBasePathLength(t *testing.T) {
+	c, err := Decode(example(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	a := c.Apps[0]
+	delete(a.Settings, "TRAVEL_BASE_PATH")
+	a.Path = "/" + strings.Repeat("a", 255) + "/"
+	if err := a.Validate(c.Platform.PublicOrigin); err != nil {
+		t.Fatalf("日记应接受 256 字符的基路径: %v", err)
+	}
+	a.Path = "/b" + a.Path[1:]
+	if err := a.Validate(c.Platform.PublicOrigin); err == nil {
+		t.Fatal("接受了超过日记运行时上限的基路径")
 	}
 }

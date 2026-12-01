@@ -15,7 +15,8 @@ install -d -m 0750 -o root -g pagehub "$PAGEHUB_ROOT/state/offline"
 install -d -m 0700 -o pagehub-social -g pagehub "$PAGEHUB_ROOT/state/social"
 if [[ ! -f "$PAGEHUB_ROOT/config/pagehub.env" ]]; then
   origin="${PAGEHUB_PUBLIC_ORIGIN:-http://localhost:$PAGEHUB_GATEWAY_PORT}"
-  [[ "$origin" =~ ^https?://[a-zA-Z0-9.:-]+$ ]] || die 'PUBLIC_ORIGIN 应为完整 HTTP(S) Origin'
+  origin_pattern='^https?://([a-zA-Z0-9.-]+|\[[a-fA-F0-9:.]+\])(:0*[1-9][0-9]*)?$'
+  [[ "$origin" =~ $origin_pattern ]] || die 'PUBLIC_ORIGIN 应为完整 HTTP(S) Origin'
   [[ "$PAGEHUB_GATEWAY_PORT" =~ ^[0-9]+$ && "$PAGEHUB_GATEWAY_PORT" -ge 1024 && "$PAGEHUB_GATEWAY_PORT" -le 65535 ]] || die '网关端口必须为 1024..65535'
   printf 'PAGEHUB_ROOT=%s\nPAGEHUB_PUBLIC_ORIGIN=%s\nPAGEHUB_GATEWAY_PORT=%s\nPAGEHUB_FRP_MODE=external\nPAGEHUB_ADMIN_ACCESS=local\nPAGEHUB_DEV_IMAGES=%s\nPAGEHUB_IMPORT_BUNDLED=%s\nPAGEHUB_OFFLINE=%s\nPAGEHUB_CADDY_IMAGE=%s\nPAGEHUB_PORTAL_IMAGE=%s\n' "$PAGEHUB_ROOT" "$origin" "$PAGEHUB_GATEWAY_PORT" "$PAGEHUB_DEV_IMAGES" "${PAGEHUB_IMPORT_BUNDLED:-true}" "$PAGEHUB_OFFLINE" "$PAGEHUB_CADDY_IMAGE" "$PAGEHUB_PORTAL_IMAGE" > "$PAGEHUB_ROOT/config/pagehub.env"
   chmod 600 "$PAGEHUB_ROOT/config/pagehub.env"

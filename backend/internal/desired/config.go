@@ -197,8 +197,11 @@ func (c Config) Validate() error {
 	if err != nil || (u.Scheme != "https" && u.Scheme != "http") || u.Hostname() == "" || u.User != nil || u.Path != "" || u.RawQuery != "" || u.ForceQuery || u.Fragment != "" || !regexp.MustCompile(`^https?://[a-zA-Z0-9.\[\]:-]+$`).MatchString(p.PublicOrigin) {
 		return errors.New("public_origin 必须为不含路径和凭据的完整 HTTP(S) Origin")
 	}
+	if strings.HasSuffix(u.Host, ":") {
+		return errors.New("public_origin 端口不能为空")
+	}
 	if u.Port() != "" {
-		if _, err := net.LookupPort("tcp", u.Port()); err != nil || u.Port() == "0" {
+		if port, err := net.LookupPort("tcp", u.Port()); err != nil || port == 0 {
 			return errors.New("public_origin 端口无效")
 		}
 	}
@@ -266,6 +269,9 @@ func (a App) Validate(origin string) error {
 		}
 		if !strings.HasPrefix(origin, "https://") {
 			return errors.New("Travel Diary Portal 运行时要求 HTTPS public_origin")
+		}
+		if len(strings.TrimSuffix(a.Path, "/")) > 256 {
+			return errors.New("Travel Diary 的公开基路径最长为 256 个字符")
 		}
 		if a.Source.Repository != DiaryRepository || !projectPattern.MatchString(d.Project) || strings.HasPrefix(d.Project, "pagehub-") || d.Service != "app" || d.UpstreamPort != 9000 || !manifests.IDPattern.MatchString(d.IngressAlias) || len(a.Source.SparsePaths) > 0 || d.Publish.SourceFile != "" || d.Publish.TargetFile != "" {
 			return errors.New("managed-compose 只支持受审核的 Travel Diary app/9000 适配器")

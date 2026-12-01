@@ -215,7 +215,8 @@
           "const": "portal"
         },
         "TRAVEL_BASE_PATH": {
-          "type": "string"
+          "type": "string",
+          "maxLength": 256
         },
         "TRAVEL_PORTAL_NETWORK": {
           "const": "pagehub-ingress"
@@ -310,6 +311,9 @@
           },
           "then": {
             "properties": {
+              "path": {
+                "maxLength": 257
+              },
               "source": {
                 "properties": {
                   "repository": {
@@ -383,7 +387,7 @@
         },
         "public_origin": {
           "type": "string",
-          "pattern": "^https?://[a-zA-Z0-9.\\[\\]:-]+$"
+          "pattern": "^https?://(?:[a-zA-Z0-9.-]+|\\[[a-fA-F0-9:.]+\\])(?::0*[1-9][0-9]*)?$"
         },
         "gateway": {
           "$ref": "#/$defs/endpoint"

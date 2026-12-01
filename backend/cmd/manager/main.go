@@ -70,7 +70,7 @@ func main() {
 		}
 		return
 	}
-	m := control.Manager{Store: registry.Store{Root: root}, Runner: control.RunnerClient{Socket: "/run/pagehub/runner.sock"}, TokenFile: filepath.Join(root, "secrets", "admin.token"), Frontend: filepath.Join(root, "current", "frontend", "dist")}
+	m := control.Manager{Store: registry.Store{Root: root}, Runner: control.RunnerClient{Socket: "/run/pagehub/runner.sock"}, TokenFile: filepath.Join(root, "secrets", "admin.token"), Frontend: filepath.Join(root, "current", "frontend", "dist"), PublicOrigin: os.Getenv("PAGEHUB_PUBLIC_ORIGIN")}
 	listener, err := control.UnixListener("/run/pagehub-public/manager.sock", 0666)
 	if err != nil {
 		log.Fatal(err)

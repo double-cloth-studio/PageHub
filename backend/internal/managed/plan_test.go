@@ -92,6 +92,19 @@ func TestPlanIdempotenceAndRouteDiff(t *testing.T) {
 	if err = s.Apply(context.Background(), p, p.SHA256); err == nil || !strings.Contains(err.Error(), "配置已变更") {
 		t.Fatal("审批后配置变更未被拒绝", err)
 	}
+	t.Run("禁用声明不影响同名旧包", func(t *testing.T) {
+		r.Managed = nil
+		if err := s.Legacy.Store.Save(registry.Registry{SchemaVersion: 1, Apps: []registry.Record{r}}); err != nil {
+			t.Fatal(err)
+		}
+		c.Apps[0].Enabled = false
+		for _, adopt := range []bool{false, true} {
+			plan, err := s.Plan(context.Background(), c, adopt, true)
+			if err != nil || len(plan.Changes) != 1 || plan.Changes[0].Action != "noop" || plan.Changes[0].Fingerprint != "" {
+				t.Fatal("同名旧包被纳入禁用计划", plan.Changes, err)
+			}
+		}
+	})
 }
 
 func TestCLIRejectsUnknownOptions(t *testing.T) {
@@ -99,5 +112,43 @@ func TestCLIRejectsUnknownOptions(t *testing.T) {
 		if _, err := parse(args); err == nil {
 			t.Fatal(args)
 		}
+	}
+}
+
+func TestPlanSkipsDisabledUnmanagedDiary(t *testing.T) {
+	if filepath.Separator == '\\' {
+		t.Skip("部署计划使用 Linux 路径和命令")
+	}
+	c, err := desired.Load("../../../config/pagehub.yaml.example")
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := Service{Legacy: lifecycle.Service{Store: registry.Store{Root: t.TempDir()}}}
+	c.Platform.Root = s.Legacy.Store.Root
+	c.Platform.SourceDir = c.Platform.Root + "/sources/pagehub"
+	c.Apps[0].Enabled = false
+	commands := t.TempDir()
+	for name, script := range map[string]string{
+		"docker": "#!/bin/sh\nprintf 'standalone-app\\nstandalone-caddy\\n'\n",
+		"git":    "#!/bin/sh\nprintf '" + strings.Repeat("a", 40) + "\\trefs/heads/main\\n'\n",
+	} {
+		if err := os.WriteFile(filepath.Join(commands, name), []byte(script), 0700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Setenv("PATH", commands)
+	for _, adopt := range []bool{false, true} {
+		plan, err := s.Plan(context.Background(), c, adopt, true)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(plan.Changes) != 2 || plan.Changes[0].Action != "install" ||
+			plan.Changes[1].ID != c.Apps[0].ID || plan.Changes[1].Action != "noop" || plan.Changes[1].TargetCommit != "" {
+			t.Fatalf("禁用的日记影响了静态应用的安装计划：%+v", plan.Changes)
+		}
+	}
+	c.Apps[0].Enabled = true
+	if _, err := s.Plan(context.Background(), c, false, false); err == nil || !strings.Contains(err.Error(), "原工程只有一个 app 容器") {
+		t.Fatal("启用日记时应检查原工程的接管条件", err)
 	}
 }

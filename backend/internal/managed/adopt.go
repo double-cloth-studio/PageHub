@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -15,22 +16,39 @@ import (
 )
 
 type adoption struct {
-	ID     string `json:"Id"`
-	Image  string `json:"Image"`
+	ID    string `json:"Id"`
+	Image string `json:"Image"`
+	State struct {
+		Status string `json:"Status"`
+	} `json:"State"`
 	Config struct {
-		Env        []string          `json:"Env"`
-		Cmd        []string          `json:"Cmd"`
-		Entrypoint []string          `json:"Entrypoint"`
-		WorkingDir string            `json:"WorkingDir"`
-		User       string            `json:"User"`
-		Labels     map[string]string `json:"Labels"`
+		Env         []string          `json:"Env"`
+		Cmd         []string          `json:"Cmd"`
+		Entrypoint  []string          `json:"Entrypoint"`
+		WorkingDir  string            `json:"WorkingDir"`
+		User        string            `json:"User"`
+		Labels      map[string]string `json:"Labels"`
+		StopTimeout *int              `json:"StopTimeout"`
+		Healthcheck *struct {
+			Test                                          []string
+			Retries                                       int
+			Interval, Timeout, StartPeriod, StartInterval time.Duration
+		} `json:"Healthcheck"`
 	} `json:"Config"`
 	HostConfig struct {
-		Privileged     bool           `json:"Privileged"`
-		NetworkMode    string         `json:"NetworkMode"`
-		PidMode        string         `json:"PidMode"`
-		IpcMode        string         `json:"IpcMode"`
-		CapAdd         []string       `json:"CapAdd"`
+		Privileged     bool     `json:"Privileged"`
+		NetworkMode    string   `json:"NetworkMode"`
+		PidMode        string   `json:"PidMode"`
+		IpcMode        string   `json:"IpcMode"`
+		CapAdd         []string `json:"CapAdd"`
+		CapDrop        []string `json:"CapDrop"`
+		SecurityOpt    []string `json:"SecurityOpt"`
+		Init           *bool    `json:"Init"`
+		ReadonlyRootfs bool     `json:"ReadonlyRootfs"`
+		LogConfig      struct {
+			Type   string
+			Config map[string]string
+		} `json:"LogConfig"`
 		Devices        []any          `json:"Devices"`
 		DeviceRequests []any          `json:"DeviceRequests"`
 		PortBindings   map[string]any `json:"PortBindings"`
@@ -72,10 +90,23 @@ func (s Service) inspectAdoption(ctx context.Context, app desired.App) (*adoptio
 		return nil, errors.New("无法核对原容器")
 	}
 	a := entries[0]
+	switch a.State.Status {
+	case "running", "exited", "created":
+	default:
+		return nil, fmt.Errorf("当前容器状态为 %s，请在日记运行或停止后接管", a.State.Status)
+	}
 	if !manifests.ValidImage(a.Image, false) || a.Config.Labels["com.docker.compose.project"] != project(app) || a.Config.Labels["com.docker.compose.service"] != "app" {
 		return nil, errors.New("原项目或服务标签不匹配")
 	}
 	h := a.HostConfig
+	for _, option := range h.SecurityOpt {
+		if option != "no-new-privileges" && option != "no-new-privileges:true" && option != "no-new-privileges=true" {
+			return nil, errors.New("原容器的 security_opt 超出日记适配器支持范围")
+		}
+	}
+	if h.LogConfig.Type != "" && h.LogConfig.Type != "json-file" && h.LogConfig.Type != "local" && h.LogConfig.Type != "none" {
+		return nil, errors.New("原容器未使用本机日志驱动")
+	}
 	if h.Privileged || h.NetworkMode == "host" || h.PidMode != "" || h.IpcMode == "host" || len(h.PortBindings) > 0 || len(h.CapAdd) > 0 || len(h.Devices) > 0 || len(h.DeviceRequests) > 0 {
 		return nil, errors.New("现有容器权限超出接管白名单")
 	}
@@ -98,8 +129,39 @@ func (s Service) captureAdoption(app desired.App, origin string, existing adopti
 		serviceNetworks[name] = map[string]any{"aliases": network.Aliases}
 	}
 	web := map[string]any{"image": existing.Image, "environment": existing.Config.Env, "command": existing.Config.Cmd, "entrypoint": existing.Config.Entrypoint, "working_dir": existing.Config.WorkingDir, "user": existing.Config.User, "restart": existing.HostConfig.RestartPolicy.Name, "volumes": []any{map[string]any{"type": "volume", "source": "runtime", "target": "/var/lib/travel-diary"}}, "networks": serviceNetworks}
+	h := existing.HostConfig
+	if h.Init != nil {
+		web["init"] = *h.Init
+	}
+	if h.ReadonlyRootfs {
+		web["read_only"] = true
+	}
+	if len(h.CapDrop) != 0 {
+		web["cap_drop"] = h.CapDrop
+	}
+	if len(h.SecurityOpt) != 0 {
+		web["security_opt"] = h.SecurityOpt
+	}
+	if h.LogConfig.Type != "" {
+		web["logging"] = map[string]any{"driver": h.LogConfig.Type, "options": h.LogConfig.Config}
+	}
+	if timeout := existing.Config.StopTimeout; timeout != nil {
+		web["stop_grace_period"] = fmt.Sprintf("%ds", *timeout)
+	}
+	if check := existing.Config.Healthcheck; check != nil {
+		health := map[string]any{"test": check.Test}
+		if check.Retries > 0 {
+			health["retries"] = check.Retries
+		}
+		for key, value := range map[string]time.Duration{"interval": check.Interval, "timeout": check.Timeout, "start_period": check.StartPeriod, "start_interval": check.StartInterval} {
+			if value > 0 {
+				health[key] = value.String()
+			}
+		}
+		web["healthcheck"] = health
+	}
 	runtime := map[string]any{"services": map[string]any{"app": web}, "networks": networks, "volumes": map[string]any{"runtime": map[string]any{"external": true, "name": project(app) + "_runtime"}}}
-	a := registry.Record{Manifest: m, Digest: digest, Directory: dir, Project: project(app), Adopted: true, UpdatedAt: time.Now().UTC(), Managed: &registry.Managed{Config: app, Origin: origin, SourceUnknown: true, Image: existing.Image, ConfigSHA256: desired.Digest(existing), RuntimeSHA256: desired.Digest(runtime)}}
+	a := registry.Record{Manifest: m, Digest: digest, Directory: dir, Project: project(app), Adopted: true, Disabled: existing.State.Status != "running", UpdatedAt: time.Now().UTC(), Managed: &registry.Managed{Config: app, Origin: origin, SourceUnknown: true, Image: existing.Image, ConfigSHA256: desired.Digest(existing), RuntimeSHA256: desired.Digest(runtime)}}
 	if _, err := os.Stat(dir); err == nil {
 		return a, s.Legacy.Store.Validate(a)
 	}

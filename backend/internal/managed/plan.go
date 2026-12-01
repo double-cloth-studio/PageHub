@@ -107,6 +107,10 @@ func (s Service) Plan(ctx context.Context, c desired.Config, adopt bool, refresh
 			change.Volume = a.Deployment.Project + "_" + a.Persistence.Volume
 		}
 		for _, old := range r.Apps {
+			// 禁用项只协调自身已托管的部署，不接管或停用其他已有项目。
+			if !a.Enabled && (old.Manifest.ID != a.ID || old.Managed == nil) {
+				continue
+			}
 			if old.Manifest.ID != a.ID {
 				if manifests.Conflict(old.Manifest, manifests.Manifest{ID: a.ID, Path: a.Path}) || (change.Project != "" && old.Project == change.Project) {
 					return p, fmt.Errorf("%s 与现有登记路径或项目冲突", a.ID)
@@ -138,7 +142,7 @@ func (s Service) Plan(ctx context.Context, c desired.Config, adopt bool, refresh
 				change.Action = "configure"
 			}
 		}
-		if a.Deployment.Driver == "managed-compose" && change.CurrentCommit == "" && (change.Fingerprint == "" || change.Action == "adopt") {
+		if a.Enabled && a.Deployment.Driver == "managed-compose" && change.CurrentCommit == "" && (change.Fingerprint == "" || change.Action == "adopt") {
 			existing, err := s.inspectAdoption(ctx, a)
 			if err != nil {
 				return p, err

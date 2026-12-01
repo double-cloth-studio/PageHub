@@ -877,7 +877,7 @@ onUnmounted(() => {
       </div>
       <ul class="service-list">
         <li v-for="app in visibleApps" :key="app.id">
-          <a :href="app.path" target="_blank" rel="noopener">{{ app.name }}</a><span
+          <a :href="app.publicUrl || app.path" target="_blank" rel="noopener">{{ app.name }}</a><span
             class="status"
             :data-state="app.state"
             ><i></i>{{ stateLabels[app.state] }}</span

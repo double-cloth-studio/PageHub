@@ -42,7 +42,7 @@ sudo pagehub logs travel-diary
 sudo pagehub logs gateway
 ```
 
-日记使用配置中固定的 Compose 项目名和 `<project>_runtime` 卷。托管运行配置只包含 app 服务，内部端口 9000 加入 `pagehub-ingress`。Compose 的构建上下文、字段、挂载和权限经过白名单检查，发行配置冻结到实际镜像 ID。原项目独立网关继续由其部署工具管理。
+日记使用配置中固定的 Compose 项目名和 `<project>_runtime` 卷。托管运行配置只包含 app 服务，内部端口 9000 加入 `pagehub-ingress`。PageHub 将计划中的 Git SHA 作为 `VCS_REF` 传入构建，并核对镜像的 `org.opencontainers.image.revision` 标签。标签不符时，升级在停止旧服务之前结束。发行配置固定到通过校验的实际镜像 ID。
 
 静态应用的 stop/start 禁用和恢复公开路由，停止后入口返回 503。`status` 输出应用 SHA、镜像或资产摘要、真实容器运行状态、HTTP 健康及路由状态。日记的 `manual` 启动策略保留显式启动语义。静态应用使用 `always`。
 
@@ -67,7 +67,7 @@ sudo pagehub rollback self
 
 应用版本在隔离目录准备。日记升级使用旧镜像停写、原生备份和原生校验，再切换候选镜像并验证共享网关入口。成功后记录 commit、实际镜像 ID、备份收据和前一发行版本。失败时尝试用升级前备份恢复数据和原镜像，恢复失败则保留维护状态并返回错误。
 
-日记备份包含业务数据、密码和回收站，收据保存实际卷名、镜像、SHA 和校验结果。独立备份完成后恢复原运行状态，升级使用的备份保持停写直至版本切换。显式恢复需要应用 ID 与 `RESTORE` 两次确认，恢复前再备份当前数据。日记的 `restore --dry-run` 执行原生备份完整性验证。静态应用备份沿用归档校验与隔离恢复演练。
+日记备份包含业务数据、密码和回收站，收据保存实际卷名、镜像、SHA 和校验结果。独立备份完成后恢复原运行状态。升级备份成功后保持停写直至版本切换，备份失败则尝试重新启动先前运行的日记。显式恢复需要应用 ID 与 `RESTORE` 两次确认，恢复前再备份当前数据。日记的 `restore --dry-run` 执行原生备份完整性验证。静态应用备份沿用归档校验与隔离恢复演练。
 
 回滚保留当前数据的备份，然后切换前一发行版本。涉及数据格式变化时，管理员应核对备份恢复记录。`retain_releases` 控制应用历史产物和已通过健康验收的平台历史发行版本，当前版本及回滚引用始终保留。
 
@@ -89,7 +89,7 @@ sudo pagehub uninstall travel-diary
 sudo pagehub uninstall travel-diary --purge-data --backup /srv/pagehub/backups/travel-diary/<备份目录>
 ```
 
-接管日记前先核对原项目名和真实卷。当前托管适配器接管单个 app 容器、固定 runtime 卷、无宿主端口和额外权限的 Portal 工程。计划展示原镜像和卷名，审批绑定实际容器配置。原版本源码未知时明确记录 `source_unknown`，首次托管升级后记录新 SHA。现有包格式和 external/external-compose 接入仍可使用相应命令。
+接管日记前先核对原项目名和真实卷。托管适配器支持只有一个 app 容器、使用固定 runtime 卷、无宿主端口和额外权限的 Portal 工程。应用可处于运行或停止状态，暂停或重启中的容器需先恢复稳定。独立部署迁移时，停止并移除本项目原有 Caddy 容器，保留其具名卷。计划展示原镜像和卷名，审批绑定实际容器配置。接管失败会尝试恢复原镜像、数据及启停状态。原版本源码未知时记录 `source_unknown`。现有包格式和 external/external-compose 接入仍可使用相应命令。详见 [Travel Diary 共享门户部署](https://github.com/double-cloth-studio/travel-diary/blob/main/doc/PORTAL_DEPLOYMENT.md)。
 
 应用卸载移除容器、路由与登记，并将声明式条目的 `enabled` 改为 false。默认保留日记卷、源码和备份，静态应用清理自身发行文件。永久删除要求先验证备份，再输入应用 ID 和实际卷名。Web 管理台提供保留数据的应用卸载操作。
 
@@ -111,7 +111,7 @@ sudo pagehub admin set-password
 ssh -L 8091:127.0.0.1:8091 user@server
 ```
 
-访问 `/admin/`。托管应用展示 SHA 和驱动，支持启停、更新、备份、恢复、回滚与卸载。更新表单显示当前与目标 commit。维护操作要求重新输入管理员密码和目标 ID，任务通过 Manager 转发到受限 Runner。
+访问 `/admin/`。通过 SSH 隧道进入管理台后，点击应用的“打开”会前往配置的公开 Origin 和应用路径。托管应用展示 SHA 和驱动，支持启停、更新、备份、恢复、回滚与卸载。更新表单显示当前与目标 commit。维护操作要求重新输入管理员密码和目标 ID，任务通过 Manager 转发到受限 Runner。
 
 “更新平台”使用 `self` 作为确认 ID，展示平台当前与目标 commit。独立 updater 按请求 ID 保存收据，Manager 重启后重新登录并打开“任务与审计”，可继续查询同一次更新结果。API 使用 `/admin/api/apps/self/plan` 和 `/admin/api/apps/self/update-self`。
 
@@ -121,7 +121,7 @@ API 的 `GET /admin/api/apps/<id>/plan` 返回该目标的计划，`POST /admin/
 
 自动化覆盖严格字段校验、重复 ID/路径、Origin、秘密字段拒绝、幂等计划、过期审批、重认证和独立更新收据。Linux 容器测试覆盖真实 Runner、Docker、Caddy 和 HTTP 路由，源码获取使用隔离 Git 夹具以固定测试版本。
 
-`tests/integration/run.sh` 运行原有适配器与接口回归及托管静态流程。设置 `PAGEHUB_TEST_DIARY_IMAGE` 后还使用指定真实日记镜像运行原生备份恢复与生命周期测试，`--managed-only` 可单独运行托管流程。测试需要独立 Docker Engine，并默认保留诊断卷。
+`tests/integration/run.sh` 运行适配器、接口及托管应用回归。设置 `PAGEHUB_TEST_DIARY_IMAGE` 后，演练会使用指定日记镜像执行原生备份、恢复和生命周期操作。将同一版本的日记源码只读挂载到测试容器，再将 `PAGEHUB_TEST_DIARY_SOURCE` 指向挂载目录，即可使用日记的三份实际 Compose 文件。CI 固定日记提交并执行这条路径。`--managed-only` 可单独运行托管流程。测试需要独立 Docker Engine，并默认保留诊断卷。
 
 在按开发说明准备的隔离测试容器内执行。
 

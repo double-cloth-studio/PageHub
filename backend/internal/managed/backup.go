@@ -107,18 +107,29 @@ func (s Service) backupLocked(ctx context.Context, a registry.Record, resume boo
 	if status.State == "error" {
 		return "", errors.New("日记实际容器与托管登记不一致，请先核对原数据卷与镜像")
 	}
+	if _, err = s.Legacy.Adapter.Docker.Run(ctx, "", "image", "inspect", a.Managed.Image, "--format", "{{.Id}}"); err != nil {
+		return "", fmt.Errorf("无法使用登记的日记镜像执行备份: %w", err)
+	}
 	if err = s.Legacy.Adapter.Stop(ctx, a); err != nil {
 		return "", err
 	}
-	if resume && status.Running && !a.Disabled {
+	if status.Running && !a.Disabled {
 		defer func() {
+			// 升级只在已有可用备份时继续停写，备份失败时恢复原服务。
+			if !resume && err == nil {
+				return
+			}
 			restartCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 3*time.Minute)
 			defer cancel()
 			err = errors.Join(err, s.Legacy.Adapter.Start(restartCtx, a))
 		}()
 	}
-	dest := s.Legacy.Store.Path("backups", a.Manifest.ID, "travel-diary-"+time.Now().UTC().Format("20060102T150405-000000000"))
-	if err = os.MkdirAll(dest, 0700); err != nil {
+	base := s.Legacy.Store.Path("backups", a.Manifest.ID)
+	if err = os.MkdirAll(base, 0700); err != nil {
+		return "", err
+	}
+	dest, err := os.MkdirTemp(base, "travel-diary-"+time.Now().UTC().Format("20060102T150405")+"-")
+	if err != nil {
 		return "", err
 	}
 	if err = os.Chown(dest, 1000, 1000); err != nil {
@@ -158,11 +169,15 @@ func (s Service) backupReceipt(id, dir string) (BackupReceipt, error) {
 }
 
 func (s Service) VerifyBackup(ctx context.Context, id, dir string) error {
-	r, err := s.backupReceipt(id, dir)
+	a, err := s.Legacy.Store.Get(id)
 	if err != nil {
 		return err
 	}
-	a, err := s.Legacy.Store.Get(id)
+	return s.verifyBackupFor(ctx, a, dir)
+}
+
+func (s Service) verifyBackupFor(ctx context.Context, a registry.Record, dir string) error {
+	r, err := s.backupReceipt(a.Manifest.ID, dir)
 	if err != nil {
 		return err
 	}

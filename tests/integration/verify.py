@@ -1,5 +1,6 @@
 import base64
 import hashlib
+import http.client
 import json
 import copy
 import os
@@ -47,6 +48,12 @@ assert b'PageHub' in request('/')
 assert b'PageHub' in request('/static-demo/')
 assert b'body' in request('/static-demo/style.css')
 assert b'PageHub' in request('/static-demo/deep/link')
+for query in ('', '?day=1&tag=a%2Fb&tag=c'):
+    connection = http.client.HTTPConnection('127.0.0.1', port, timeout=10)
+    connection.request('GET', '/static-demo' + query)
+    redirect = connection.getresponse()
+    assert redirect.status == 308 and redirect.headers['Location'] == '/static-demo/' + query
+    connection.close()
 request('/image-demo/', status=503)
 image_record = next(app for app in json.loads((root / 'config/apps.yaml').read_text())['apps'] if app['manifest']['id'] == 'image-demo')
 image_runtime = json.loads((pathlib.Path(image_record['directory']) / 'pagehub.runtime.json').read_text())
