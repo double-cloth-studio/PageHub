@@ -11,8 +11,12 @@ python3 "$PAGEHUB_SOURCE/scripts/source-version.py" "$PAGEHUB_SOURCE" "$release/
 chmod +x "$release/bin/"* "$release/"*.sh "$release/scripts/"*.sh
 chown -R root:pagehub "$release"
 chmod -R g-w,o-rwx "$release"
+if [[ -f "$PAGEHUB_SOURCE/offline.env" ]]; then source "$PAGEHUB_SOURCE/offline.env"; fi
 caddy_id="$(docker image inspect "$PAGEHUB_CADDY_IMAGE" --format '{{.Id}}')"
 portal_id="$(docker image inspect "$PAGEHUB_PORTAL_IMAGE" --format '{{.Id}}')"
+if [[ "$PAGEHUB_OFFLINE" == true ]]; then
+  install -m 0600 "$PAGEHUB_SOURCE/images/map.json" "$PAGEHUB_ROOT/config/offline-images.json"
+fi
 printf 'PAGEHUB_CADDY_IMAGE=%s\nPAGEHUB_PORTAL_IMAGE=%s\n' "$caddy_id" "$portal_id" > "$release/runtime.env"
 chmod 0640 "$release/runtime.env"
 chown root:pagehub "$release/runtime.env"

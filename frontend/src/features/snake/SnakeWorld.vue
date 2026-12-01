@@ -25,6 +25,7 @@ let colorPhase = 0;
 const liftedCells = new Set<string>();
 const colors = { tile: "#171d22", snake: "#2b363f" };
 const reducedMotion = matchMedia("(prefers-reduced-motion: reduce)");
+const coarsePointer = matchMedia("(pointer: coarse)");
 function gap() {
   const side = Math.min(cellWidth, cellHeight);
   return Math.min(side / 3, Math.max(0.7, side * 0.085));
@@ -38,8 +39,14 @@ function resize() {
   const width = host.value.clientWidth;
   const height = host.value.clientHeight;
   if (width < 1 || height < 1) return;
+  const landscape = width > height;
+  const rotating =
+    coarsePointer.matches &&
+    boardWidth > 0 &&
+    width !== boardWidth &&
+    landscape !== (boardWidth > boardHeight);
   let targetCell = Math.max(
-    width < 768 ? 18 : 12,
+    width < 768 || coarsePointer.matches ? 18 : 12,
     Math.sqrt((width * height) / 3200),
   );
   if (engine) {
@@ -48,18 +55,22 @@ function resize() {
     const ys = points.map((point) => point.y);
     const spanX = Math.max(...xs) - Math.min(...xs) + 1;
     const spanY = Math.max(...ys) - Math.min(...ys) + 1;
+    const horizontal = rotating ? spanY : spanX;
+    const vertical = rotating ? spanX : spanY;
     // 缩窄窗口时等比缩小网格，确保整条蛇仍在合法棋盘内。
     targetCell = Math.min(
       targetCell,
-      width / (spanX + (spanX % 2)),
-      height / spanY,
+      width / (horizontal + (horizontal % 2)),
+      height / vertical,
     );
   }
   const columns = Math.max(4, Math.floor(width / targetCell / 2) * 2);
   const rows = Math.max(4, Math.floor(height / targetCell));
   if (!engine) engine = new SnakeEngine(columns, rows);
-  else if (engine.columns !== columns || engine.rows !== rows)
-    engine.resize(columns, rows);
+  else if (rotating || engine.columns !== columns || engine.rows !== rows) {
+    const rotation = landscape ? "clockwise" : "counterclockwise";
+    engine.resize(columns, rows, rotating ? rotation : undefined);
+  }
   cellWidth = width / engine.columns;
   cellHeight = height / engine.rows;
   report();

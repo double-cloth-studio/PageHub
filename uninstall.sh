@@ -55,7 +55,8 @@ if (( ${#units[@]} )); then systemctl stop "${units[@]}"; fi
 if (( ${#enabled_units[@]} )); then systemctl disable "${enabled_units[@]}"; fi
 platform_compose gateway down
 platform_compose portal down
-rm -f -- "$launcher" "${unit_files[@]}"
+rm -f -- "${unit_files[@]}"
 systemctl daemon-reload
+rm -f -- "$launcher"
 mv -fT -- "$state" "$PAGEHUB_ROOT/state/uninstalled.json"
 log 'PageHub 已卸载，重新运行 install.sh 可恢复平台'

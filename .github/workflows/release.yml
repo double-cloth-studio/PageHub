@@ -83,7 +83,7 @@ jobs:
           sudo env PAGEHUB_ROOT=/srv/pagehub PAGEHUB_IMPORT_BUNDLED=false bash /tmp/release-install/install.sh
           sudo bash /srv/pagehub/current/restart.sh --check
           curl --fail http://127.0.0.1:8080/healthz
-          curl --fail http://127.0.0.1:8080/ | grep -q '<html'
+          curl --fail http://127.0.0.1:8080/ | sudo cmp - /srv/pagehub/current/frontend/dist/index.html
           sudo bash /srv/pagehub/current/pagehub.sh doctor
   publish:
     needs: verify

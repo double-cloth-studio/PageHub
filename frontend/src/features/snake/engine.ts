@@ -96,8 +96,24 @@ export class SnakeEngine {
     this.ordered = this.isOrdered();
   }
 
-  // 尺寸改变只平移已有蛇身，保留形状、长度、分数和游戏状态。
-  resize(columns: number, rows: number) {
+  // 触屏横竖切换时棋盘随之转向，再平移到新边界内，保留整局进度。
+  resize(
+    columns: number,
+    rows: number,
+    rotation?: "clockwise" | "counterclockwise",
+  ) {
+    if (rotation) {
+      const rotate = (cell: Cell): Cell =>
+        rotation === "clockwise"
+          ? { x: this.rows - 1 - cell.y, y: cell.x }
+          : { x: cell.y, y: this.columns - 1 - cell.x };
+      const head = this.cells[0]!;
+      const vector = vectors[this.direction];
+      const next = rotate({ x: head.x + vector.x, y: head.y + vector.y });
+      this.cells = this.cells.map(rotate);
+      if (this.food) this.food = rotate(this.food);
+      this.setDirection(next);
+    }
     const points = this.food ? [...this.cells, this.food] : this.cells;
     const xs = points.map((cell) => cell.x);
     const ys = points.map((cell) => cell.y);

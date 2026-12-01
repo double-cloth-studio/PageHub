@@ -96,6 +96,8 @@ sudo pagehub uninstall travel-diary --purge-data --backup /srv/pagehub/backups/t
 ```bash
 sudo pagehub uninstall self --dry-run
 sudo pagehub uninstall self
+# 省略 self 也可预览平台卸载
+sudo pagehub uninstall --dry-run
 # 独立入口，可在 CLI 被移除后执行，也支持传入 --yes
 sudo bash uninstall.sh
 ```

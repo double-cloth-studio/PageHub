@@ -487,10 +487,6 @@ input[type="checkbox"] {
 .tile-icon {
   color: #c5d0d4;
 }
-.tile-icon img {
-  display: block;
-  object-fit: contain;
-}
 .tile-bottom h2 {
   font-size: clamp(13px, 1.25vw, 18px);
   line-height: 1.35;
@@ -1049,11 +1045,8 @@ input[type="checkbox"] {
   flex-wrap: wrap;
   gap: 10px;
 }
-.status-panel .app-symbol {
-  display: none;
-}
 .status-panel .app-info {
-  flex-basis: 100%;
+  flex-basis: calc(100% - 50px);
 }
 .status-panel .visit {
   margin-left: auto;

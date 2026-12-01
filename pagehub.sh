@@ -4,8 +4,8 @@ source "$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)/scripts/lib/common.s
 require_root
 command="${1:-status}"
 [[ $# == 0 ]] || shift
-if [[ "$command" == uninstall && "${1:-self}" == self ]]; then
-  [[ $# == 0 ]] || shift
+if [[ "$command" == uninstall && ( $# == 0 || "$1" == self || "$1" == --dry-run || "$1" == --yes ) ]]; then
+  if [[ "${1:-}" == self ]]; then shift; fi
   exec bash "$PAGEHUB_SOURCE/uninstall.sh" "$@"
 fi
 require_install

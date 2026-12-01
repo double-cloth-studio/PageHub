@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import type { Action, AppEntry, MaintenanceAction } from "../../models/app";
 import { actionLabels, stateLabels } from "../../models/app";
+import ProjectIcon from "../../ui/ProjectIcon.vue";
 
 defineProps<{
   apps: AppEntry[];
@@ -22,7 +23,9 @@ defineEmits<{
       :class="{ 'managed-app-row': managed && app.managed }"
     >
       <div class="app-symbol" aria-hidden="true">
-        {{ app.name.slice(0, 1).toUpperCase() }}
+        <ProjectIcon :src="app.iconPath">
+          {{ app.name.slice(0, 1).toUpperCase() }}
+        </ProjectIcon>
       </div>
       <div class="app-info">
         <h2>

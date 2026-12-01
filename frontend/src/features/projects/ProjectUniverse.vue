@@ -6,6 +6,7 @@ import { gsap } from "gsap";
 import type { AppEntry } from "../../models/app";
 import { stateLabels } from "../../models/app";
 import Icon from "../../ui/Icon.vue";
+import ProjectIcon from "../../ui/ProjectIcon.vue";
 import { limitProjectPan, projectLayout } from "./project-layout";
 import { searchProjects } from "./project-search";
 
@@ -23,7 +24,6 @@ const emit = defineEmits<{ close: []; prepare: [count: number] }>();
 const root = ref<HTMLElement>();
 const plane = ref<HTMLElement>();
 const query = ref("");
-const failedIcons = ref<Record<string, string>>({});
 const scale = ref(1);
 const width = ref(window.innerWidth);
 const height = ref(window.innerHeight);
@@ -291,18 +291,12 @@ onUnmounted(() => {
         @dragstart.prevent
       >
         <div class="tile-content tile-top">
-          <span class="tile-icon"
-            ><img
-              v-if="app.iconPath && failedIcons[app.id] !== app.iconPath"
-              :src="app.iconPath"
-              width="28"
-              height="28"
-              alt=""
-              @error="failedIcons[app.id] = app.iconPath!" /><Icon
-              v-else
-              :name="app.kind === 'static' ? 'code' : 'grid'"
-              :size="25" /></span
-          ><Icon name="external" :size="14" />
+          <span class="tile-icon">
+            <ProjectIcon :src="app.iconPath">
+              <Icon :name="app.kind === 'static' ? 'code' : 'grid'" :size="25" />
+            </ProjectIcon>
+          </span>
+          <Icon name="external" :size="14" />
         </div>
         <div class="tile-content tile-bottom">
           <h2>{{ app.name }}</h2>

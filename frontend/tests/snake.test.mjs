@@ -227,6 +227,34 @@ test("接管、返回自动和实时缩放均保留蛇身与游戏数据", () =>
   }
 });
 
+test("触屏横竖切换时蛇身、食物和前进方向共同旋转，返回后可继续自动寻路", () => {
+  const engine = new SnakeEngine(20, 42, () => 0.4);
+  const body = structuredClone(engine.cells);
+  const food = structuredClone(engine.food);
+  const direction = engine.direction;
+  engine.speed = 11;
+  engine.score = 23;
+  engine.mode = "paused";
+  const clockwise = ({ x, y }) => ({ x: 41 - y, y: x });
+  const turn = { up: "right", right: "down", down: "left", left: "up" };
+  engine.resize(42, 20, "clockwise");
+  assert.deepEqual(engine.cells, body.map(clockwise));
+  assert.deepEqual(engine.food, clockwise(food));
+  assert.equal(engine.direction, turn[direction]);
+  engine.resize(20, 42, "counterclockwise");
+  assert.deepEqual(engine.cells, body);
+  assert.deepEqual(engine.food, food);
+  assert.equal(engine.direction, direction);
+  assert.equal(engine.mode, "paused");
+  assert.equal(engine.speed, 11);
+  assert.equal(engine.score, 23);
+  engine.automatic();
+  for (let i = 0; i < 200; i++) {
+    engine.tick();
+    assert.equal(engine.mode, "auto");
+  }
+});
+
 test("连续改变棋盘尺寸后蛇身相邻、边界合法且自动运行不中断", () => {
   let seed = 123;
   const random = () => ((seed = (seed * 16807) % 2147483647) - 1) / 2147483646;
