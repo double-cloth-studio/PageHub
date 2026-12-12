@@ -60,3 +60,17 @@ func TestChineseCharacterLimits(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func BenchmarkValidateStatic(b *testing.B) {
+	m, err := Decode([]byte(valid), false)
+	if err != nil {
+		b.Fatal(err)
+	}
+	m.Source.Fallback = "index.html"
+	b.ReportAllocs()
+	for b.Loop() {
+		if err = m.Validate(false); err != nil {
+			b.Fatal(err)
+		}
+	}
+}

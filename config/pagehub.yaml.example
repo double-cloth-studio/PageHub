@@ -6,7 +6,7 @@ platform:
   branch: main
   root: /srv/pagehub
   source_dir: /srv/pagehub/sources/pagehub
-  public_origin: https://example.com:63445
+  public_origin: https://example.com:63445  # 只填协议、域名和可选端口，日记要求 HTTPS
   gateway:
     bind: 127.0.0.1
     port: 8080
@@ -16,7 +16,7 @@ platform:
   tunnel:
     provider: sakurafrp
     mode: external                # 隧道客户端继续由其原有服务管理
-    local_target: 127.0.0.1:8080
+    local_target: 127.0.0.1:8080  # 端口与 gateway.port 一致
 
 update:
   default_branch: main
@@ -25,6 +25,7 @@ update:
   retain_releases: 3
   backup_before_update: true
 
+# 暂无托管应用时写 apps: []。已有托管应用请保留条目，停用时设置 enabled: false。
 apps:
   - id: travel-diary
     name: Travel Diary
@@ -48,13 +49,10 @@ apps:
       ingress_alias: travel-diary
       route_mode: strip_prefix
     settings:
-      TRAVEL_DEPLOYMENT_MODE: portal
-      TRAVEL_BASE_PATH: /diary
-      TRAVEL_PORTAL_NETWORK: pagehub-ingress
-      TRAVEL_PORTAL_ALIAS: travel-diary
+      # Runner 根据平台地址、path 和 ingress_alias 派生 Origin、基路径和门户网络配置。
+      # settings 的值必须是字符串。请勿在此写入密码或 Token。
       TRAVEL_WRITE_MODE: local
       TRAVEL_MEDIA_PREVIEWS_ENABLED: 'true'
-      # PUBLIC_ORIGIN、SITE_DOMAIN、SITE_SCHEME 自动从 platform.public_origin 派生
     persistence:
       kind: compose-volume
       volume: runtime

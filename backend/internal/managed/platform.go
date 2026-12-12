@@ -17,18 +17,30 @@ import (
 )
 
 type SelfRequest struct {
-	Stage        string    `json:"stage,omitempty"`
-	ID           string    `json:"id"`
-	Commit       string    `json:"commit"`
-	ConfigSHA256 string    `json:"config_sha256"`
-	RequestedAt  time.Time `json:"requested_at"`
+	Stage         string    `json:"stage,omitempty"`
+	ID            string    `json:"id"`
+	Commit        string    `json:"commit"`
+	CurrentSHA256 string    `json:"current_sha256"`
+	ConfigSHA256  string    `json:"config_sha256"`
+	RequestedAt   time.Time `json:"requested_at"`
 }
 
-func (s Service) ScheduleSelf(ctx context.Context, c desired.Config, commit, stage string) (SelfRequest, error) {
-	request := SelfRequest{ID: fmt.Sprint(time.Now().UnixNano()), Commit: commit, Stage: stage, ConfigSHA256: desired.Digest(c), RequestedAt: time.Now().UTC()}
-	if !commitPattern.MatchString(commit) {
-		return request, errors.New("平台更新需要冻结 commit")
+func (s Service) checkSelfCurrent(approved string) error {
+	// 单独绑定当前平台版本，避免 --all 中已成功的应用变更使平台审批失效。
+	if approved != desired.Digest(s.SourceVersion()) {
+		return errors.New("平台当前版本已变化，请重新生成计划")
 	}
+	return nil
+}
+
+func (s Service) checkSelfRequest(c desired.Config, request SelfRequest) error {
+	if request.ConfigSHA256 != desired.Digest(c) || !commitPattern.MatchString(request.Commit) {
+		return errors.New("平台更新配置已变化或请求无效")
+	}
+	return s.checkSelfCurrent(request.CurrentSHA256)
+}
+
+func (s Service) ScheduleSelf(ctx context.Context, request SelfRequest) (SelfRequest, error) {
 	u, err := registry.Lock(s.Legacy.Store.Path("state", "self-request.lock"))
 	if err != nil {
 		return request, err
@@ -42,7 +54,9 @@ func (s Service) ScheduleSelf(ctx context.Context, c desired.Config, commit, sta
 	if value := strings.TrimSpace(string(state)); value != "inactive" && value != "failed" {
 		return request, errors.New("平台更新正在执行")
 	}
-	if err = registry.WriteJSON(s.Legacy.Store.Path("state", "self-request.json"), request, 0600); err != nil {
+	request.RequestedAt = time.Now().UTC()
+	request.ID = fmt.Sprint(request.RequestedAt.UnixNano())
+	if err = s.publishSelf(request); err != nil {
 		return request, err
 	}
 	cmd := exec.CommandContext(ctx, "systemctl", "start", "--no-block", unit)
@@ -52,28 +66,38 @@ func (s Service) ScheduleSelf(ctx context.Context, c desired.Config, commit, sta
 	return request, nil
 }
 
+func (s Service) publishSelf(request SelfRequest) error {
+	// 请求落盘后释放平台锁，独立 updater 启动时会重新获取并复核。
+	unlock, err := registry.Lock(s.Legacy.Store.Path("state", "platform.lock"))
+	if err != nil {
+		return err
+	}
+	defer unlock()
+	// --config 的候选文件已在 apply 中提交，updater 只读取正式配置。
+	s.ConfigPath = ""
+	c, err := s.Config()
+	if err != nil {
+		return err
+	}
+	if _, err = s.verifySelf(c, request); err != nil {
+		return err
+	}
+	return registry.WriteJSON(s.Legacy.Store.Path("state", "self-request.json"), request, 0600)
+}
+
 func (s Service) WaitSelf(ctx context.Context, request SelfRequest) error {
 	ticker := time.NewTicker(time.Second)
 	defer ticker.Stop()
 	for {
-		var result struct {
-			ID    string `json:"id"`
-			State string `json:"state"`
+		result, err := s.SelfResult(ctx, request.ID)
+		if err != nil {
+			return err
 		}
-		b, err := os.ReadFile(s.Legacy.Store.Path("state", "self-result.json"))
-		if err == nil && json.Unmarshal(b, &result) == nil && result.ID == request.ID {
-			if result.State == "succeeded" {
-				return nil
-			}
-			if result.State == "error" {
-				return errors.New("平台更新失败，请检查独立运维记录和 pagehub-updater 日志")
-			}
-		}
-		if time.Since(request.RequestedAt) > 5*time.Second {
-			out, err := exec.CommandContext(ctx, "systemctl", "show", "--property=ActiveState", "--value", "pagehub-updater.service").Output()
-			if err != nil || strings.TrimSpace(string(out)) == "failed" || strings.TrimSpace(string(out)) == "inactive" {
-				return errors.New("独立 updater 已退出且缺少成功收据，请检查更新日志")
-			}
+		switch result["state"] {
+		case "succeeded":
+			return nil
+		case "error":
+			return errors.New("平台更新失败，请检查独立运维记录和 pagehub-updater 日志")
 		}
 		select {
 		case <-ctx.Done():
@@ -83,35 +107,43 @@ func (s Service) WaitSelf(ctx context.Context, request SelfRequest) error {
 	}
 }
 
-func (s Service) PrepareSelf(ctx context.Context, c desired.Config, request SelfRequest) (string, error) {
-	if request.ConfigSHA256 != desired.Digest(c) || !commitPattern.MatchString(request.Commit) {
-		return "", errors.New("平台更新配置已变化或请求无效")
+// verifySelf 在调用方持有平台锁时使用，包括最终切换前的 update.sh。
+func (s Service) verifySelf(c desired.Config, request SelfRequest) (string, error) {
+	if err := s.checkSelfRequest(c, request); err != nil {
+		return "", err
 	}
+	base := s.Legacy.Store.Path("state", "self-staging")
+	if filepath.Dir(request.Stage) != base || !strings.HasPrefix(filepath.Base(request.Stage), request.Commit+"-") {
+		return "", errors.New("平台暂存路径越界")
+	}
+	real, err := filepath.EvalSymlinks(request.Stage)
+	if err != nil || real != request.Stage {
+		return "", errors.New("平台暂存目录包含链接或不存在")
+	}
+	b, err := os.ReadFile(filepath.Join(request.Stage, "source-version.json"))
+	if err != nil {
+		return "", err
+	}
+	var version struct {
+		Commit string `json:"commit"`
+	}
+	if json.Unmarshal(b, &version) != nil || version.Commit != request.Commit {
+		return "", errors.New("暂存平台 commit 与审批不一致")
+	}
+	return request.Stage, nil
+}
+
+func (s Service) PrepareSelf(ctx context.Context, c desired.Config, request SelfRequest) (string, error) {
 	u, err := registry.Lock(s.Legacy.Store.Path("state", "platform.lock"))
 	if err != nil {
 		return "", err
 	}
 	defer u()
 	if request.Stage != "" {
-		base := s.Legacy.Store.Path("state", "self-staging")
-		if filepath.Dir(request.Stage) != base || !strings.HasPrefix(filepath.Base(request.Stage), request.Commit+"-") {
-			return "", errors.New("平台暂存路径越界")
-		}
-		real, err := filepath.EvalSymlinks(request.Stage)
-		if err != nil || real != request.Stage {
-			return "", errors.New("平台暂存目录包含链接或不存在")
-		}
-		b, err := os.ReadFile(filepath.Join(request.Stage, "source-version.json"))
-		if err != nil {
-			return "", err
-		}
-		var version struct {
-			Commit string `json:"commit"`
-		}
-		if json.Unmarshal(b, &version) != nil || version.Commit != request.Commit {
-			return "", errors.New("暂存平台 commit 与审批不一致")
-		}
-		return request.Stage, nil
+		return s.verifySelf(c, request)
+	}
+	if err = s.checkSelfRequest(c, request); err != nil {
+		return "", err
 	}
 	dir := s.Legacy.Store.Path("state", "self-staging", request.Commit+"-"+fmt.Sprint(time.Now().UnixNano()))
 	if err = os.MkdirAll(filepath.Dir(dir), 0700); err != nil {
@@ -194,15 +226,30 @@ func (s Service) Status(ctx context.Context) ([]ComponentStatus, error) {
 		result = append(result, entry)
 	}
 	version := s.SourceVersion()
-	out, serviceErr := exec.CommandContext(ctx, "systemctl", "is-active", "pagehub-manager", "pagehub-runner").Output()
+	services := []string{"pagehub-manager", "pagehub-runner", "pagehub-social"}
+	out, serviceErr := exec.CommandContext(ctx, "systemctl", append([]string{"is-active"}, services...)...).Output()
+	running := serviceErr == nil && allServicesActive(string(out), len(services))
 	state := "unhealthy"
 	routeEnabled := endpointHealthy(ctx, s.Legacy.Adapter.GatewayURL+"/healthz") && endpointHealthy(ctx, s.Legacy.Adapter.GatewayURL+"/")
-	if serviceErr == nil && strings.Count(string(out), "active\n") == 2 && routeEnabled {
+	if running && routeEnabled {
 		state = "running"
 	}
 	releaseVersion, _ := os.ReadFile(s.Legacy.Store.Path("current", "VERSION"))
-	result = append(result, ComponentStatus{ID: "self", Commit: version.Commit, Dirty: version.Dirty, Version: strings.TrimSpace(string(releaseVersion)), Driver: "platform", State: state, Running: serviceErr == nil, RouteEnabled: routeEnabled})
+	result = append(result, ComponentStatus{ID: "self", Commit: version.Commit, Dirty: version.Dirty, Version: strings.TrimSpace(string(releaseVersion)), Driver: "platform", State: state, Running: running, RouteEnabled: routeEnabled})
 	return result, nil
+}
+
+func allServicesActive(output string, count int) bool {
+	states := strings.Fields(output)
+	if len(states) != count {
+		return false
+	}
+	for _, state := range states {
+		if state != "active" {
+			return false
+		}
+	}
+	return true
 }
 
 func endpointHealthy(ctx context.Context, address string) bool {

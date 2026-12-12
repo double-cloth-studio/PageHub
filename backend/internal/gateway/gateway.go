@@ -2,9 +2,9 @@ package gateway
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
-	"path/filepath"
 	"sort"
 	"strings"
 
@@ -17,50 +17,6 @@ type Gateway struct {
 	Store  registry.Store
 	Docker docker.Client
 	Image  string
-}
-
-type PublicApp struct {
-	DisplayReady bool     `json:"displayReady"`
-	Managed      bool     `json:"managed,omitempty"`
-	Commit       string   `json:"commit,omitempty"`
-	Image        string   `json:"image,omitempty"`
-	Driver       string   `json:"driver,omitempty"`
-	ID           string   `json:"id"`
-	Name         string   `json:"name"`
-	Description  string   `json:"description,omitempty"`
-	IconPath     string   `json:"iconPath,omitempty"`
-	Path         string   `json:"path"`
-	PublicURL    string   `json:"publicUrl,omitempty"`
-	Kind         string   `json:"kind"`
-	Startup      string   `json:"startup"`
-	State        string   `json:"state"`
-	Actions      []string `json:"actions"`
-	OfflineReady bool     `json:"offlineReady"`
-}
-
-func Catalog(r registry.Registry) []PublicApp {
-	apps := []PublicApp{}
-	for _, a := range r.Apps {
-		m := a.Manifest
-		if m.Visibility != "public" || a.Disabled {
-			continue
-		}
-		apps = append(apps, PublicApp{ID: m.ID, Name: m.Name, Description: m.Description, IconPath: m.IconPath, Path: m.Path, Kind: m.Kind, Startup: m.Startup, State: "unknown", Actions: m.Lifecycle.Allow})
-	}
-	return apps
-}
-
-func CatalogWithReadiness(r registry.Registry, store registry.Store) []PublicApp {
-	apps := Catalog(r)
-	byID := map[string]registry.Record{}
-	for _, record := range r.Apps {
-		byID[record.Manifest.ID] = record
-	}
-	for i := range apps {
-		apps[i].OfflineReady = presentation.OfflineReady(store, byID[apps[i].ID])
-		apps[i].DisplayReady = presentation.DisplayReady(store, byID[apps[i].ID])
-	}
-	return apps
 }
 
 func Render(r registry.Registry) string {
@@ -110,11 +66,32 @@ func (g Gateway) Validate(ctx context.Context, r registry.Registry) error {
 	return err
 }
 
-func (g Gateway) Commit(ctx context.Context, r registry.Registry) error {
-	if err := registry.AtomicWrite(g.Store.Path("gateway", "Caddyfile"), []byte(Render(r)), 0644); err != nil {
+// Commit 在调用方持有路由锁期间发布两个文件。失败时恢复原内容和存在状态。
+func (g Gateway) Commit(ctx context.Context, r registry.Registry) (err error) {
+	config := g.Store.Path("gateway", "Caddyfile")
+	catalog := g.Store.Path("gateway", "public", "catalog.json")
+	for _, name := range []string{config, catalog} {
+		old, readErr := os.ReadFile(name)
+		if readErr != nil && !os.IsNotExist(readErr) {
+			return readErr
+		}
+		defer func() {
+			if err == nil {
+				return
+			}
+			if os.IsNotExist(readErr) {
+				if removeErr := os.Remove(name); removeErr != nil && !os.IsNotExist(removeErr) {
+					err = errors.Join(err, removeErr)
+				}
+			} else {
+				err = errors.Join(err, registry.AtomicWrite(name, old, 0644))
+			}
+		}()
+	}
+	if err = registry.AtomicWrite(config, []byte(Render(r)), 0644); err != nil {
 		return err
 	}
-	if err := registry.WriteJSON(g.Store.Path("gateway", "public", "catalog.json"), CatalogWithReadiness(r, g.Store), 0644); err != nil {
+	if err = registry.WriteJSON(catalog, presentation.Catalog(g.Store, r), 0644); err != nil {
 		return err
 	}
 	// 首次安装时网关尚未启动，后续由安装流程启动。
@@ -143,13 +120,5 @@ func (g Gateway) Reload(ctx context.Context) error {
 	if err = g.Validate(ctx, r); err != nil {
 		return err
 	}
-	old, err := os.ReadFile(g.Store.Path("gateway", "Caddyfile"))
-	if err != nil && !os.IsNotExist(err) {
-		return err
-	}
-	if err = g.Commit(ctx, r); err != nil {
-		_ = registry.AtomicWrite(filepath.Join(g.Store.Root, "gateway", "Caddyfile"), old, 0644)
-		return err
-	}
-	return nil
+	return g.Commit(ctx, r)
 }

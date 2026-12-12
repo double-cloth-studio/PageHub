@@ -2,13 +2,11 @@ package importer
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"os"
 	"path/filepath"
-	"regexp"
 	"strings"
 	"time"
 
@@ -67,7 +65,7 @@ func (i Importer) Import(ctx context.Context, archive string, opts Options) (pla
 		input.Close()
 		return plan, err
 	}
-	copied, copyErr := io.Copy(output, io.LimitReader(input, MaxArchive+1))
+	copied, copyErr := io.Copy(output, contextReader{ctx, io.LimitReader(input, MaxArchive+1)})
 	input.Close()
 	closeErr := output.Close()
 	if copyErr != nil {
@@ -112,10 +110,7 @@ func (i Importer) Import(ctx context.Context, archive string, opts Options) (pla
 			if !opts.Update {
 				return plan, errors.New("应用 ID 已登记，请使用 update")
 			}
-			continue
-		}
-		if manifests.Conflict(m, a.Manifest) {
-			return plan, errors.New("应用 URL 路径冲突")
+			break
 		}
 	}
 	if opts.Update && old == nil {
@@ -131,18 +126,16 @@ func (i Importer) Import(ctx context.Context, archive string, opts Options) (pla
 		plan.Project = old.Project
 	}
 	if opts.AdoptProject != "" {
-		if old != nil || m.Kind != "compose" || !regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{0,62}$`).MatchString(opts.AdoptProject) || opts.AdoptProject == "pagehub-gateway" || opts.AdoptProject == "pagehub-portal" {
+		if old != nil || m.Kind != "compose" || !manifests.ValidProject(opts.AdoptProject) {
 			return plan, errors.New("接管目标或应用类型无效")
 		}
 		plan.Project = opts.AdoptProject
 		plan.Effects = append(plan.Effects, "显式接管现有 Compose 工程，保留真实镜像、环境变量和具名卷，将 Web 服务连接共享入口")
 	}
-	for _, entry := range r.Apps {
-		if entry.Project == plan.Project && entry.Manifest.ID != m.ID {
-			return plan, errors.New("该 Compose 工程已被其他应用登记")
-		}
-	}
 	a := registry.Record{Manifest: m, Digest: digest, Directory: content, Project: plan.Project, UpdatedAt: time.Now().UTC()}
+	if err = r.CheckRegistration(a, old); err != nil {
+		return plan, err
+	}
 	if m.Kind == "external" || m.Kind == "external-compose" {
 		plan.Effects = []string{"登记应用目录与网关路由", "生命周期操作仅作用于已有容器，备份使用原部署工具"}
 		plan.Preflight = i.Adapter.PreflightExternal(ctx, a)
@@ -164,13 +157,11 @@ func (i Importer) Import(ctx context.Context, archive string, opts Options) (pla
 		return plan, err
 	}
 	defer unlock()
-	if old != nil && m.Kind != "static" && m.Kind != "external" && m.Kind != "external-compose" {
-		if err = CheckMaintenance(opts.MaintenanceReceipt, m.ID, old.Digest); err != nil {
+	if old != nil {
+		if err = i.Store.Validate(*old); err != nil {
 			return plan, err
 		}
-	}
-	if old != nil && old.Manifest.Backup.Mode == "volume" {
-		if err = CheckBackupVerification(opts.MaintenanceReceipt, m.ID, old.Digest); err != nil {
+		if err = CheckMaintenance(ctx, opts.MaintenanceReceipt, *old); err != nil {
 			return plan, err
 		}
 	}
@@ -214,7 +205,7 @@ func (i Importer) Import(ctx context.Context, archive string, opts Options) (pla
 			return plan, adoptErr
 		}
 		adoptionOriginal = &original
-	} else if m.Kind != "static" && m.Kind != "external" && m.Kind != "external-compose" {
+	} else if m.OwnsContainers() {
 		if os.Getenv("PAGEHUB_OFFLINE") != "true" {
 			if err = i.PrepareImages(ctx, a); err != nil {
 				return plan, err
@@ -234,14 +225,8 @@ func (i Importer) Import(ctx context.Context, archive string, opts Options) (pla
 	if err != nil {
 		return plan, err
 	}
-	for _, entry := range r.Apps {
-		if entry.Manifest.ID == m.ID {
-			if old == nil || entry.Digest != old.Digest {
-				return plan, errors.New("登记版本已变更")
-			}
-		} else if manifests.Conflict(m, entry.Manifest) {
-			return plan, errors.New("路径已被其他导入占用")
-		}
+	if err = r.CheckRegistration(a, old); err != nil {
+		return plan, err
 	}
 	next := registry.Registry{SchemaVersion: 1, Apps: []registry.Record{}}
 	for _, entry := range r.Apps {
@@ -260,7 +245,7 @@ func (i Importer) Import(ctx context.Context, archive string, opts Options) (pla
 	}
 	started := false
 	oldRunning := false
-	if old != nil {
+	if old != nil && m.OwnsContainers() {
 		oldRunning = i.Adapter.Inspect(ctx, *old).Running
 	}
 	defer func() {
@@ -271,14 +256,14 @@ func (i Importer) Import(ctx context.Context, archive string, opts Options) (pla
 		defer cancel()
 		if started {
 			if adoptionOriginal != nil {
-				_ = i.Adapter.Stop(recoveryCtx, a)
-				_ = i.Adapter.Start(recoveryCtx, *adoptionOriginal)
+				err = errors.Join(err, i.Adapter.Stop(recoveryCtx, a), i.Adapter.Start(recoveryCtx, *adoptionOriginal))
 			} else if old == nil {
-				_, _ = i.Adapter.Docker.Compose(recoveryCtx, a, "down", "--timeout", "30")
+				_, cleanupErr := i.Adapter.Docker.Compose(recoveryCtx, a, "down", "--timeout", "30")
+				err = errors.Join(err, cleanupErr)
 			} else {
-				_ = i.Adapter.Stop(recoveryCtx, a)
+				err = errors.Join(err, i.Adapter.Stop(recoveryCtx, a))
 				if oldRunning {
-					_ = i.Adapter.Start(recoveryCtx, *old)
+					err = errors.Join(err, i.Adapter.Start(recoveryCtx, *old))
 				}
 			}
 		}
@@ -289,13 +274,13 @@ func (i Importer) Import(ctx context.Context, archive string, opts Options) (pla
 			err = fmt.Errorf("%w；旧注册表恢复失败", err)
 		}
 	}()
-	if old != nil && old.Manifest.Kind != "static" {
+	if old != nil && m.OwnsContainers() {
 		started = true
 		if err = i.Adapter.Stop(ctx, *old); err != nil {
 			return plan, err
 		}
 	}
-	if (m.Startup == "always" || adoptionOriginal != nil) && m.Kind != "static" && m.Kind != "external" && m.Kind != "external-compose" {
+	if (m.Startup == "always" || adoptionOriginal != nil) && m.OwnsContainers() {
 		started = true
 		if err = i.Adapter.Start(ctx, a); err != nil {
 			return plan, err
@@ -325,39 +310,16 @@ func (i Importer) WaitHealthy(ctx context.Context, a registry.Record) error {
 	if a.Managed != nil {
 		duration = 180 * time.Second
 	}
-	timeout := time.NewTimer(duration)
-	defer timeout.Stop()
+	ctx, cancel := context.WithTimeoutCause(ctx, duration, errors.New("应用健康检查超时，已启动回退流程"))
+	defer cancel()
 	for {
 		if s := i.Adapter.Inspect(ctx, a); s.State == "healthy" {
 			return nil
 		}
 		select {
 		case <-ctx.Done():
-			return ctx.Err()
-		case <-timeout.C:
-			return errors.New("应用健康检查超时，已启动回退流程")
+			return context.Cause(ctx)
 		case <-ticker.C:
 		}
 	}
-}
-
-func CheckMaintenance(file, id, digest string) error {
-	if file == "" {
-		return errors.New("容器更新需 --maintenance-receipt，记录外部备份、可恢复性和维护窗口")
-	}
-	b, err := os.ReadFile(file)
-	if err != nil {
-		return err
-	}
-	var receipt struct {
-		ID              string    `json:"id"`
-		Digest          string    `json:"digest"`
-		Backup          string    `json:"backup"`
-		RestoreVerified bool      `json:"restore_verified"`
-		Expires         time.Time `json:"expires_at"`
-	}
-	if json.Unmarshal(b, &receipt) != nil || receipt.ID != id || receipt.Digest != digest || receipt.Backup == "" || !receipt.RestoreVerified || time.Now().After(receipt.Expires) {
-		return errors.New("维护收据无效或已过期")
-	}
-	return nil
 }

@@ -69,3 +69,35 @@ func TestSettingsRevisionConflict(t *testing.T) {
 		t.Fatal("接受了外部必要资源")
 	}
 }
+
+func TestDisplayAndCatalogStayConsistent(t *testing.T) {
+	store := registry.Store{Root: t.TempDir()}
+	r := registry.Registry{SchemaVersion: 1}
+	for _, id := range []string{"open", "private", "disabled"} {
+		app := registry.Record{Manifest: manifests.Manifest{ID: id, Visibility: "public"}, Managed: &registry.Managed{Commit: "仅管理端可见"}, Disabled: id == "disabled"}
+		if id == "private" {
+			app.Manifest.Visibility = "private"
+		}
+		r.Apps = append(r.Apps, app)
+	}
+	if err := store.Save(r); err != nil {
+		t.Fatal(err)
+	}
+	admin, public := AdminCatalog(store, r), Catalog(store, r)
+	if len(admin) != 3 || len(public) != 1 || public[0].ID != "open" || public[0].Managed || public[0].Commit != "" || !public[0].DisplayReady {
+		t.Fatalf("目录字段错误 %#v", public)
+	}
+	settings, err := Public(store)
+	if err != nil || len(settings.Projects) != 1 || validate(store, settings) != nil {
+		t.Fatalf("默认公开配置无效 %v", err)
+	}
+	for _, id := range []string{"private", "disabled", "missing"} {
+		settings.Projects[0].AppID = id
+		if validate(store, settings) == nil {
+			t.Fatalf("允许了 %s", id)
+		}
+	}
+	if localAsset("/assets/%2e%2e/test.png") || localAsset("/assets/%5ctest.png") {
+		t.Fatal("未拒绝编码路径越界")
+	}
+}

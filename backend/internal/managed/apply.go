@@ -13,10 +13,13 @@ import (
 	"github.com/double-cloth-studio/PageHub/backend/internal/importer"
 	"github.com/double-cloth-studio/PageHub/backend/internal/manifests"
 	"github.com/double-cloth-studio/PageHub/backend/internal/registry"
-	"gopkg.in/yaml.v3"
 )
 
-func (s Service) Apply(ctx context.Context, p Plan, approved string) (err error) {
+func (s Service) Apply(ctx context.Context, p Plan, approved string) error {
+	return s.apply(ctx, p, approved, "")
+}
+
+func (s Service) apply(ctx context.Context, p Plan, approved, currentPlatform string) (err error) {
 	if approved == "" || approved != p.SHA256 {
 		return errors.New("执行需要与计划精确匹配的 --approved-plan 摘要")
 	}
@@ -30,24 +33,27 @@ func (s Service) Apply(ctx context.Context, p Plan, approved string) (err error)
 		return err
 	}
 	defer unlock()
+	if currentPlatform != "" {
+		if err = s.checkSelfCurrent(currentPlatform); err != nil {
+			return err
+		}
+	}
 	// 配置及登记在审批后发生变化时，禁止执行旧计划。
-	currentConfig, err := s.Config()
+	configFile := s.ConfigFile()
+	configData, err := os.ReadFile(configFile)
+	if err != nil {
+		return err
+	}
+	currentConfig, err := desired.Decode(configData)
 	if err != nil {
 		return err
 	}
 	if desired.Digest(currentConfig) != desired.Digest(p.Config) {
 		return errors.New("配置已变更，请重新生成计划")
 	}
-	latest, err := s.Plan(ctx, p.Config, p.Adopt, false)
+	apps, err := s.verifyChanges(ctx, p)
 	if err != nil {
 		return err
-	}
-	for _, change := range p.Changes {
-		for _, current := range latest.Changes {
-			if change.ID == current.ID && change.Fingerprint != current.Fingerprint {
-				return errors.New("登记状态已变更，请重新生成计划")
-			}
-		}
 	}
 	completed := []string{}
 	operationFile := s.Legacy.Store.Path("state", "operations", fmt.Sprintf("apply-%d.json", time.Now().UnixNano()))
@@ -75,17 +81,11 @@ func (s Service) Apply(ctx context.Context, p Plan, approved string) (err error)
 		auditErr := registry.WriteJSON(operationFile, operation, 0600)
 		err = errors.Join(err, loadErr, auditErr)
 	}()
-	for _, change := range p.Changes {
+	for i, change := range p.Changes {
 		if change.Action == "noop" {
 			continue
 		}
-		var app desired.App
-		for _, candidate := range p.Config.Apps {
-			if candidate.ID == change.ID {
-				app = candidate
-			}
-		}
-		if err = s.applyApp(ctx, app, p.Config.Platform.PublicOrigin, change, p.Adopt); err != nil {
+		if err = s.applyApp(ctx, apps[i], p.Config.Platform.PublicOrigin, change, p.Adopt); err != nil {
 			return fmt.Errorf("%s 失败，已完成 %v，后续组件未执行: %w", change.ID, completed, err)
 		}
 		completed = append(completed, change.ID)
@@ -100,7 +100,44 @@ func (s Service) Apply(ctx context.Context, p Plan, approved string) (err error)
 	if err = s.WriteVersions(ctx); err != nil {
 		return err
 	}
-	return s.retain(p.Config.Update.RetainReleases)
+	if err = s.retain(p.Config.Update.RetainReleases); err != nil {
+		return err
+	}
+	// 持锁提交已核对的候选文件，避免部署期间编辑源文件使未审批配置进入正式路径。
+	if canonical := os.Getenv("PAGEHUB_CONFIG_FILE"); canonical != "" && canonical != configFile {
+		return registry.AtomicWrite(canonical, configData, 0600)
+	}
+	return nil
+}
+
+// 审批后只复核本地状态和接管对象，不重新解析已经冻结的远程分支。
+func (s Service) verifyChanges(ctx context.Context, p Plan) ([]desired.App, error) {
+	current, err := s.localChanges(p.Config, p.Adopt)
+	if err != nil {
+		return nil, err
+	}
+	if len(current) != len(p.Changes) {
+		return nil, errors.New("计划与配置的应用数量不符")
+	}
+	indices := make(map[string]int, len(current))
+	for i, change := range current {
+		indices[change.ID] = i
+	}
+	apps := make([]desired.App, len(current))
+	for i, change := range p.Changes {
+		index, ok := indices[change.ID]
+		if !ok || change.Fingerprint != current[index].Fingerprint || change.ConfigSHA256 != current[index].ConfigSHA256 {
+			return nil, errors.New("登记状态已变更，请重新生成计划")
+		}
+		delete(indices, change.ID)
+		apps[i] = p.Config.Apps[index]
+		if change.Action != "noop" && current[index].needsAdoptionCheck() {
+			if _, err = s.approvedAdoption(ctx, apps[i], change, p.Adopt); err != nil {
+				return nil, err
+			}
+		}
+	}
+	return apps, nil
 }
 
 func (s Service) applyApp(ctx context.Context, app desired.App, origin string, change Change, adopt bool) error {
@@ -113,7 +150,7 @@ func (s Service) applyApp(ctx context.Context, app desired.App, origin string, c
 	if err != nil {
 		return err
 	}
-	if old != nil && registry.Fingerprint(*old) != change.Fingerprint {
+	if (old == nil && change.Fingerprint != "") || (old != nil && registry.Fingerprint(*old) != change.Fingerprint) {
 		return errors.New("应用计划已过期")
 	}
 	if change.Action == "disable" {
@@ -122,37 +159,22 @@ func (s Service) applyApp(ctx context.Context, app desired.App, origin string, c
 		}
 		candidate := *old
 		candidate.Disabled = true
-		return s.switchRelease(ctx, candidate, old)
+		return s.switchRelease(ctx, candidate, old, old)
 	}
-	if old == nil && app.Deployment.Driver == "managed-compose" {
-		existing, err := s.inspectAdoption(ctx, app)
+	// 接管时用于恢复的容器基线可能尚未登记，路由锁内仍需核对原登记。
+	registered := old
+	if (old == nil || old.Managed == nil) && app.Deployment.Driver == "managed-compose" {
+		existing, err := s.approvedAdoption(ctx, app, change, adopt)
 		if err != nil {
 			return err
 		}
 		if existing != nil {
-			if !adopt || change.AdoptionSHA256 != desired.Digest(*existing) {
-				return errors.New("原项目在审批后发生变化，请重新生成接管计划")
-			}
 			baseline, err := s.captureAdoption(app, origin, *existing)
 			if err != nil {
 				return err
 			}
 			old = &baseline
 		}
-	}
-	if old != nil && old.Managed == nil && app.Deployment.Driver == "managed-compose" {
-		existing, err := s.inspectAdoption(ctx, app)
-		if err != nil {
-			return err
-		}
-		if existing == nil || desired.Digest(existing) != change.AdoptionSHA256 {
-			return errors.New("接管目标已变化")
-		}
-		baseline, err := s.captureAdoption(app, origin, *existing)
-		if err != nil {
-			return err
-		}
-		old = &baseline
 	}
 	candidate, err := s.prepare(ctx, app, origin, change.TargetCommit)
 	if err != nil {
@@ -197,13 +219,23 @@ func (s Service) applyApp(ctx context.Context, app desired.App, origin string, c
 			}
 		}
 	}
-	if err = s.switchRelease(ctx, candidate, old); err != nil && candidate.BackupReceipt != "" {
+	if err = s.switchRelease(ctx, candidate, old, registered); err != nil && candidate.BackupReceipt != "" {
 		return fmt.Errorf("%w；升级前已验证备份 %s", err, candidate.BackupReceipt)
 	}
 	return err
 }
 
-func (s Service) switchRelease(ctx context.Context, candidate registry.Record, old *registry.Record) (err error) {
+func (s Service) switchRelease(ctx context.Context, candidate registry.Record, old, registered *registry.Record) (err error) {
+	// 升级备份后旧服务已停写。取路由锁、读取登记或校验候选路由失败时仍需恢复它。
+	switching := false
+	defer func() {
+		if err == nil || switching || old == nil || old.Disabled || old.Manifest.Kind != "compose" || candidate.BackupReceipt == "" {
+			return
+		}
+		recovery, cancel := context.WithTimeout(context.WithoutCancel(ctx), 3*time.Minute)
+		defer cancel()
+		err = errors.Join(err, s.Legacy.Adapter.Start(recovery, *old))
+	}()
 	unlock, err := registry.Lock(s.Legacy.Store.Path("state", "routes.lock"))
 	if err != nil {
 		return err
@@ -213,28 +245,28 @@ func (s Service) switchRelease(ctx context.Context, candidate registry.Record, o
 	if err != nil {
 		return err
 	}
+	if err = r.CheckRegistration(candidate, registered); err != nil {
+		return err
+	}
 	next := registry.Registry{SchemaVersion: 1, Apps: []registry.Record{}}
 	for _, entry := range r.Apps {
 		if entry.Manifest.ID == candidate.Manifest.ID {
 			continue
 		}
-		if manifests.Conflict(entry.Manifest, candidate.Manifest) || entry.Project == candidate.Project {
-			return errors.New("路由或 Compose 项目已被其他应用占用")
-		}
 		next.Apps = append(next.Apps, entry)
 	}
 	next.Apps = append(next.Apps, candidate)
-	changed := false
+	if err = s.Legacy.Gateway.Validate(ctx, next); err != nil {
+		return err
+	}
+	switching = true
 	defer func() {
 		if err == nil {
 			return
 		}
 		recovery, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
 		defer cancel()
-		if !changed && old != nil && old.Manifest.Kind == "compose" && !old.Disabled {
-			err = errors.Join(err, s.Legacy.Adapter.Start(recovery, *old))
-		}
-		if changed && candidate.Manifest.Kind == "compose" {
+		if candidate.Manifest.Kind == "compose" {
 			stopErr := s.Legacy.Adapter.Stop(recovery, candidate)
 			if old != nil && old.Managed != nil && candidate.Managed.Image != old.Managed.Image {
 				restoreErr := stopErr
@@ -266,11 +298,7 @@ func (s Service) switchRelease(ctx context.Context, candidate registry.Record, o
 		}
 		err = errors.Join(err, s.Legacy.Gateway.Commit(recovery, r), s.Legacy.Store.Save(r))
 	}()
-	if err = s.Legacy.Gateway.Validate(ctx, next); err != nil {
-		return err
-	}
 	if candidate.Manifest.Kind == "compose" {
-		changed = true
 		if candidate.Disabled {
 			err = s.Legacy.Adapter.Stop(ctx, candidate)
 		} else {
@@ -291,28 +319,47 @@ func (s Service) switchRelease(ctx context.Context, candidate registry.Record, o
 	return s.Legacy.Store.Save(next)
 }
 
-func (s Service) Rollback(ctx context.Context, id string) error {
-	u, err := registry.Lock(s.Legacy.Store.Path("state", "platform.lock"))
-	if err != nil {
-		return err
+// lockManaged 在平台锁内获取应用锁。锁文件名仅来自合法 ID，登记和审批指纹均在锁内复核。
+func (s Service) lockManaged(id string) (registry.Record, func(), error) {
+	if !manifests.IDPattern.MatchString(id) {
+		return registry.Record{}, nil, errors.New("应用 ID 无效")
 	}
-	defer u()
-	u, err = registry.Lock(s.Legacy.Store.Path("state", "locks", id+".lock"))
+	unlock, err := registry.Lock(s.Legacy.Store.Path("state", "locks", id+".lock"))
 	if err != nil {
-		return err
+		return registry.Record{}, nil, err
 	}
-	defer u()
 	a, err := s.Legacy.Store.Get(id)
+	if err == nil {
+		err = s.checkRecord(a)
+	}
+	if err == nil && a.Managed == nil {
+		err = errors.New("目标应用已不再托管，请重新核对登记")
+	}
+	if err != nil {
+		unlock()
+		return registry.Record{}, nil, err
+	}
+	return a, unlock, nil
+}
+
+func (s Service) Rollback(ctx context.Context, id string) error {
+	global, err := registry.Lock(s.Legacy.Store.Path("state", "platform.lock"))
 	if err != nil {
 		return err
 	}
-	if err = s.checkRecord(a); err != nil {
+	defer global()
+	a, unlock, err := s.lockManaged(id)
+	if err != nil {
 		return err
 	}
-	if a.Managed == nil || a.Previous == nil {
+	defer unlock()
+	if a.Previous == nil {
 		return errors.New("没有可回退的托管版本")
 	}
 	previous := *a.Previous
+	if previous.Manifest.ID != id || previous.Project != a.Project || previous.Manifest.Kind != a.Manifest.Kind || (a.Manifest.Kind == "compose" && previous.Managed == nil) {
+		return errors.New("历史版本与当前托管应用不匹配")
+	}
 	if err = s.Legacy.Store.Validate(previous); err != nil {
 		return err
 	}
@@ -324,85 +371,70 @@ func (s Service) Rollback(ctx context.Context, id string) error {
 	a.Previous = nil
 	previous.Previous = &a
 	previous.Disabled = a.Disabled
-	return s.switchRelease(ctx, previous, &a)
+	return s.switchRelease(ctx, previous, &a, &a)
 }
 
 func (s Service) Uninstall(ctx context.Context, id string) error {
+	return s.uninstall(ctx, id, nil)
+}
+
+type purgeRequest struct {
+	backup string
+	volume string
+}
+
+func (s Service) Purge(ctx context.Context, id, backup, confirmation string) error {
+	return s.uninstall(ctx, id, &purgeRequest{backup: backup, volume: confirmation})
+}
+
+func (s Service) uninstall(ctx context.Context, id string, purge *purgeRequest) error {
 	u, err := registry.Lock(s.Legacy.Store.Path("state", "platform.lock"))
 	if err != nil {
 		return err
 	}
 	defer u()
-	return s.uninstallLocked(ctx, id)
-}
-
-func (s Service) uninstallLocked(ctx context.Context, id string) error {
-	a, err := s.Legacy.Store.Get(id)
+	// 包导入只需要应用锁。配置提交、失败恢复与最终清理结束前都不能释放它。
+	a, unlock, err := s.lockManaged(id)
 	if err != nil {
 		return err
 	}
-	if a.Managed == nil {
-		return s.Legacy.Remove(ctx, id)
-	}
-	if err = s.checkRecord(a); err != nil {
-		return err
+	defer unlock()
+	if purge != nil {
+		if a.Manifest.Kind != "compose" || purge.volume != a.Project+"_runtime" {
+			return errors.New("确认的卷名与应用不一致")
+		}
+		if err = s.verifyBackupFor(ctx, a, purge.backup); err != nil {
+			return err
+		}
 	}
 	// 配置保留禁用条目，再次 apply 不会重新安装已卸载应用。
-	c, err := s.Config()
-	if err != nil {
-		return err
-	}
-	original := c
-	c.Apps = append([]desired.App{}, c.Apps...)
 	data, err := os.ReadFile(s.ConfigFile())
 	if err != nil {
 		return err
 	}
-	var document yaml.Node
-	if err = yaml.Unmarshal(data, &document); err != nil {
-		return err
-	}
-	root := document.Content[0]
-	for i := 0; i+1 < len(root.Content); i += 2 {
-		if root.Content[i].Value != "apps" {
-			continue
-		}
-		for _, node := range root.Content[i+1].Content {
-			matches := false
-			for j := 0; j+1 < len(node.Content); j += 2 {
-				if node.Content[j].Value == "id" && node.Content[j+1].Value == id {
-					matches = true
-				}
-			}
-			if matches {
-				for j := 0; j+1 < len(node.Content); j += 2 {
-					if node.Content[j].Value == "enabled" {
-						node.Content[j+1].Value = "false"
-					}
-				}
-			}
-		}
-	}
-	disabled, err := yaml.Marshal(&document)
+	original, disabled, err := desired.DisableApp(data, id)
 	if err != nil {
 		return err
 	}
-	for i := range c.Apps {
-		if c.Apps[i].ID == id {
-			c.Apps[i].Enabled = false
-		}
+	c, err := desired.Decode(disabled)
+	if err != nil {
+		return err
 	}
-	if err = s.Legacy.Remove(ctx, id); err != nil {
+	if err = s.Legacy.RemoveLocked(ctx, a); err != nil {
 		return err
 	}
 	if err = s.SaveConfig(c); err != nil {
-		return errors.Join(err, s.switchRelease(ctx, a, nil))
+		return errors.Join(err, s.switchRelease(ctx, a, nil, nil))
 	}
 	if err = registry.AtomicWrite(s.ConfigFile(), disabled, 0600); err != nil {
-		return errors.Join(err, s.SaveConfig(original), s.switchRelease(ctx, a, nil))
+		return errors.Join(err, s.SaveConfig(original), s.switchRelease(ctx, a, nil, nil))
 	}
 	if a.Manifest.Kind == "static" {
 		return os.RemoveAll(s.Legacy.Store.Path("apps", id, "releases"))
+	}
+	if purge != nil {
+		_, err = s.Legacy.Adapter.Docker.Run(ctx, "", "volume", "rm", purge.volume)
+		return err
 	}
 	return nil
 }

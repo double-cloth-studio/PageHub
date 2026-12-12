@@ -13,9 +13,43 @@ import (
 	"testing"
 
 	"github.com/double-cloth-studio/PageHub/backend/internal/gateway"
+	"github.com/double-cloth-studio/PageHub/backend/internal/importer"
 	"github.com/double-cloth-studio/PageHub/backend/internal/manifests"
 	"github.com/double-cloth-studio/PageHub/backend/internal/registry"
 )
+
+func TestVolumeBackupPreservesServiceState(t *testing.T) {
+	root := t.TempDir()
+	script := `#!/bin/sh
+case "$*" in
+  "volume ls "*) echo example_data;;
+  "compose "*" ps --all --format json")
+    echo '[{"Service":"web","State":"running"},{"Service":"db","State":"exited"}]';;
+  "compose "*" stop --timeout 30") echo stop >> actions; exit 1;;
+  "compose "*" start web") echo start-web >> actions;;
+  *) echo unexpected >> actions; exit 1;;
+esac
+`
+	if err := os.WriteFile(filepath.Join(root, "docker"), []byte(script), 0755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", root+string(os.PathListSeparator)+os.Getenv("PATH"))
+	s := Service{}
+	a := registry.Record{Manifest: manifests.Manifest{ID: "example", Kind: "compose"}, Project: "example", Directory: root}
+	if _, err := s.backupVolumes(t.Context(), a, root, true); err == nil || !strings.Contains(err.Error(), "先停止") {
+		t.Fatalf("正式恢复前应拒绝在线服务 %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(root, "actions")); !os.IsNotExist(err) {
+		t.Fatal("恢复前置检查不应操作在线服务")
+	}
+	if _, err := s.backupVolumes(t.Context(), a, root, false); err == nil {
+		t.Fatal("停机失败却继续了备份")
+	}
+	actions, err := os.ReadFile(filepath.Join(root, "actions"))
+	if err != nil || string(actions) != "stop\nstart-web\n" {
+		t.Fatalf("停机失败后应仅尝试恢复原有运行服务 %q %v", actions, err)
+	}
+}
 
 func TestStaticRestoreTransaction(t *testing.T) {
 	for _, fail := range []bool{false, true} {
@@ -73,7 +107,7 @@ func TestStaticRestoreTransaction(t *testing.T) {
 				t.Fatal(err)
 			}
 			sum := sha256.Sum256(data)
-			if err = registry.WriteJSON(filepath.Join(backup, "receipt.json"), backupReceipt{ID: "demo", Digest: a.Digest, Files: map[string]string{"bundle.zip": hex.EncodeToString(sum[:])}}, 0600); err != nil {
+			if err = registry.WriteJSON(filepath.Join(backup, "receipt.json"), importer.BackupReceipt{ID: "demo", Digest: a.Digest, Files: map[string]string{"bundle.zip": hex.EncodeToString(sum[:])}}, 0600); err != nil {
 				t.Fatal(err)
 			}
 			script := "#!/bin/sh\ncase \"$1\" in\nps) echo gateway;;\nexec) if [ -f \"$(dirname \"$0\")/fail\" ]; then rm \"$(dirname \"$0\")/fail\"; exit 1; fi;;\nesac\n"

@@ -15,7 +15,7 @@ if [[ "$PAGEHUB_OFFLINE" == true ]]; then
   bootstrap_runner="$PAGEHUB_SOURCE/bin/pagehub-runner"
   [[ -x "$bootstrap_runner" ]] || die '离线包缺少 pagehub-runner'
 else
-  docker run --rm -v "$PAGEHUB_SOURCE:/src:ro" -v "$bootstrap_dir:/out" -w /src/backend -e CGO_ENABLED=0 golang:1.25.4-alpine go build -trimpath -o /out/pagehub-runner ./cmd/runner
+  go_builder "$bootstrap_dir" go build -trimpath -o /out/pagehub-runner ./cmd/runner
   bootstrap_runner="$bootstrap_dir/pagehub-runner"
 fi
 "$bootstrap_runner" desired bootstrap-env -c "$config_file" > "$bootstrap_dir/config.env"

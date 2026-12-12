@@ -2,28 +2,25 @@ package lifecycle
 
 import (
 	"archive/tar"
+	"bytes"
 	"compress/gzip"
 	"context"
 	"crypto/sha256"
-	"encoding/hex"
-	"encoding/json"
 	"errors"
 	"fmt"
-	"github.com/double-cloth-studio/PageHub/backend/internal/importer"
-	"github.com/double-cloth-studio/PageHub/backend/internal/registry"
 	"io"
+	"maps"
 	"os"
 	"path"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"time"
-)
 
-type backupReceipt struct {
-	ID     string            `json:"id"`
-	Digest string            `json:"digest"`
-	Files  map[string]string `json:"files"`
-}
+	"github.com/double-cloth-studio/PageHub/backend/internal/importer"
+	"github.com/double-cloth-studio/PageHub/backend/internal/manifests"
+	"github.com/double-cloth-studio/PageHub/backend/internal/registry"
+)
 
 // VerifyBackup 在隔离目录或卷中实际解包，并保留文件校验清单。
 func (s Service) VerifyBackup(ctx context.Context, id, directory string) error {
@@ -34,91 +31,89 @@ func (s Service) VerifyBackup(ctx context.Context, id, directory string) error {
 	if err = s.Store.Validate(a); err != nil {
 		return err
 	}
-	receipt, err := readBackup(directory, id, a.Digest)
+	directory, err = filepath.Abs(directory)
 	if err != nil {
 		return err
 	}
+	receipt, err := importer.ReadBackup(ctx, directory, a)
+	if err != nil {
+		return err
+	}
+	_, err = s.verifyBackup(ctx, a, directory, receipt)
+	return err
+}
+
+type fileChecksums map[string][sha256.Size]byte
+
+func (s Service) verifyBackup(ctx context.Context, a registry.Record, directory string, receipt importer.BackupReceipt) (fileChecksums, error) {
+	checksums := fileChecksums{}
 	if a.Manifest.Kind == "static" {
-		if len(receipt.Files) != 1 || receipt.Files["bundle.zip"] == "" {
-			return errors.New("静态备份文件清单无效")
-		}
 		stage, err := os.MkdirTemp("", "pagehub-verify-")
 		if err != nil {
-			return err
+			return nil, err
 		}
 		defer os.RemoveAll(stage)
-		if _, err = importer.Extract(ctx, filepath.Join(directory, "bundle.zip"), stage); err != nil {
-			return err
-		}
-		if err = s.Adapter.Validate(ctx, registry.Record{Manifest: a.Manifest, Directory: stage}); err != nil {
-			return err
+		if err = s.extractStatic(ctx, a, directory, stage, receipt.Files["bundle.zip"]); err != nil {
+			return nil, err
 		}
 	} else {
-		if a.Manifest.Backup.Mode != "volume" {
-			return errors.New("该应用须使用外部恢复工具")
-		}
 		for file := range receipt.Files {
-			if !strings.HasSuffix(file, ".tar.gz") {
-				return errors.New("卷归档名称无效")
-			}
-			if err = validateVolumeArchive(filepath.Join(directory, file)); err != nil {
-				return err
+			if err := validateVolumeArchive(ctx, filepath.Join(directory, file)); err != nil {
+				return nil, err
 			}
 			volume := fmt.Sprintf("pagehub-verify-%d", time.Now().UnixNano())
-			if _, err = s.Adapter.Docker.Run(ctx, "", "volume", "create", volume); err != nil {
-				return err
+			if _, err := s.Adapter.Docker.Run(ctx, "", "volume", "create", volume); err != nil {
+				return nil, err
 			}
 			result, restoreErr := s.restoreVolume(ctx, directory, file, volume)
 			cleanupCtx, cancel := context.WithTimeout(context.Background(), time.Minute)
 			_, cleanupErr := s.Adapter.Docker.Run(cleanupCtx, "", "volume", "rm", volume)
 			cancel()
-			if err = errors.Join(restoreErr, cleanupErr); err != nil {
-				return err
+			if err := errors.Join(restoreErr, cleanupErr); err != nil {
+				return nil, err
 			}
-			if err = registry.AtomicWrite(filepath.Join(directory, file+".verified-files"), result, 0600); err != nil {
-				return err
+			if err := registry.AtomicWrite(filepath.Join(directory, file+".verified-files"), result, 0600); err != nil {
+				return nil, err
 			}
+			checksums[file] = sha256.Sum256(result)
 		}
 	}
-	return registry.WriteJSON(filepath.Join(directory, "verification.json"), map[string]any{"id": id, "digest": a.Digest, "files": receipt.Files, "restore_verified": true, "verified_at": time.Now().UTC()}, 0600)
+	return checksums, registry.WriteJSON(filepath.Join(directory, "verification.json"), map[string]any{"id": receipt.ID, "digest": receipt.Digest, "files": receipt.Files, "restore_verified": true, "verified_at": time.Now().UTC()}, 0600)
 }
 
-func readBackup(directory, id, digest string) (backupReceipt, error) {
-	var r backupReceipt
-	data, err := os.ReadFile(filepath.Join(directory, "receipt.json"))
+func (s Service) extractStatic(ctx context.Context, a registry.Record, directory, stage, expected string) error {
+	digest, err := importer.Extract(ctx, filepath.Join(directory, "bundle.zip"), stage)
 	if err != nil {
-		return r, err
+		return err
 	}
-	if json.Unmarshal(data, &r) != nil || r.ID != id || r.Digest != digest || len(r.Files) == 0 {
-		return r, errors.New("备份与当前应用版本不匹配")
+	if digest != expected {
+		return errors.New("静态备份在校验后已变更")
 	}
-	for name, expected := range r.Files {
-		if filepath.Base(name) != name || strings.ContainsAny(name, "/\\") || len(expected) != 64 {
-			return r, errors.New("备份文件清单无效")
-		}
-		f, err := os.Open(filepath.Join(directory, name))
-		if err != nil {
-			return r, err
-		}
-		h := sha256.New()
-		_, err = io.Copy(h, f)
-		f.Close()
-		if err != nil {
-			return r, err
-		}
-		if hex.EncodeToString(h.Sum(nil)) != expected {
-			return r, errors.New("备份 SHA-256 校验失败")
-		}
+	data, err := os.ReadFile(filepath.Join(stage, "app.yaml"))
+	if err != nil {
+		return err
 	}
-	return r, nil
+	m, err := manifests.Decode(data, s.Adapter.DevImages)
+	if err != nil {
+		return err
+	}
+	if !reflect.DeepEqual(m, a.Manifest) {
+		return errors.New("静态备份中的应用清单与登记版本不匹配")
+	}
+	return s.Adapter.Validate(ctx, registry.Record{Manifest: m, Directory: stage})
 }
 
-func validateVolumeArchive(file string) error {
+func validateVolumeArchive(ctx context.Context, file string) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	f, err := os.Open(file)
 	if err != nil {
 		return err
 	}
 	defer f.Close()
+	stop := context.AfterFunc(ctx, func() { _ = f.Close() })
+	defer stop()
 	gz, err := gzip.NewReader(f)
 	if err != nil {
 		return err
@@ -128,6 +123,14 @@ func validateVolumeArchive(file string) error {
 	for {
 		h, err := tr.Next()
 		if err == io.EOF {
+			// TAR 结束标记早于 gzip 校验尾，继续读完合法填充才可确认归档完整。
+			tail, err := io.ReadAll(io.LimitReader(gz, (1<<20)+1))
+			if err != nil {
+				return err
+			}
+			if len(tail) > 1<<20 || len(bytes.Trim(tail, "\x00")) != 0 {
+				return errors.New("卷归档尾部无效")
+			}
 			return nil
 		}
 		if err != nil {
@@ -149,22 +152,25 @@ func (s Service) Restore(ctx context.Context, id, directory string, dry bool) (e
 	if err != nil {
 		return err
 	}
-	unlock, err := registry.Lock(s.Store.Path("state", "locks", id+".lock"))
+	a, unlock, err := s.lockRecord(id)
 	if err != nil {
 		return err
 	}
 	defer unlock()
-	if err = s.VerifyBackup(ctx, id, directory); err != nil {
-		return err
-	}
-	if dry {
-		return nil
-	}
-	a, err := s.Store.Get(id)
+	receipt, err := importer.ReadBackup(ctx, directory, a)
 	if err != nil {
 		return err
 	}
-	safety, err := s.backupLocked(ctx, a)
+	if !dry && a.Manifest.Kind != "static" {
+		if err = s.checkRestoreTarget(ctx, a, receipt); err != nil {
+			return err
+		}
+	}
+	checksums, err := s.verifyBackup(ctx, a, directory, receipt)
+	if err != nil || dry {
+		return err
+	}
+	safety, err := s.backupLocked(ctx, a, true)
 	if err != nil {
 		return err
 	}
@@ -176,50 +182,65 @@ func (s Service) Restore(ctx context.Context, id, directory string, dry bool) (e
 		err = errors.Join(err, registry.WriteJSON(s.Store.Path("state", "restores", fmt.Sprintf("%d.json", time.Now().UnixNano())), map[string]any{"id": id, "backup": directory, "safety_backup": safety, "state": state, "at": time.Now().UTC()}, 0600))
 	}()
 	if a.Manifest.Kind == "static" {
-		return s.restoreStatic(ctx, a, directory)
+		return s.restoreStatic(ctx, a, directory, receipt.Files["bundle.zip"])
 	}
-	// 正式恢复要求应用已停止，避免数据库与卷写入发生竞争。
-	out, err := s.Adapter.Docker.Compose(ctx, a, "ps", "--status", "running", "--quiet")
-	if err != nil {
-		return err
-	}
-	if strings.TrimSpace(string(out)) != "" {
-		return errors.New("请先停止应用后执行正式恢复，当前数据已自动备份")
-	}
-	receipt, err := readBackup(directory, id, a.Digest)
-	if err != nil {
-		return err
-	}
-	volumes, err := s.Adapter.Docker.Run(ctx, "", "volume", "ls", "--filter", "label=com.docker.compose.project="+a.Project, "--format", "{{.Name}}")
-	if err != nil {
-		return err
-	}
-	allowed := map[string]bool{}
-	for _, v := range strings.Fields(string(volumes)) {
-		allowed[v] = true
-	}
+	// 如果当前卷含不支持恢复的链接或特殊文件，不能用这份安全备份兜底。
 	for file := range receipt.Files {
-		if !allowed[strings.TrimSuffix(file, ".tar.gz")] {
-			return errors.New("备份包含非当前工程卷")
+		if err = validateVolumeArchive(ctx, filepath.Join(safety, file)); err != nil {
+			return fmt.Errorf("安全备份不可恢复，保留当前卷: %w", err)
 		}
+	}
+	// 安全备份可能耗时较长，覆盖数据前再次核对输入、卷集合和运行状态。
+	current, err := importer.ReadBackup(ctx, directory, a)
+	if err != nil {
+		return err
+	}
+	if !maps.Equal(current.Files, receipt.Files) {
+		return errors.New("卷备份在演练后已变更")
+	}
+	if err = s.checkRestoreTarget(ctx, a, receipt); err != nil {
+		return err
 	}
 	for file := range receipt.Files {
 		result, restoreErr := s.restoreVolume(ctx, directory, file, strings.TrimSuffix(file, ".tar.gz"))
 		if restoreErr != nil {
 			return restoreErr
 		}
-		expected, readErr := os.ReadFile(filepath.Join(directory, file+".verified-files"))
-		if readErr != nil {
-			return readErr
-		}
-		if string(result) != string(expected) {
+		if sha256.Sum256(result) != checksums[file] {
 			return errors.New("恢复后文件校验不一致，应用保持停止，请使用安全备份恢复")
 		}
 	}
 	return nil
 }
 
-func (s Service) restoreStatic(ctx context.Context, a registry.Record, directory string) (err error) {
+func (s Service) checkRestoreTarget(ctx context.Context, a registry.Record, receipt importer.BackupReceipt) error {
+	running, err := s.runningServices(ctx, a)
+	if err != nil {
+		return err
+	}
+	if len(running) != 0 {
+		return errors.New("请先停止应用后执行正式恢复")
+	}
+	volumes, err := s.projectVolumes(ctx, a)
+	if err != nil {
+		return err
+	}
+	return checkVolumeSet(volumes, receipt.Files)
+}
+
+func checkVolumeSet(volumes []string, files map[string]string) error {
+	if len(volumes) == 0 || len(volumes) != len(files) {
+		return errors.New("备份未完整覆盖当前工程卷")
+	}
+	for _, v := range volumes {
+		if _, ok := files[v+".tar.gz"]; !ok {
+			return errors.New("备份与当前工程卷不匹配")
+		}
+	}
+	return nil
+}
+
+func (s Service) restoreStatic(ctx context.Context, a registry.Record, directory, expected string) (err error) {
 	parent := s.Store.Path("apps", a.Manifest.ID, "restores")
 	if err = os.MkdirAll(parent, 0755); err != nil {
 		return err
@@ -232,15 +253,12 @@ func (s Service) restoreStatic(ctx context.Context, a registry.Record, directory
 	if err = os.Chmod(stage, 0755); err != nil {
 		return err
 	}
-	if _, err = importer.Extract(ctx, filepath.Join(directory, "bundle.zip"), stage); err != nil {
+	if err = s.extractStatic(ctx, a, directory, stage, expected); err != nil {
 		return err
 	}
 	next := a
 	next.StaticRestore = filepath.Base(stage)
 	next.UpdatedAt = time.Now().UTC()
-	if err = s.Adapter.Validate(ctx, registry.Record{Manifest: a.Manifest, Directory: stage}); err != nil {
-		return err
-	}
 	if err = s.Store.Validate(next); err != nil {
 		return err
 	}

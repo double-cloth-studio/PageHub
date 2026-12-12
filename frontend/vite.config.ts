@@ -7,6 +7,7 @@ export default defineConfig(({ mode }) => ({
   server: {
     proxy: mode === "ui" ? undefined : {
       "/_pagehub/api": "http://127.0.0.1:8091",
+      "/_pagehub/social": "http://127.0.0.1:8091",
       "/admin/api": "http://127.0.0.1:8091",
     },
   },

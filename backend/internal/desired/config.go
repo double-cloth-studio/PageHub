@@ -13,6 +13,7 @@ import (
 	"os"
 	"path"
 	"regexp"
+	"slices"
 	"strings"
 
 	"github.com/double-cloth-studio/PageHub/backend/internal/manifests"
@@ -107,7 +108,7 @@ const StaticRepository = "https://github.com/double-cloth-studio/Whalgebra.git"
 
 var branchPattern = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9._/-]{0,127}$`)
 var rootPattern = regexp.MustCompile(`^/[a-zA-Z0-9/_-]+$`)
-var projectPattern = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{0,62}$`)
+var originPattern = regexp.MustCompile(`^https?://(?:[a-zA-Z0-9.-]+|\[[a-fA-F0-9:.]+\])(?::[0-9]+)?$`)
 
 func Load(file string) (Config, error) {
 	b, err := os.ReadFile(file)
@@ -118,34 +119,49 @@ func Load(file string) (Config, error) {
 }
 
 func Decode(data []byte) (Config, error) {
-	var document yaml.Node
-	if err := yaml.Unmarshal(data, &document); err != nil {
+	return decode(data, &yaml.Node{})
+}
+
+func field(node *yaml.Node, key string) *yaml.Node {
+	for i := 0; i+1 < len(node.Content); i += 2 {
+		if node.Content[i].Value == key {
+			return node.Content[i+1]
+		}
+	}
+	return nil
+}
+
+func decode(data []byte, document *yaml.Node) (Config, error) {
+	if err := yaml.Unmarshal(data, document); err != nil {
 		return Config{}, errors.New("配置 YAML 格式无效（内容已隐藏）")
 	}
-	if len(document.Content) != 1 {
+	if len(document.Content) != 1 || document.Content[0].Kind != yaml.MappingNode {
 		return Config{}, errors.New("配置缺少根对象")
 	}
-	root := document.Content[0]
-	for i := 0; i+1 < len(root.Content); i += 2 {
-		if root.Content[i].Value != "apps" {
+	apps := field(document.Content[0], "apps")
+	if apps == nil || (apps.Kind != yaml.SequenceNode && apps.Tag != "!!null") {
+		return Config{}, errors.New("apps 必须为数组，没有应用时请使用 []")
+	}
+	for _, app := range apps.Content {
+		if enabled := field(app, "enabled"); enabled == nil || enabled.Tag != "!!bool" {
+			return Config{}, errors.New("每个应用须显式声明布尔 enabled")
+		}
+		settings := field(app, "settings")
+		if settings == nil {
 			continue
 		}
-		for _, app := range root.Content[i+1].Content {
-			enabled := false
-			for j := 0; j+1 < len(app.Content); j += 2 {
-				if app.Content[j].Value == "enabled" {
-					enabled = app.Content[j+1].Tag == "!!bool"
-				}
-				if app.Content[j].Value == "settings" {
-					for k := 1; k < len(app.Content[j+1].Content); k += 2 {
-						if app.Content[j+1].Content[k].Tag != "!!str" {
-							return Config{}, errors.New("settings 的值须显式使用字符串")
-						}
-					}
-				}
-			}
-			if !enabled {
-				return Config{}, errors.New("每个应用须显式声明布尔 enabled")
+		if settings.Kind == yaml.AliasNode {
+			settings = settings.Alias
+		}
+		if settings.Tag == "!!null" {
+			continue
+		}
+		if settings.Kind != yaml.MappingNode {
+			return Config{}, errors.New("settings 必须为对象")
+		}
+		for k := 1; k < len(settings.Content); k += 2 {
+			if settings.Content[k].Tag != "!!str" {
+				return Config{}, errors.New("settings 的值须显式使用字符串")
 			}
 		}
 	}
@@ -162,6 +178,10 @@ func Decode(data []byte) (Config, error) {
 	if c.Platform.Branch == "" {
 		c.Platform.Branch = c.Update.DefaultBranch
 	}
+	// 旧版空切片快照可能写成 null，读取后统一为数组以便再次保存和计算计划摘要。
+	if c.Apps == nil {
+		c.Apps = []App{}
+	}
 	for i := range c.Apps {
 		if c.Apps[i].Source.Branch == "" {
 			c.Apps[i].Source.Branch = c.Update.DefaultBranch
@@ -171,6 +191,24 @@ func Decode(data []byte) (Config, error) {
 		}
 	}
 	return c, c.Validate()
+}
+
+// DisableApp 返回用于回退的原配置和保留注释的候选 YAML。应用已从配置移除时保留输入。
+func DisableApp(data []byte, id string) (Config, []byte, error) {
+	var document yaml.Node
+	original, err := decode(data, &document)
+	if err != nil {
+		return Config{}, nil, err
+	}
+	for i, app := range original.Apps {
+		if app.ID == id && app.Enabled {
+			node := field(document.Content[0], "apps").Content[i]
+			field(node, "enabled").Value = "false"
+			updated, err := yaml.Marshal(&document)
+			return original, updated, err
+		}
+	}
+	return original, data, nil
 }
 
 func validBranch(branch string) bool {
@@ -194,11 +232,11 @@ func (c Config) Validate() error {
 		return errors.New("平台 root 或 source_dir 无效")
 	}
 	u, err := url.Parse(p.PublicOrigin)
-	if err != nil || (u.Scheme != "https" && u.Scheme != "http") || u.Hostname() == "" || u.User != nil || u.Path != "" || u.RawQuery != "" || u.ForceQuery || u.Fragment != "" || !regexp.MustCompile(`^https?://[a-zA-Z0-9.\[\]:-]+$`).MatchString(p.PublicOrigin) {
+	if err != nil || !originPattern.MatchString(p.PublicOrigin) {
 		return errors.New("public_origin 必须为不含路径和凭据的完整 HTTP(S) Origin")
 	}
-	if strings.HasSuffix(u.Host, ":") {
-		return errors.New("public_origin 端口不能为空")
+	if strings.HasPrefix(u.Host, "[") && (!strings.Contains(u.Hostname(), ":") || net.ParseIP(u.Hostname()) == nil) {
+		return errors.New("public_origin 的 IPv6 地址无效")
 	}
 	if u.Port() != "" {
 		if port, err := net.LookupPort("tcp", u.Port()); err != nil || port == 0 {
@@ -218,20 +256,29 @@ func (c Config) Validate() error {
 	}
 	projects := map[string]bool{}
 	aliases := map[string]bool{}
+	ids := make(map[string]bool, len(c.Apps))
+	paths := make([]string, len(c.Apps))
 	for i, a := range c.Apps {
 		if err := a.Validate(p.PublicOrigin); err != nil {
 			return fmt.Errorf("应用 %d: %w", i+1, err)
 		}
-		for _, b := range c.Apps[:i] {
-			if manifests.Conflict(manifests.Manifest{ID: a.ID, Path: a.Path}, manifests.Manifest{ID: b.ID, Path: b.Path}) {
-				return errors.New("应用 ID 或路径重复、重叠")
-			}
+		if ids[a.ID] {
+			return errors.New("应用 ID 重复")
 		}
+		ids[a.ID] = true
+		paths[i] = a.Path
 		if a.Deployment.Driver == "managed-compose" {
 			if projects[a.Deployment.Project] || aliases[a.Deployment.IngressAlias] {
 				return errors.New("Compose 项目名或网络别名重复")
 			}
 			projects[a.Deployment.Project], aliases[a.Deployment.IngressAlias] = true, true
+		}
+	}
+	// 所有路径均以斜杠结尾。排序后，重叠路径必然出现在父路径之后的相邻位置。
+	slices.Sort(paths)
+	for i := 1; i < len(paths); i++ {
+		if strings.HasPrefix(paths[i], paths[i-1]) {
+			return errors.New("应用路径重复、重叠")
 		}
 	}
 	return nil
@@ -273,13 +320,13 @@ func (a App) Validate(origin string) error {
 		if len(strings.TrimSuffix(a.Path, "/")) > 256 {
 			return errors.New("Travel Diary 的公开基路径最长为 256 个字符")
 		}
-		if a.Source.Repository != DiaryRepository || !projectPattern.MatchString(d.Project) || strings.HasPrefix(d.Project, "pagehub-") || d.Service != "app" || d.UpstreamPort != 9000 || !manifests.IDPattern.MatchString(d.IngressAlias) || len(a.Source.SparsePaths) > 0 || d.Publish.SourceFile != "" || d.Publish.TargetFile != "" {
+		if a.Source.Repository != DiaryRepository || !manifests.ValidProject(d.Project) || strings.HasPrefix(d.Project, "pagehub-") || d.Service != "app" || d.UpstreamPort != 9000 || !manifests.IDPattern.MatchString(d.IngressAlias) || len(a.Source.SparsePaths) > 0 || d.Publish.SourceFile != "" || d.Publish.TargetFile != "" {
 			return errors.New("managed-compose 只支持受审核的 Travel Diary app/9000 适配器")
 		}
-		if strings.Join(d.ComposeFiles, ",") != "compose.yaml,compose.build.yaml,compose.portal.yaml" || a.Persistence.Kind != "compose-volume" || a.Persistence.Volume != "runtime" || a.Persistence.BackupDriver != "travel-diary-native" || !a.Persistence.RetainOnUninstall {
+		if !slices.Equal(d.ComposeFiles, []string{"compose.yaml", "compose.build.yaml", "compose.portal.yaml"}) || a.Persistence.Kind != "compose-volume" || a.Persistence.Volume != "runtime" || a.Persistence.BackupDriver != "travel-diary-native" || !a.Persistence.RetainOnUninstall {
 			return errors.New("日记必须使用 Portal Compose、稳定 runtime 卷及原生备份并保留数据")
 		}
-		allowed := map[string]string{"TRAVEL_DEPLOYMENT_MODE": "portal", "TRAVEL_BASE_PATH": strings.TrimSuffix(a.Path, "/"), "TRAVEL_PORTAL_NETWORK": "pagehub-ingress", "TRAVEL_PORTAL_ALIAS": d.IngressAlias}
+		allowed := a.portalSettings()
 		for key, value := range a.Settings {
 			if fixed, ok := allowed[key]; ok {
 				if value != fixed {
@@ -307,9 +354,24 @@ func Digest(value any) string {
 	return hex.EncodeToString(sum[:])
 }
 
+func (a App) portalSettings() map[string]string {
+	return map[string]string{
+		"TRAVEL_DEPLOYMENT_MODE": "portal",
+		"TRAVEL_BASE_PATH":       strings.TrimSuffix(a.Path, "/"),
+		"TRAVEL_PORTAL_NETWORK":  "pagehub-ingress",
+		"TRAVEL_PORTAL_ALIAS":    a.Deployment.IngressAlias,
+	}
+}
+
 func (a App) Environment(origin string) map[string]string {
 	u, _ := url.Parse(origin)
-	env := map[string]string{"COMPOSE_PROJECT_NAME": a.Deployment.Project, "SITE_DOMAIN": u.Hostname(), "SITE_SCHEME": u.Scheme, "TRAVEL_PUBLIC_ORIGIN": origin, "TRAVEL_DEPLOYMENT_MODE": "portal", "TRAVEL_BASE_PATH": strings.TrimSuffix(a.Path, "/"), "TRAVEL_PORTAL_NETWORK": "pagehub-ingress", "TRAVEL_PORTAL_ALIAS": a.Deployment.IngressAlias, "TRAVEL_WRITE_MODE": "local", "TRAVEL_MEDIA_PREVIEWS_ENABLED": "true"}
+	env := a.portalSettings()
+	env["COMPOSE_PROJECT_NAME"] = a.Deployment.Project
+	env["SITE_DOMAIN"] = u.Hostname()
+	env["SITE_SCHEME"] = u.Scheme
+	env["TRAVEL_PUBLIC_ORIGIN"] = origin
+	env["TRAVEL_WRITE_MODE"] = "local"
+	env["TRAVEL_MEDIA_PREVIEWS_ENABLED"] = "true"
 	for key, value := range a.Settings {
 		env[key] = value
 	}

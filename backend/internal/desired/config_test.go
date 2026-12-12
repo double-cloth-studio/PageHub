@@ -1,18 +1,50 @@
 package desired
 
 import (
+	"fmt"
 	"os"
 	"strings"
 	"testing"
 )
 
-func example(t *testing.T) []byte {
+func example(t testing.TB) []byte {
 	t.Helper()
 	data, err := os.ReadFile("../../../config/pagehub.yaml.example")
 	if err != nil {
 		t.Fatal(err)
 	}
 	return data
+}
+
+func BenchmarkConfigValidate(b *testing.B) {
+	c, err := Decode(example(b))
+	if err != nil {
+		b.Fatal(err)
+	}
+	// 固定初始基线的显式 Portal 配置，避免示例精简后改变测试负载。
+	for key, value := range c.Apps[0].portalSettings() {
+		c.Apps[0].Settings[key] = value
+	}
+	static := c.Apps[1]
+	for _, count := range []int{2, 128, 512} {
+		b.Run(fmt.Sprintf("%d-apps", count), func(b *testing.B) {
+			config := c
+			config.Apps = make([]App, count)
+			config.Apps[0] = c.Apps[0]
+			for i := 1; i < count; i++ {
+				app := static
+				app.ID = fmt.Sprintf("calc-%d", i)
+				app.Path = "/" + app.ID + "/"
+				config.Apps[i] = app
+			}
+			b.ReportAllocs()
+			for b.Loop() {
+				if err := config.Validate(); err != nil {
+					b.Fatal(err)
+				}
+			}
+		})
+	}
 }
 
 func TestExampleAndDerivedEnvironment(t *testing.T) {
@@ -35,16 +67,23 @@ func TestExampleAndDerivedEnvironment(t *testing.T) {
 
 func TestRejectInvalidConfiguration(t *testing.T) {
 	base := strings.ReplaceAll(string(example(t)), "\r\n", "\n")
+	platform, _, _ := strings.Cut(base, "\napps:")
 	tests := map[string]string{
 		"unknown":              strings.Replace(base, "schema_version: 1", "schema_version: 1\nunknown: true", 1),
 		"nested unknown":       strings.Replace(base, "    service: app", "    service: app\n    privileged: true", 1),
 		"duplicate key":        strings.Replace(base, "schema_version: 1", "schema_version: 1\nschema_version: 1", 1),
 		"documents":            base + "\n---\nschema_version: 1\n",
 		"missing enabled":      strings.Replace(base, "    enabled: true\n", "", 1),
+		"missing apps":         platform,
+		"non-array apps":       platform + "\napps: {}\n",
+		"non-map settings":     strings.Replace(base, "    persistence:\n      kind: none", "    settings: []\n    persistence:\n      kind: none", 1),
+		"joined compose files": strings.Replace(base, "- compose.yaml\n        - compose.build.yaml\n        - compose.portal.yaml", "- compose.yaml,compose.build.yaml,compose.portal.yaml", 1),
 		"untrusted repository": strings.Replace(base, "double-cloth-studio/travel-diary.git", "attacker/travel-diary.git", 1),
 		"origin path":          strings.Replace(base, "https://example.com:63445", "https://example.com:63445/diary", 1),
 		"origin credentials":   strings.Replace(base, "https://example.com:63445", "https://user:password@example.com", 1),
 		"empty port":           strings.Replace(base, "https://example.com:63445", "https://example.com:", 1),
+		"double port":          strings.Replace(base, "https://example.com:63445", "https://example.com:8080:443", 1),
+		"malformed ipv6":       strings.Replace(base, "https://example.com:63445", "https://[a::b::c]", 1),
 		"zero port":            strings.Replace(base, "https://example.com:63445", "https://example.com:00", 1),
 		"port collision":       strings.Replace(base, "port: 8091", "port: 8080", 1),
 		"admin exposure":       strings.Replace(base, "bind: 127.0.0.1", "bind: 0.0.0.0", 1),
@@ -66,6 +105,75 @@ func TestRejectInvalidConfiguration(t *testing.T) {
 	}
 }
 
+func TestEmptyAppsAndIPv6(t *testing.T) {
+	platform, _, _ := strings.Cut(string(example(t)), "\napps:")
+	input := strings.Replace(platform, "https://example.com:63445", "https://[::1]:63445", 1)
+	if _, err := Decode([]byte(input + "\napps: []\n")); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestLegacyNullSnapshots(t *testing.T) {
+	base := strings.ReplaceAll(string(example(t)), "\r\n", "\n")
+	platform, _, _ := strings.Cut(base, "\napps:")
+	c, err := Decode([]byte(platform + "\napps: null\n"))
+	if err != nil || c.Apps == nil || len(c.Apps) != 0 {
+		t.Fatal("旧版空应用快照未正规化", err)
+	}
+	withNull := strings.Replace(base, "    persistence:\n      kind: none", "    settings: null\n    persistence:\n      kind: none", 1)
+	original, err := Decode([]byte(base))
+	if err != nil {
+		t.Fatal(err)
+	}
+	c, err = Decode([]byte(withNull))
+	if err != nil || Digest(c) != Digest(original) {
+		t.Fatal("旧版空 settings 未与省略 settings 保持一致", err)
+	}
+}
+
+func TestDisableAppPreservesCommentsAndOtherEntries(t *testing.T) {
+	data := append([]byte("# 需保留的维护说明\n"), example(t)...)
+	original, updated, err := DisableApp(data, "whalgebra")
+	if err != nil {
+		t.Fatal(err)
+	}
+	after, err := Decode(updated)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !original.Apps[1].Enabled || after.Apps[1].Enabled || !strings.Contains(string(updated), "需保留的维护说明") {
+		t.Fatal("未正确停用目标应用或丢失注释")
+	}
+	original.Apps[1].Enabled = false
+	if Digest(original) != Digest(after) {
+		t.Fatal("停用应用时改动了无关配置")
+	}
+	_, again, err := DisableApp(updated, "whalgebra")
+	if err != nil || string(again) != string(updated) {
+		t.Fatal("重复停用改变了已停用的配置", err)
+	}
+	if _, _, err = DisableApp(nil, "whalgebra"); err == nil {
+		t.Fatal("空配置被接受")
+	}
+}
+
+func TestPathConflictsIndependentOfOrder(t *testing.T) {
+	c, err := Decode(example(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	a := c.Apps[1]
+	a.ID, a.Path = "another-calc", "/calc/history/"
+	c.Apps = append([]App{a}, c.Apps...)
+	if err = c.Validate(); err == nil {
+		t.Fatal("父路径排在子路径后面时未识别重叠")
+	}
+	c.Apps[0].Path = "/calculator/"
+	if err = c.Validate(); err != nil || c.Apps[0].ID != a.ID {
+		t.Fatal("误判相似路径或改变配置顺序", err)
+	}
+}
+
 func TestDiaryBasePathLength(t *testing.T) {
 	c, err := Decode(example(t))
 	if err != nil {
@@ -80,5 +188,30 @@ func TestDiaryBasePathLength(t *testing.T) {
 	a.Path = "/b" + a.Path[1:]
 	if err := a.Validate(c.Platform.PublicOrigin); err == nil {
 		t.Fatal("接受了超过日记运行时上限的基路径")
+	}
+}
+
+func TestExplicitPortalSettingsRemainCompatible(t *testing.T) {
+	c, err := Decode(example(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	app := c.Apps[0]
+	derived := app.Environment(c.Platform.PublicOrigin)
+	for key, value := range map[string]string{
+		"TRAVEL_DEPLOYMENT_MODE": "portal", "TRAVEL_BASE_PATH": "/diary",
+		"TRAVEL_PORTAL_NETWORK": "pagehub-ingress", "TRAVEL_PORTAL_ALIAS": "travel-diary",
+	} {
+		if derived[key] != value {
+			t.Errorf("派生值错误 %s = %q", key, derived[key])
+		}
+		app.Settings[key] = value
+	}
+	if err = app.Validate(c.Platform.PublicOrigin); err != nil {
+		t.Fatal("与派生值一致的旧配置应继续生效", err)
+	}
+	app.Settings["TRAVEL_BASE_PATH"] = "/different"
+	if err = app.Validate(c.Platform.PublicOrigin); err == nil {
+		t.Fatal("接受了与公开路径冲突的基路径")
 	}
 }

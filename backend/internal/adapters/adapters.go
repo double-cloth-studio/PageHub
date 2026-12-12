@@ -1,10 +1,12 @@
 package adapters
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -93,11 +95,7 @@ func (b Builtin) Validate(ctx context.Context, a registry.Record) error {
 		if err != nil {
 			return err
 		}
-		var raw map[string]any
-		if err = yaml.Unmarshal(data, &raw); err != nil {
-			return err
-		}
-		if err = CheckRaw(raw); err != nil {
+		if err = validateComposeYAML(data); err != nil {
 			return err
 		}
 		out, err := b.Docker.Run(ctx, a.Directory, "compose", "--project-name", a.Project, "--project-directory", a.Directory, "-f", file, "config", "--format", "json")
@@ -146,36 +144,83 @@ func (b Builtin) Validate(ctx context.Context, a registry.Record) error {
 	return registry.WriteJSON(filepath.Join(a.Directory, "pagehub.runtime.json"), config, 0600)
 }
 
+func validateComposeYAML(data []byte) error {
+	decoder := yaml.NewDecoder(bytes.NewReader(data))
+	// 逐份检查多文档配置，避免只校验首段而将其余内容直接传给 Compose。
+	for first := true; ; first = false {
+		var raw map[string]any
+		if err := decoder.Decode(&raw); err != nil {
+			if err == io.EOF && !first {
+				return nil
+			}
+			return err
+		}
+		if err := checkRaw(raw, first); err != nil {
+			return err
+		}
+	}
+}
+
+func allowedServiceField(key string, value any) bool {
+	switch key {
+	case "image", "build", "command", "environment", "volumes", "networks", "healthcheck",
+		"depends_on", "restart", "expose", "working_dir", "user", "read_only", "tmpfs",
+		"cap_drop", "security_opt", "stop_grace_period", "init", "shm_size", "mem_limit",
+		"cpus", "pids_limit", "labels":
+		return true
+	case "entrypoint":
+		return value == nil
+	default:
+		return false
+	}
+}
+
 func CheckRaw(config map[string]any) error {
+	return checkRaw(config, true)
+}
+
+func checkRaw(config map[string]any, requireServices bool) error {
 	allowedTop := map[string]bool{"services": true, "volumes": true, "networks": true, "name": true, "version": true}
 	for key := range config {
 		if !allowedTop[key] {
 			return fmt.Errorf("不支持的 Compose 顶层字段 %s", key)
 		}
 	}
+	if _, exists := config["services"]; !exists && !requireServices {
+		return nil
+	}
 	services, ok := config["services"].(map[string]any)
 	if !ok || len(services) == 0 {
 		return errors.New("Compose 缺少 services")
-	}
-	allowed := map[string]bool{}
-	for _, key := range strings.Fields("image build command environment volumes networks healthcheck depends_on restart expose working_dir user read_only tmpfs cap_drop security_opt stop_grace_period init shm_size mem_limit cpus pids_limit labels") {
-		allowed[key] = true
 	}
 	for name, value := range services {
 		s, ok := value.(map[string]any)
 		if !ok {
 			return errors.New("服务格式无效")
 		}
-		for key := range s {
-			if key == "entrypoint" && s[key] == nil {
-				continue
-			}
-			if !allowed[key] {
+		for key, field := range s {
+			if !allowedServiceField(key, field) {
 				return fmt.Errorf("服务 %s 的字段 %s 不在权限白名单中", name, key)
 			}
 		}
 	}
 	return nil
+}
+
+func allowedSecurityOptions(value any) bool {
+	if value == nil {
+		return true
+	}
+	options, ok := value.([]any)
+	if !ok {
+		return false
+	}
+	for _, opt := range options {
+		if opt != "no-new-privileges:true" && opt != "no-new-privileges" {
+			return false
+		}
+	}
+	return true
 }
 
 func inside(root, target string) bool {
@@ -218,12 +263,8 @@ func CheckResolved(config map[string]any, dir, project string, dev bool) error {
 		} else if _, ok := s["image"]; !ok {
 			return errors.New("服务必须有镜像或受控本地构建")
 		}
-		if opts, ok := s["security_opt"].([]any); ok {
-			for _, opt := range opts {
-				if opt != "no-new-privileges:true" && opt != "no-new-privileges" {
-					return errors.New("security_opt 不在白名单")
-				}
-			}
+		if !allowedSecurityOptions(s["security_opt"]) {
+			return errors.New("security_opt 不在白名单")
 		}
 		if mounts, ok := s["volumes"].([]any); ok {
 			for _, mount := range mounts {

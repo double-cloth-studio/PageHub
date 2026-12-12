@@ -48,31 +48,23 @@ type OfflineRecord struct {
 
 var ErrConflict = errors.New("展示配置已被修改，请重新加载最新版本")
 
+func (record OfflineRecord) Matches(app registry.Record) bool {
+	return record.Passed && record.AppID == app.Manifest.ID && record.Fingerprint == registry.Fingerprint(app) &&
+		record.Target != "" && record.Evidence != "" && !record.VerifiedAt.IsZero()
+}
+
 func OfflineReady(store registry.Store, app registry.Record) bool {
 	var record OfflineRecord
 	data, err := os.ReadFile(store.Path("state", "offline", app.Manifest.ID+".json"))
-	return err == nil && json.Unmarshal(data, &record) == nil && record.Passed && record.AppID == app.Manifest.ID && record.Fingerprint == registry.Fingerprint(app) && record.Target != "" && record.Evidence != "" && !record.VerifiedAt.IsZero()
+	return err == nil && json.Unmarshal(data, &record) == nil && record.Matches(app)
 }
 func DisplayReady(store registry.Store, app registry.Record) bool {
-	return app.Manifest.Visibility == "public" && !app.Disabled && (app.Managed != nil || OfflineReady(store, app))
+	return app.Public() && (app.Managed != nil || OfflineReady(store, app))
 }
 
-func Load(store registry.Store) (Settings, error) {
+func readSettings(store registry.Store) (Settings, error) {
 	var settings Settings
 	data, err := os.ReadFile(store.Path("state", "portal", "ui-settings.json"))
-	if errors.Is(err, os.ErrNotExist) {
-		settings = Settings{SchemaVersion: 1, Revision: 0, Profile: Profile{Name: "Double Cloth", Signature: "Build. Explore. Create.", AvatarPath: "/assets/avatar.webp", GithubURL: "https://github.com/double-cloth-studio"}, Projects: []Project{}}
-		apps, loadErr := store.Load()
-		if loadErr != nil {
-			return settings, loadErr
-		}
-		for _, app := range apps.Apps {
-			if DisplayReady(store, app) {
-				settings.Projects = append(settings.Projects, Project{ID: app.Manifest.ID, AppID: app.Manifest.ID, DisplayOrder: len(settings.Projects), DisplayEnabled: true, Keywords: []string{}})
-			}
-		}
-		return settings, nil
-	}
 	if err != nil {
 		return settings, err
 	}
@@ -84,8 +76,35 @@ func Load(store registry.Store) (Settings, error) {
 	}
 	return settings, nil
 }
+
+func Load(store registry.Store) (Settings, error) {
+	settings, err := readSettings(store)
+	if errors.Is(err, os.ErrNotExist) {
+		return defaults(store)
+	}
+	return settings, err
+}
+
+func defaults(store registry.Store) (Settings, error) {
+	settings := Settings{SchemaVersion: 1, Revision: 0, Profile: Profile{Name: "Double Cloth", Signature: "Build. Explore. Create.", AvatarPath: "/assets/avatar.webp", GithubURL: "https://github.com/double-cloth-studio"}, Projects: []Project{}}
+	apps, loadErr := store.Load()
+	if loadErr != nil {
+		return settings, loadErr
+	}
+	for _, app := range apps.Apps {
+		if DisplayReady(store, app) {
+			settings.Projects = append(settings.Projects, Project{ID: app.Manifest.ID, AppID: app.Manifest.ID, DisplayOrder: len(settings.Projects), DisplayEnabled: true, Keywords: []string{}})
+		}
+	}
+	return settings, nil
+}
+
 func Public(store registry.Store) (Settings, error) {
-	settings, err := Load(store)
+	settings, err := readSettings(store)
+	// 无自定义配置时，默认项目已在同一份注册表上完成准入判断。
+	if errors.Is(err, os.ErrNotExist) {
+		return defaults(store)
+	}
 	if err != nil {
 		return settings, err
 	}
@@ -132,7 +151,7 @@ func Save(store registry.Store, next Settings) (Settings, error) {
 }
 func localAsset(value string) bool {
 	parsed, err := url.Parse(value)
-	return err == nil && parsed.Scheme == "" && parsed.Host == "" && strings.HasPrefix(parsed.Path, "/assets/") && !strings.Contains(value, "..") && !strings.Contains(value, "\\") && filepath.Ext(parsed.Path) != ""
+	return err == nil && parsed.Scheme == "" && parsed.Host == "" && strings.HasPrefix(parsed.Path, "/assets/") && !strings.Contains(parsed.Path, "..") && !strings.Contains(parsed.Path, "\\") && strings.HasPrefix(value, "/assets/") && filepath.Ext(parsed.Path) != ""
 }
 func validate(store registry.Store, settings Settings) error {
 	if settings.SchemaVersion != 1 || len(settings.Projects) > 500 || utf8.RuneCountInString(strings.TrimSpace(settings.Profile.Name)) < 1 || utf8.RuneCountInString(settings.Profile.Name) > 60 || utf8.RuneCountInString(settings.Profile.Signature) > 140 || !localAsset(settings.Profile.AvatarPath) {
@@ -141,6 +160,15 @@ func validate(store registry.Store, settings Settings) error {
 	github, err := url.Parse(settings.Profile.GithubURL)
 	if err != nil || github.Scheme != "https" || github.Host != "github.com" || github.User != nil {
 		return errors.New("GitHub 地址无效")
+	}
+	// 每次保存只加载一次，避免逐项目重复解析及混用不同登记版本。
+	r, err := store.Load()
+	if err != nil {
+		return errors.New("读取应用登记失败")
+	}
+	byID := make(map[string]*registry.Record, len(r.Apps))
+	for i := range r.Apps {
+		byID[r.Apps[i].Manifest.ID] = &r.Apps[i]
 	}
 	ids, appIDs, orders := map[string]bool{}, map[string]bool{}, map[int]bool{}
 	for _, project := range settings.Projects {
@@ -158,8 +186,8 @@ func validate(store registry.Store, settings Settings) error {
 				return errors.New("关键词过长")
 			}
 		}
-		app, err := store.Get(project.AppID)
-		if err != nil || !DisplayReady(store, app) {
+		app := byID[project.AppID]
+		if app == nil || !DisplayReady(store, *app) {
 			return errors.New("项目未登记、入口已禁用或当前版本尚未通过准入审核")
 		}
 		ids[project.ID], appIDs[project.AppID], orders[project.DisplayOrder] = true, true, true

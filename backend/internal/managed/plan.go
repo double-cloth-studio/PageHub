@@ -26,39 +26,6 @@ func (s Service) checkRecord(a registry.Record) error {
 	return s.Legacy.Store.Validate(a)
 }
 
-func (s Service) TargetPlan(ctx context.Context, c desired.Config, id string) (Plan, error) {
-	p, err := s.Plan(ctx, c, false, false)
-	if err != nil {
-		return p, err
-	}
-	found := false
-	for i := range p.Changes {
-		change := &p.Changes[i]
-		if change.ID != id {
-			change.Action = "noop"
-			continue
-		}
-		found = true
-		for _, a := range c.Apps {
-			if a.ID == id && a.Enabled {
-				change.TargetCommit, err = remoteCommit(ctx, a.Source.Repository, a.Source.Branch)
-				if err != nil {
-					return p, err
-				}
-				if change.TargetCommit != change.CurrentCommit {
-					change.Action = "update"
-				}
-			}
-		}
-	}
-	if !found {
-		return p, errors.New("更新目标未出现在配置中")
-	}
-	p.SHA256 = ""
-	p.SHA256 = desired.Digest(p)
-	return p, nil
-}
-
 type Change struct {
 	ID             string `json:"id"`
 	Action         string `json:"action"`
@@ -88,21 +55,108 @@ func configDigest(a desired.App, origin string) string {
 }
 
 func (s Service) Plan(ctx context.Context, c desired.Config, adopt bool, refresh bool) (Plan, error) {
-	p := Plan{Config: c, Adopt: adopt, Changes: []Change{}}
-	if err := c.Validate(); err != nil {
-		return p, err
+	return s.plan(ctx, c, planOptions{adopt: adopt, refresh: refresh})
+}
+
+func (s Service) TargetPlan(ctx context.Context, c desired.Config, id string) (Plan, error) {
+	if id == "" || id == "self" {
+		return Plan{}, errors.New("需要指定应用 ID")
 	}
-	if c.Platform.Root != s.Legacy.Store.Root {
-		return p, errors.New("配置 root 与当前平台不一致")
-	}
-	r, err := s.Legacy.Store.Load()
+	return s.plan(ctx, c, planOptions{target: id, refresh: true})
+}
+
+type planOptions struct {
+	adopt   bool
+	refresh bool
+	target  string
+}
+
+func (s Service) plan(ctx context.Context, c desired.Config, opts planOptions) (Plan, error) {
+	p := Plan{Config: c, Adopt: opts.adopt}
+	changes, err := s.localChanges(c, opts.adopt)
 	if err != nil {
 		return p, err
 	}
-	seen := map[string]bool{}
-	for _, a := range c.Apps {
+	found := opts.target == "" || opts.target == "self"
+	type ref struct{ repository, branch string }
+	// 同一计划中每个分支只冻结一次，避免多次查询期间分支移动。
+	commits := make(map[ref]string)
+	for i, app := range c.Apps {
+		change := &changes[i]
+		if opts.target != "" && app.ID != opts.target {
+			change.Action = "noop"
+			continue
+		}
+		found = true
+		if !app.Enabled {
+			continue
+		}
+		if change.needsAdoptionCheck() {
+			existing, err := s.inspectAdoption(ctx, app)
+			if err != nil {
+				return p, err
+			}
+			if existing == nil && change.Action == "adopt" {
+				return p, errors.New("接管目标不存在，请先核对原工程和数据卷")
+			}
+			if existing != nil {
+				if !opts.adopt {
+					return p, errors.New("发现现有日记项目，必须用 --adopt 审核原镜像和真实 runtime 卷")
+				}
+				change.AdoptionSHA256 = desired.Digest(existing)
+				change.CurrentImage = existing.Image
+				change.Action = "adopt"
+			}
+		}
+		if change.CurrentCommit != "" && !opts.refresh {
+			continue
+		}
+		key := ref{app.Source.Repository, app.Source.Branch}
+		if _, ok := commits[key]; !ok {
+			commits[key], err = remoteCommit(ctx, key.repository, key.branch)
+			if err != nil {
+				return p, fmt.Errorf("%s: %w", app.ID, err)
+			}
+		}
+		change.TargetCommit = commits[key]
+		if change.CurrentCommit != "" && change.CurrentCommit != change.TargetCommit {
+			change.Action = "update"
+		}
+	}
+	if !found {
+		return p, errors.New("更新目标未出现在配置中")
+	}
+	p.Changes = changes
+	sort.SliceStable(p.Changes, func(i, j int) bool { return p.Changes[i].Project == "" && p.Changes[j].Project != "" })
+	p.SHA256 = desired.Digest(p)
+	return p, nil
+}
+
+func (c Change) needsAdoptionCheck() bool {
+	return c.Project != "" && (c.Action == "install" || c.Action == "adopt")
+}
+
+// 所有目标先核对完整配置与登记。返回顺序与配置一致，不访问 Docker 或远程仓库。
+func (s Service) localChanges(c desired.Config, adopt bool) ([]Change, error) {
+	if err := c.Validate(); err != nil {
+		return nil, err
+	}
+	if err := s.checkPlatformConfig(c); err != nil {
+		return nil, err
+	}
+	r, err := s.Legacy.Store.Load()
+	if err != nil {
+		return nil, err
+	}
+	seen := make(map[string]bool, len(c.Apps))
+	changes := make([]Change, len(c.Apps))
+	for i, a := range c.Apps {
 		seen[a.ID] = true
+		expectedProject := project(a)
 		change := Change{ID: a.ID, Action: "install", ConfigSHA256: configDigest(a, c.Platform.PublicOrigin), Project: a.Deployment.Project, Path: a.Path}
+		if !a.Enabled {
+			change.Action = "noop"
+		}
 		if a.Deployment.Driver == "managed-compose" {
 			change.Volume = a.Deployment.Project + "_" + a.Persistence.Volume
 		}
@@ -112,79 +166,44 @@ func (s Service) Plan(ctx context.Context, c desired.Config, adopt bool, refresh
 				continue
 			}
 			if old.Manifest.ID != a.ID {
-				if manifests.Conflict(old.Manifest, manifests.Manifest{ID: a.ID, Path: a.Path}) || (change.Project != "" && old.Project == change.Project) {
-					return p, fmt.Errorf("%s 与现有登记路径或项目冲突", a.ID)
+				if manifests.Conflict(old.Manifest, manifests.Manifest{ID: a.ID, Path: a.Path}) || old.Project == expectedProject {
+					return nil, fmt.Errorf("%s 与现有登记路径或项目冲突", a.ID)
 				}
 				continue
 			}
 			change.Fingerprint = registry.Fingerprint(old)
 			if err = s.Legacy.Store.Validate(old); err != nil {
-				return p, fmt.Errorf("%s 当前登记或发行文件校验失败: %w", a.ID, err)
+				return nil, fmt.Errorf("%s 当前登记或发行文件校验失败: %w", a.ID, err)
 			}
 			if old.Managed == nil {
-				if !adopt || old.Project != project(a) || (old.Manifest.Kind != "compose" && old.Manifest.Kind != "static") {
-					return p, fmt.Errorf("%s 需要 --adopt 并保持原驱动和项目名", a.ID)
+				if !adopt || old.Project != expectedProject || "managed-"+old.Manifest.Kind != a.Deployment.Driver {
+					return nil, fmt.Errorf("%s 需要 --adopt 并保持原驱动和项目名", a.ID)
 				}
 				change.Action = "adopt"
 				continue
 			}
-			if old.Managed.Config.Deployment.Driver != a.Deployment.Driver || old.Project != project(a) || old.Managed.Config.Source.Repository != a.Source.Repository {
-				return p, errors.New("驱动、项目名或仓库变更需要独立迁移")
+			if old.Managed.Config.Deployment.Driver != a.Deployment.Driver || old.Project != expectedProject || old.Managed.Config.Source.Repository != a.Source.Repository {
+				return nil, errors.New("驱动、项目名或仓库变更需要独立迁移")
 			}
 			change.CurrentCommit = old.Managed.Commit
-			change.Fingerprint = registry.Fingerprint(old)
 			change.TargetCommit = change.CurrentCommit
 			change.Action = "noop"
-			if change.ConfigSHA256 != old.Managed.ConfigSHA256 {
+			if !a.Enabled {
+				if !old.Disabled {
+					change.Action = "disable"
+				}
+			} else if change.ConfigSHA256 != old.Managed.ConfigSHA256 || (a.Startup == "always" && old.Disabled) {
 				change.Action = "configure"
 			}
-			if a.Startup == "always" && old.Disabled == a.Enabled {
-				change.Action = "configure"
-			}
 		}
-		if a.Enabled && a.Deployment.Driver == "managed-compose" && change.CurrentCommit == "" && (change.Fingerprint == "" || change.Action == "adopt") {
-			existing, err := s.inspectAdoption(ctx, a)
-			if err != nil {
-				return p, err
-			}
-			if existing != nil {
-				if !adopt {
-					return p, errors.New("发现现有日记项目，必须用 --adopt 审核原镜像和真实 runtime 卷")
-				}
-				change.AdoptionSHA256 = desired.Digest(existing)
-				change.CurrentImage = existing.Image
-				change.Action = "adopt"
-			}
-		}
-		if !a.Enabled {
-			change.Action = "disable"
-			for _, old := range r.Apps {
-				if old.Manifest.ID == a.ID && old.Disabled {
-					change.Action = "noop"
-				}
-			}
-			if change.Fingerprint == "" {
-				change.Action = "noop"
-			}
-		} else if change.CurrentCommit == "" || refresh {
-			change.TargetCommit, err = remoteCommit(ctx, a.Source.Repository, a.Source.Branch)
-			if err != nil {
-				return p, fmt.Errorf("%s: %w", a.ID, err)
-			}
-			if change.CurrentCommit != "" && change.CurrentCommit != change.TargetCommit {
-				change.Action = "update"
-			}
-		}
-		p.Changes = append(p.Changes, change)
+		changes[i] = change
 	}
 	for _, old := range r.Apps {
 		if old.Managed != nil && !seen[old.Manifest.ID] {
-			return p, fmt.Errorf("配置缺少已托管应用 %s，请保留条目并设置 enabled: false，或显式卸载", old.Manifest.ID)
+			return nil, fmt.Errorf("配置缺少已托管应用 %s，请保留条目并设置 enabled: false，或显式卸载", old.Manifest.ID)
 		}
 	}
-	sort.SliceStable(p.Changes, func(i, j int) bool { return p.Changes[i].Project == "" && p.Changes[j].Project != "" })
-	p.SHA256 = desired.Digest(p)
-	return p, nil
+	return changes, nil
 }
 
 func project(a desired.App) string {

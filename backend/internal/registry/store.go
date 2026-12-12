@@ -42,6 +42,10 @@ type Managed struct {
 	ConfigSHA256  string      `json:"config_sha256"`
 }
 
+func (a Record) Public() bool {
+	return a.Manifest.Visibility == "public" && !a.Disabled
+}
+
 func (a Record) Allows(action string) bool {
 	if a.Managed != nil && (action == "start" || action == "stop" || action == "restart") {
 		return true
@@ -102,20 +106,42 @@ func (s Store) Get(id string) (Record, error) {
 	return Record{}, os.ErrNotExist
 }
 
+var (
+	commitPattern  = regexp.MustCompile(`^[a-f0-9]{40}$`)
+	digestPattern  = regexp.MustCompile(`^[a-f0-9]{64}$`)
+	imageIDPattern = regexp.MustCompile(`^sha256:[a-f0-9]{64}$`)
+	restorePattern = regexp.MustCompile(`^restore-[0-9]+$`)
+)
+
 func (s Store) Validate(a Record) error {
 	if err := a.Manifest.Validate(os.Getenv("PAGEHUB_DEV_IMAGES") == "true"); err != nil {
 		return err
+	}
+	validProject := a.Project == "pagehub-"+a.Manifest.ID
+	if a.Adopted {
+		validProject = manifests.ValidProject(a.Project)
+	}
+	if !validProject || (a.Manifest.OwnsContainers() && !manifests.ValidProject(a.Project)) || !digestPattern.MatchString(a.Digest) {
+		return errors.New("注册目标或摘要无效")
+	}
+	expected := s.Path("apps", a.Manifest.ID, "releases", a.Digest)
+	if filepath.Clean(a.Directory) != expected {
+		return errors.New("应用目录超出登记边界")
+	}
+	real, err := filepath.EvalSymlinks(a.Directory)
+	if err != nil || real != expected {
+		return errors.New("应用目录含软链接或不存在")
 	}
 	if a.Managed != nil {
 		m := a.Managed
 		if err := m.Config.Validate(m.Origin); err != nil {
 			return err
 		}
-		if (!regexp.MustCompile(`^[a-f0-9]{40}$`).MatchString(m.Commit) && !(m.SourceUnknown && m.Commit == "")) || a.Manifest.ID != m.Config.ID || a.Manifest.Path != m.Config.Path {
+		if (!commitPattern.MatchString(m.Commit) && !(m.SourceUnknown && m.Commit == "")) || a.Manifest.ID != m.Config.ID || a.Manifest.Path != m.Config.Path {
 			return errors.New("托管版本元数据无效")
 		}
 		if m.Config.Deployment.Driver == "managed-compose" {
-			if !a.Adopted || a.Project != m.Config.Deployment.Project || a.Manifest.Kind != "compose" || !regexp.MustCompile(`^sha256:[a-f0-9]{64}$`).MatchString(m.Image) {
+			if !a.Adopted || a.Project != m.Config.Deployment.Project || a.Manifest.Kind != "compose" || !imageIDPattern.MatchString(m.Image) {
 				return errors.New("托管 Compose 项目或镜像无效")
 			}
 			data, err := os.ReadFile(filepath.Join(a.Directory, "pagehub.runtime.json"))
@@ -139,23 +165,8 @@ func (s Store) Validate(a Record) error {
 			}
 		}
 	}
-	validProject := a.Project == "pagehub-"+a.Manifest.ID
-	if a.Adopted {
-		validProject = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{0,62}$`).MatchString(a.Project) && a.Project != "pagehub-gateway" && a.Project != "pagehub-portal"
-	}
-	if !validProject || len(a.Digest) != 64 {
-		return errors.New("注册目标或摘要无效")
-	}
-	expected := s.Path("apps", a.Manifest.ID, "releases", a.Digest)
-	if filepath.Clean(a.Directory) != expected {
-		return errors.New("应用目录超出登记边界")
-	}
-	real, err := filepath.EvalSymlinks(a.Directory)
-	if err != nil || real != expected {
-		return errors.New("应用目录含软链接或不存在")
-	}
 	if a.StaticRestore != "" {
-		if a.Manifest.Kind != "static" || !regexp.MustCompile(`^restore-[0-9]+$`).MatchString(a.StaticRestore) {
+		if a.Manifest.Kind != "static" || !restorePattern.MatchString(a.StaticRestore) {
 			return errors.New("静态恢复目录无效")
 		}
 		content := a.ContentDirectory()

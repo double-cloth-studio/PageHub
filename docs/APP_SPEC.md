@@ -1,13 +1,22 @@
-# 应用格式
+# 应用包与清单
 
-根目录 `app.yaml` 是单应用 YAML 文档。字段与结构见 `config/schema/app.schema.json` 和 `apps/_template/app.yaml`。运行时 Go 解析器还校验保留路径、重复路径、前缀重叠、规范化文件路径、类型专属字段与权限。
+`add-app`、`adopt-app` 和带包路径的 `update` 使用本文格式。Git 托管应用改用 [统一部署配置](UNIFIED_DEPLOYMENT.md)。从 [应用模板](../apps/_template/app.yaml) 开始，按 [JSON Schema](../config/schema/app.schema.json) 检查字段。Runner 的 [Go 清单校验](../backend/internal/manifests/manifest.go) 还会检查路径、种类和权限之间的约束。
 
-必填字段为 `schema_version`、`id`、`name`、`version`、`kind`、`path`、`startup`、`visibility`、`route_mode`、`source`、`lifecycle`、`backup`。`health` 缺省使用 `/`、15 秒间隔、5 秒超时。当前状态按 API 请求和恢复检查即时探测，前端每 30 秒刷新。
+## 归档与公共字段
 
-Static 使用 `source.static_dir` 和可选 `fallback`，支持该应用路径内的 SPA 回退。静态应用采用 `always`、`strip_prefix`，容器动作列表为空。
+- 上传 `.zip` 或 `.tar.gz`，根目录放一份单文档 `app.yaml`。包内不能包含其他 `app.yaml`、生产 `.env`、密钥、Git 元数据或 `pagehub.*` 生成文件。可提供 `.env.example`。文件数、大小和路径限制见[导入事务](APP_ADAPTER.md)。
+- 模板应提供 `schema_version: 1`、`id`、`name`、`version`、`kind`、`path`、`startup`、`visibility`、`route_mode`、`source`、`lifecycle.allow` 和 `backup.mode`。没有容器操作时写 `allow: []`。可选的 `icon_path` 指向门户 `/assets/` 下的同源图片。
+- ID 为 2 到 48 位，以小写字母开头，后续允许小写字母、数字和连字符。默认容器项目名是 `pagehub-<id>`，平台保留 `pagehub-portal`、`pagehub-gateway`。
+- 应用路径形如 `/demo/`，不能重复或互相嵌套。避开 `/_pagehub/`、`/admin/` 及 `/healthz/`。公开入口共享同一 Origin，私有应用在网关返回 403。容器应用按需配置 `strip_prefix` 或 `preserve_prefix`，并自行适配资源、Cookie 和跳转路径。
+- `health` 缺省为路径 `/`、间隔 15 秒、超时 5 秒。状态查询与恢复流程主动触发探测，间隔字段不会创建后台轮询任务。
 
-Image 使用 `source.image` 和 `container_port`。镜像支持 registry@sha256 摘要或已审核的本地 sha256 镜像 ID。Compose 使用 `compose_file`、`web_service`、`container_port`，平台生成完整冻结配置，并仅为 Web 服务添加入口网络。镜像自身声明的 VOLUME 目录自动分配稳定具名卷，名称由服务和容器目录确定，避免重新创建容器时生成空匿名卷。
+## 类型差异
 
-`startup=manual` 所有服务的 Docker restart policy 强制为 `no`，`always` 为 `unless-stopped`。`visibility=private` 默认在公网返回 403。公开路由支持 `strip_prefix` 或 `preserve_prefix`，容器应用应自行处理 Base Path。
+| kind | source 关键字段 | 行为 |
+| --- | --- | --- |
+| [static](../apps/examples/static-site/app.yaml) | `static_dir`，可选相对文件 `fallback` | `always`、`strip_prefix`，网关直接提供文件，可配置 SPA 回退 |
+| [image](../apps/examples/image-web/app.yaml) | `image`、`container_port` | 平台生成仅含 Web 服务的 Compose 配置 |
+| [compose](../apps/examples/compose-web/app.yaml) | `compose_file`、`web_service`、`container_port` | 冻结解析后的工程，只有 Web 服务接入共享入口 |
+| [external / external-compose](EXTERNAL_APPS.md) | `upstream`，已有 Compose 另需工程信息和审批 | `manual`、`backup.mode=external`，保留原部署 |
 
-包内禁止实际 `.env`、PEM/KEY 私钥、Git 元数据和平台生成的 `pagehub.*` 文件。示例环境文件使用 `.env.example`。当前安全策略只允许只读包内 bind mount 与明确具名卷，容器秘密需要独立受控流程。
+生产镜像使用 `registry/name@sha256:…` 或本地 `sha256:…`，摘要为 64 位小写十六进制。平台管理的容器使用 `manual` 时强制 `restart: "no"`，使用 `always` 时设为 `unless-stopped`。镜像声明而服务未显式挂载的 VOLUME 目录按服务名和容器路径分配稳定具名卷。可授权操作为 `start`、`stop` 和 `restart`。[备份模式与维护收据](BACKUP_AND_RECOVERY.md) 决定数据保护方式。

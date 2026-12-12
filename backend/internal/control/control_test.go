@@ -2,15 +2,17 @@ package control
 
 import (
 	"encoding/json"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
-	"github.com/double-cloth-studio/PageHub/backend/internal/gateway"
 	"github.com/double-cloth-studio/PageHub/backend/internal/manifests"
+	"github.com/double-cloth-studio/PageHub/backend/internal/presentation"
 	"github.com/double-cloth-studio/PageHub/backend/internal/registry"
 )
 
@@ -39,7 +41,7 @@ func TestCatalogAppLinksOnAdminPort(t *testing.T) {
 		r.Header.Set("Authorization", "Bearer test-token")
 		w := httptest.NewRecorder()
 		tc.handler.ServeHTTP(w, r)
-		var apps []gateway.PublicApp
+		var apps []presentation.AppEntry
 		if err := json.Unmarshal(w.Body.Bytes(), &apps); err != nil || w.Code != 200 || len(apps) != 1 || apps[0].Path != app.Manifest.Path || apps[0].PublicURL != tc.wantURL {
 			t.Fatalf("应用访问地址不匹配: %s %s", tc.path, w.Body.String())
 		}
@@ -111,4 +113,70 @@ func TestPublicPrivacy(t *testing.T) {
 	if w.Code != 404 {
 		t.Fatal("私有应用状态泄漏")
 	}
+}
+
+func TestJobSnapshotAndConcurrentSubmission(t *testing.T) {
+	store := registry.Store{Root: t.TempDir()}
+	app := registry.Record{Manifest: manifests.Manifest{ID: "demo", Visibility: "public"}, Disabled: true}
+	app.Manifest.Lifecycle.Allow = []string{"start"}
+	if err := store.Save(registry.Registry{SchemaVersion: 1, Apps: []registry.Record{app}}); err != nil {
+		t.Fatal(err)
+	}
+	token := store.Path("token")
+	if err := os.WriteFile(token, []byte("test"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	socket := store.Path("runner.sock")
+	listener, err := net.Listen("unix", socket)
+	if err != nil {
+		t.Fatal(err)
+	}
+	release := make(chan struct{})
+	server := &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		select {
+		case <-release:
+		case <-r.Context().Done():
+			return
+		}
+		_, _ = w.Write([]byte(`{"state":"succeeded"}`))
+	})}
+	go server.Serve(listener)
+	defer server.Close()
+	m := Manager{Store: store, Runner: RunnerClient{Socket: socket}, TokenFile: token}
+	handler := m.Admin()
+	call := func(method, path, auth string) *httptest.ResponseRecorder {
+		r := httptest.NewRequest(method, "http://localhost"+path, nil)
+		r.Header.Set("Authorization", auth)
+		w := httptest.NewRecorder()
+		handler.ServeHTTP(w, r)
+		return w
+	}
+	if w := call("GET", "/_pagehub/api/apps/demo/status", ""); w.Code != 404 {
+		t.Fatalf("已禁用应用仍可查询 %d", w.Code)
+	}
+	if w := call("GET", "/admin/api/apps", "test"); w.Code != 401 {
+		t.Fatal("未验证 Bearer 认证方案")
+	}
+	w := call("POST", "/admin/api/apps/demo/start", "Bearer test")
+	var job Job
+	if w.Code != 202 || json.Unmarshal(w.Body.Bytes(), &job) != nil || job.State != "queued" {
+		t.Fatalf("错误响应 %s", w.Body.String())
+	}
+	handler = m.Admin()
+	if w := call("POST", "/admin/api/apps/demo/start", "Bearer test"); w.Code != 409 {
+		t.Fatalf("未拒绝重复提交 %d", w.Code)
+	}
+	close(release)
+	for stop := time.Now().Add(5 * time.Second); time.Now().Before(stop); {
+		got := call("GET", "/admin/api/jobs/"+job.ID, "Bearer test")
+		var current Job
+		if got.Code != 200 || json.Unmarshal(got.Body.Bytes(), &current) != nil || current.State == "error" {
+			t.Fatalf("任务查询或执行失败 %d %s", got.Code, got.Body.String())
+		}
+		if current.State == "succeeded" {
+			return
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	t.Fatal("未读到任务最终状态", call("GET", "/admin/api/jobs/"+job.ID, "Bearer test").Body.String())
 }

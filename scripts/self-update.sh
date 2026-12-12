@@ -27,5 +27,5 @@ PY
 write_result running
 trap 'write_result error' ERR
 stage="$(runner desired prepare-self)"
-bash "$PAGEHUB_ROOT/current/scripts/update.sh" "$stage"
+bash "$PAGEHUB_ROOT/current/scripts/update.sh" "$stage" --self
 write_result succeeded

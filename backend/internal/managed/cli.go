@@ -30,7 +30,7 @@ func parse(args []string) (arguments, error) {
 	for i := 0; i < len(args); i++ {
 		switch args[i] {
 		case "-c", "--config", "--approved-plan", "--backup":
-			if i+1 == len(args) {
+			if i+1 == len(args) || args[i+1] == "" || strings.HasPrefix(args[i+1], "-") {
 				return result, errors.New("选项缺少值")
 			}
 			key := args[i]
@@ -61,6 +61,46 @@ func parse(args []string) (arguments, error) {
 	return result, nil
 }
 
+func (a arguments) validate(command string) error {
+	// 忽略 --check 之类的错位选项会把预览变成实际变更。
+	if a.Check && command != "update" && command != "apply" && command != "plan" {
+		return errors.New("该命令不支持 --check")
+	}
+	if a.All && (command != "update" || a.Target != "") {
+		return errors.New("--all 仅可用于未指定单一目标的 update")
+	}
+	if a.Adopt && command != "plan" && command != "apply" && command != "update" {
+		return errors.New("该命令不支持 --adopt")
+	}
+	if a.Approved != "" && command != "apply" && command != "update" {
+		return errors.New("该命令不支持 --approved-plan")
+	}
+	if a.Purge && (command != "uninstall" || a.Backup == "") {
+		return errors.New("--purge-data 仅可用于 uninstall 且必须指定 --backup")
+	}
+	if a.Backup != "" && !a.Purge && command != "restore" {
+		return errors.New("--backup 仅可用于 restore 或 uninstall --purge-data")
+	}
+	if command == "restore" && a.Backup == "" {
+		return errors.New("restore 需要 --backup")
+	}
+	switch command {
+	case "uninstall", "rollback", "backup", "restore":
+		if a.Target == "" {
+			return errors.New("需要指定应用 ID")
+		}
+	case "update":
+		if a.Target == "" && !a.Check && !a.All {
+			return errors.New("update 需要 self、应用 ID、--check 或 --all")
+		}
+	default:
+		if a.Target != "" {
+			return errors.New("该命令不接受单一目标")
+		}
+	}
+	return nil
+}
+
 func confirm(digest, approved string) error {
 	if approved != "" {
 		if approved != digest {
@@ -85,6 +125,9 @@ func (s Service) CLI(ctx context.Context, args []string) error {
 	if err != nil {
 		return err
 	}
+	if err = opts.validate(command); err != nil {
+		return err
+	}
 	if opts.Config == "" {
 		opts.Config = s.ConfigFile()
 	}
@@ -97,14 +140,15 @@ func (s Service) CLI(ctx context.Context, args []string) error {
 		return json.NewEncoder(os.Stdout).Encode(result)
 	}
 	if command == "uninstall" {
-		if !s.IsManaged(opts.Target) {
+		a, err := s.Legacy.Store.Get(opts.Target)
+		if err != nil {
+			return err
+		}
+		if a.Managed == nil {
 			return errors.New("应用未托管，请使用已有 remove-app 命令")
 		}
+		s.ExpectedFingerprint = registry.Fingerprint(a)
 		if opts.Purge {
-			a, err := s.Legacy.Store.Get(opts.Target)
-			if err != nil {
-				return err
-			}
 			fmt.Fprintf(os.Stderr, "将永久删除数据卷 %s_runtime。输入应用 ID，再输入实际卷名确认\n", a.Project)
 			reader := bufio.NewReader(os.Stdin)
 			id, err := reader.ReadString('\n')
@@ -170,7 +214,7 @@ func (s Service) CLI(ctx context.Context, args []string) error {
 		fmt.Printf("PAGEHUB_ROOT=%s\nPAGEHUB_PUBLIC_ORIGIN=%s\nPAGEHUB_GATEWAY_PORT=%d\nPAGEHUB_ADMIN_PORT=%d\nPAGEHUB_IMPORT_BUNDLED=false\nPAGEHUB_CONFIG_FILE=/etc/pagehub/pagehub.yaml\n", p.Root, p.PublicOrigin, p.Gateway.Port, p.Admin.Port)
 		return nil
 	}
-	if command == "prepare-self" {
+	if command == "prepare-self" || command == "verify-self" {
 		var request SelfRequest
 		b, err := os.ReadFile(s.Legacy.Store.Path("state", "self-request.json"))
 		if err != nil {
@@ -179,7 +223,12 @@ func (s Service) CLI(ctx context.Context, args []string) error {
 		if err = json.Unmarshal(b, &request); err != nil {
 			return err
 		}
-		dir, err := s.PrepareSelf(ctx, c, request)
+		var dir string
+		if command == "verify-self" {
+			dir, err = s.verifySelf(c, request)
+		} else {
+			dir, err = s.PrepareSelf(ctx, c, request)
+		}
 		if err == nil {
 			fmt.Println(dir)
 		}
@@ -188,39 +237,19 @@ func (s Service) CLI(ctx context.Context, args []string) error {
 	if command != "plan" && command != "apply" && command != "update" {
 		return errors.New("未知托管命令")
 	}
-	if err = s.checkPlatformConfig(c); err != nil {
-		return err
+	options := planOptions{adopt: opts.Adopt}
+	if command == "update" {
+		options.target, options.refresh = opts.Target, true
 	}
-	refresh := command == "update"
-	p, err := s.Plan(ctx, c, opts.Adopt, refresh)
+	p, err := s.plan(ctx, c, options)
 	if err != nil {
 		return err
 	}
 	selfCommit := ""
-	if command == "update" {
-		if opts.Target == "" && !opts.Check && !opts.All {
-			return errors.New("update 需要 self、应用 ID、--check 或 --all")
-		}
-		if opts.All || opts.Check && opts.Target == "" || opts.Target == "self" {
-			selfCommit, err = remoteCommit(ctx, c.Platform.Repository, c.Platform.Branch)
-			if err != nil {
-				return err
-			}
-		}
-		if opts.Target != "" {
-			found := opts.Target == "self"
-			for i := range p.Changes {
-				if p.Changes[i].ID != opts.Target {
-					p.Changes[i].Action = "noop"
-				} else {
-					found = true
-				}
-			}
-			if !found {
-				return errors.New("更新目标未出现在配置中")
-			}
-			p.SHA256 = ""
-			p.SHA256 = desired.Digest(p)
+	if command == "update" && (opts.Target == "" || opts.Target == "self") {
+		selfCommit, err = remoteCommit(ctx, c.Platform.Repository, c.Platform.Branch)
+		if err != nil {
+			return err
 		}
 	}
 	review := struct {
@@ -239,30 +268,23 @@ func (s Service) CLI(ctx context.Context, args []string) error {
 	if err = confirm(review.SHA256, opts.Approved); err != nil {
 		return err
 	}
-	selfStage := ""
-	if current := s.SourceVersion(); current.Commit == selfCommit && !current.Dirty {
-		selfCommit = ""
-	}
+	var request SelfRequest
 	if selfCommit != "" {
-		selfStage, err = s.preflightSelf(ctx, c, selfCommit, opts.Config)
-		if err != nil {
+		request = SelfRequest{Commit: selfCommit, ConfigSHA256: desired.Digest(c), CurrentSHA256: desired.Digest(review.SelfCurrent)}
+		if err = s.checkSelfCurrent(request.CurrentSHA256); err != nil {
 			return err
 		}
+		if review.SelfCurrent.Commit != selfCommit || review.SelfCurrent.Dirty {
+			if err = s.preflightSelf(ctx, c, &request, opts.Config); err != nil {
+				return err
+			}
+		}
 	}
-	if err = s.Apply(ctx, p, p.SHA256); err != nil {
+	if err = s.apply(ctx, p, p.SHA256, request.CurrentSHA256); err != nil {
 		return err
 	}
-	if canonical := os.Getenv("PAGEHUB_CONFIG_FILE"); canonical != "" && canonical != opts.Config {
-		data, err := os.ReadFile(opts.Config)
-		if err != nil {
-			return err
-		}
-		if err = registry.AtomicWrite(canonical, data, 0600); err != nil {
-			return err
-		}
-	}
-	if selfCommit != "" {
-		request, err := s.ScheduleSelf(ctx, c, selfCommit, selfStage)
+	if request.Stage != "" {
+		request, err = s.ScheduleSelf(ctx, request)
 		if err != nil {
 			return err
 		}

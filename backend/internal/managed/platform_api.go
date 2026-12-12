@@ -48,25 +48,69 @@ func (s Service) executePlatform(ctx context.Context, p adapters.ExecutionPlan) 
 	if change.Action == "noop" {
 		return map[string]string{"state": "succeeded"}, nil
 	}
-	stage, err := s.preflightSelf(ctx, plan.Config, change.TargetCommit, s.ConfigFile())
-	if err != nil {
+	request := SelfRequest{Commit: change.TargetCommit, ConfigSHA256: change.ConfigSHA256, CurrentSHA256: change.Fingerprint}
+	if err = s.preflightSelf(ctx, plan.Config, &request, s.ConfigFile()); err != nil {
 		return nil, err
 	}
-	request, err := s.ScheduleSelf(ctx, plan.Config, change.TargetCommit, stage)
+	request, err = s.ScheduleSelf(ctx, request)
 	if err != nil {
 		return nil, err
 	}
 	return map[string]string{"state": "running", "request_id": request.ID, "commit": request.Commit}, nil
 }
 
+var requestIDPattern = regexp.MustCompile(`^[0-9]{1,32}$`)
+
+type selfReceipt struct {
+	ID     string `json:"id"`
+	State  string `json:"state"`
+	Error  string `json:"error"`
+	PID    int    `json:"pid"`
+	BootID string `json:"boot_id"`
+	Commit string `json:"commit"`
+}
+
+func (s Service) selfReceipt(id string) (selfReceipt, error) {
+	var result selfReceipt
+	b, err := os.ReadFile(s.Legacy.Store.Path("state", "self-results", id+".json"))
+	// 旧版 updater 只保存最后一份收据，必须匹配请求 ID 才可复用。
+	legacy := os.IsNotExist(err)
+	if legacy {
+		b, err = os.ReadFile(s.Legacy.Store.Path("state", "self-result.json"))
+	}
+	if err != nil {
+		return result, err
+	}
+	if err = json.Unmarshal(b, &result); err != nil {
+		return result, errors.New("独立更新收据格式无效")
+	}
+	if legacy && result.ID != id {
+		return selfReceipt{}, os.ErrNotExist
+	}
+	if result.ID != "" && result.ID != id {
+		return result, errors.New("独立更新收据与请求 ID 不符")
+	}
+	switch result.State {
+	case "running":
+		if operationInterrupted(result.PID, result.BootID) {
+			result.State = "error"
+			result.Error = "独立更新进程已中断，请检查 updater 日志"
+		}
+	case "succeeded", "error":
+	default:
+		return result, errors.New("独立更新收据状态无效")
+	}
+	return result, nil
+}
+
 func (s Service) SelfResult(ctx context.Context, id string) (map[string]string, error) {
-	if !regexp.MustCompile(`^[0-9]{1,32}$`).MatchString(id) {
+	if !requestIDPattern.MatchString(id) {
 		return nil, errors.New("独立更新请求 ID 无效")
 	}
-	b, err := os.ReadFile(s.Legacy.Store.Path("state", "self-results", id+".json"))
+	result, err := s.selfReceipt(id)
 	if os.IsNotExist(err) {
 		var request SelfRequest
-		b, err = os.ReadFile(s.Legacy.Store.Path("state", "self-request.json"))
+		b, err := os.ReadFile(s.Legacy.Store.Path("state", "self-request.json"))
 		if err != nil {
 			return nil, err
 		}
@@ -83,20 +127,6 @@ func (s Service) SelfResult(ctx context.Context, id string) (map[string]string, 
 	}
 	if err != nil {
 		return nil, err
-	}
-	var result struct {
-		State  string `json:"state"`
-		Error  string `json:"error"`
-		PID    int    `json:"pid"`
-		BootID string `json:"boot_id"`
-		Commit string `json:"commit"`
-	}
-	if err = json.Unmarshal(b, &result); err != nil {
-		return nil, err
-	}
-	if result.State == "running" && operationInterrupted(result.PID, result.BootID) {
-		result.State = "error"
-		result.Error = "独立更新进程已中断，请检查 updater 日志"
 	}
 	return map[string]string{"state": result.State, "error": result.Error, "commit": result.Commit}, nil
 }

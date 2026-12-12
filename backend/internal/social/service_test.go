@@ -2,11 +2,13 @@ package social
 
 import (
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 func post(service *Service, content string, cookie *http.Cookie) *httptest.ResponseRecorder {
@@ -88,5 +90,114 @@ func TestPublicRejectsCrossOriginAndOversizedContent(t *testing.T) {
 	service.Public().ServeHTTP(result, httptest.NewRequest("POST", "http://pagehub/admin/api/social/messages/id/delete", nil))
 	if result.Code != 404 {
 		t.Fatal("公共接口暴露管理删除")
+	}
+}
+
+func TestSocialRequestValidationAndBackup(t *testing.T) {
+	dir := t.TempDir()
+	s, err := Open(filepath.Join(dir, "messages.db"), "http://pagehub")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	for _, body := range []string{"{}", "null", `{"enabled":null}`, `{"enabled":false} {}`, `{"enabled":false,"extra":0}`} {
+		w := httptest.NewRecorder()
+		s.Admin().ServeHTTP(w, httptest.NewRequest("PUT", "http://social/admin/api/social/settings", strings.NewReader(body)))
+		if w.Code != 400 || !s.enabled {
+			t.Fatalf("无效设置导致状态变化 %q %d", body, w.Code)
+		}
+	}
+	for _, tc := range []struct {
+		body, media string
+		status      int
+	}{
+		{`{"content":"hello"}`, "application/json-invalid", 415},
+		{`{"content":"hello"} {}`, "application/json", 400},
+		{`{"content":"hello"}` + strings.Repeat(" ", 2048), "application/json", 400},
+		{`{"content":"hello"}`, "application/json; charset=utf-8", 201},
+	} {
+		req := httptest.NewRequest("POST", "http://pagehub/_pagehub/social/messages", strings.NewReader(tc.body))
+		req.Header.Set("Origin", "http://pagehub")
+		req.Header.Set("Content-Type", tc.media)
+		w := httptest.NewRecorder()
+		s.Public().ServeHTTP(w, req)
+		if w.Code != tc.status {
+			t.Fatalf("得到 %d %s", w.Code, w.Body.String())
+		}
+	}
+	if w := post(s, "hello", nil); w.Code != 429 || w.Header().Get("Retry-After") == "" {
+		t.Fatal("未抑制重复弹幕")
+	}
+	path := filepath.Join(dir, "snapshot's.db")
+	if err := s.Backup(path); err != nil {
+		t.Fatal(err)
+	}
+	copy, err := Open(path, "http://pagehub")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer copy.Close()
+	var n int
+	if err := copy.db.QueryRow("SELECT COUNT(*) FROM messages").Scan(&n); err != nil || n != 1 {
+		t.Fatalf("快照不可用 %d %v", n, err)
+	}
+}
+
+func TestBoundedClientsAndRateBuckets(t *testing.T) {
+	ch := make(chan event, 1)
+	s := Service{clients: map[chan event]string{ch: "client"}, rates: map[string][]time.Time{}}
+	s.broadcast(event{Kind: "message"})
+	s.broadcast(event{Kind: "delete"})
+	<-ch
+	if _, ok := <-ch; ok || len(s.clients) != 0 {
+		t.Fatal("积压连接未关闭")
+	}
+	for i := 0; i < 8300; i++ {
+		s.permit(fmt.Sprint(i), 5)
+	}
+	if len(s.rates) != 8192 || s.permit("overflow", 5) || !s.permit("1", 5) {
+		t.Fatal("限流容量越界或阻断已知客户端")
+	}
+	s.rates["1"] = []time.Time{time.Now().Add(-time.Hour)}
+	s.nextSweep = time.Time{}
+	if !s.permit("new", 5) || len(s.rates) != 8192 {
+		t.Fatal("未回收过期限流记录")
+	}
+}
+
+func TestHistoryPaginatesWithinTheSameSecond(t *testing.T) {
+	s, err := Open(filepath.Join(t.TempDir(), "messages.db"), "http://pagehub")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	base := time.Now().UTC().Add(-time.Hour).Format("2006-01-02T15:04:05")
+	for _, fraction := range []string{"Z", ".1Z", ".1001Z", ".9Z"} {
+		if _, err = s.db.Exec("INSERT INTO messages(id,content,created_at,sender_hash) VALUES(?, 'test', ?, 'sender')", fraction, base+fraction); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, tc := range []struct {
+		before, want string
+		code         int
+	}{
+		{"", ".9Z,.1001Z,.1Z,Z", 200},
+		{base + ".1001Z", ".1Z,Z", 200},
+		{base + ".000Z", "", 200},
+		{"invalid", "", 400},
+	} {
+		w := httptest.NewRecorder()
+		s.Public().ServeHTTP(w, httptest.NewRequest("GET", "http://pagehub/_pagehub/social/messages?before="+tc.before, nil))
+		var payload struct{ Messages []Message }
+		if w.Code != tc.code || json.Unmarshal(w.Body.Bytes(), &payload) != nil {
+			t.Fatal(w.Code, w.Body.String())
+		}
+		var ids []string
+		for _, m := range payload.Messages {
+			ids = append(ids, m.ID)
+		}
+		if strings.Join(ids, ",") != tc.want {
+			t.Fatalf("游标 %s 返回 %v", tc.before, ids)
+		}
 	}
 }

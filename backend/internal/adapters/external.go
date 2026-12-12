@@ -7,8 +7,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"github.com/double-cloth-studio/PageHub/backend/internal/registry"
 	"path/filepath"
+
+	"github.com/double-cloth-studio/PageHub/backend/internal/registry"
 )
 
 func (b Builtin) externalArgs(a registry.Record) []string {
@@ -36,6 +37,10 @@ func (b Builtin) validateExternalCompose(ctx context.Context, a registry.Record)
 	if hex.EncodeToString(sum[:]) != a.Manifest.Source.ConfigSHA256 {
 		return errors.New("既有 Compose 配置摘要已变化，请重新审核")
 	}
+	return checkExternalApprovals(config, a.Manifest.Source.Approvals)
+}
+
+func checkExternalApprovals(config, approvals map[string]any) error {
 	services, ok := config["services"].(map[string]any)
 	if !ok || len(services) == 0 {
 		return errors.New("Compose 缺少服务")
@@ -47,10 +52,10 @@ func (b Builtin) validateExternalCompose(ctx context.Context, a registry.Record)
 		}
 		for key, value := range service {
 			// 普通字段沿用标准白名单，挂载和安全相关字段必须逐项确认具体值。
-			if key != "volumes" && CheckRaw(map[string]any{"services": map[string]any{name: map[string]any{key: value}}}) == nil {
+			if key != "volumes" && (key != "security_opt" || allowedSecurityOptions(value)) && allowedServiceField(key, value) {
 				continue
 			}
-			approved, exists := a.Manifest.Source.Approvals[name+"."+key]
+			approved, exists := approvals[name+"."+key]
 			left, _ := json.Marshal(approved)
 			right, _ := json.Marshal(value)
 			if !exists || string(left) != string(right) {

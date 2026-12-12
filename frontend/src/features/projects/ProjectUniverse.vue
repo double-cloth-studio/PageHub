@@ -319,7 +319,7 @@ onUnmounted(() => {
       </template>
       <template v-else>
         <h2>暂未发布项目</h2>
-        <p>已登记且通过离线验证的项目将在这里展示。</p>
+        <p>已启用并允许公开展示的项目将在这里出现。</p>
         <button class="button" @click="close">返回首页</button>
       </template>
     </div>

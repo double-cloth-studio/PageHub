@@ -1,4 +1,4 @@
-FROM golang:1.25.4-alpine AS build
+FROM golang:1.27.5-alpine AS build
 WORKDIR /src
 COPY main.go .
 RUN CGO_ENABLED=0 go build -trimpath -o /web main.go

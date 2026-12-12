@@ -1,23 +1,20 @@
 #!/usr/bin/env bash
 source "$(dirname -- "${BASH_SOURCE[0]}")/lib/common.sh"
+source "$(dirname -- "${BASH_SOURCE[0]}")/lib/release.sh"
 mode="${1:-source}"
 [[ "$mode" == source || "$mode" == offline ]] || die '用法: package-release.sh [source|offline]'
 version="$(tr -d '\r\n' < "$PAGEHUB_SOURCE/VERSION")"
+[[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || die 'VERSION 格式无效'
 arch="$(uname -m)"; [[ "$arch" != x86_64 ]] || arch=amd64; [[ "$arch" != aarch64 ]] || arch=arm64
 output="$PAGEHUB_SOURCE/dist"
 mkdir -p "$output"
 stage="$(mktemp -d)"
 trap 'rm -rf -- "$stage"' EXIT
-tar -C "$PAGEHUB_SOURCE" --exclude=./.git --exclude=./.playwright-cli --exclude=./tmp --exclude=./dist --exclude=./frontend/dist --exclude=./frontend/node_modules --exclude=./bin -cf - . | tar -C "$stage" -xf -
-python3 "$PAGEHUB_SOURCE/scripts/source-version.py" "$PAGEHUB_SOURCE" "$stage/source-version.json"
+copy_release_source "$stage"
 if [[ "$mode" == offline ]]; then
   if [[ -f "$PAGEHUB_SOURCE/runtime.env" ]]; then source "$PAGEHUB_SOURCE/runtime.env"; fi
-  [[ -x "$PAGEHUB_SOURCE/bin/pagehub-runner" && -x "$PAGEHUB_SOURCE/bin/pagehub-manager" && -x "$PAGEHUB_SOURCE/bin/pagehub-social" && -f "$PAGEHUB_SOURCE/frontend/dist/index.html" ]] || die '先执行 scripts/build.sh 生成当前架构产物'
-  mkdir -p "$stage/bin" "$stage/frontend/dist" "$stage/images"
-  for binary in pagehub-runner pagehub-manager pagehub-social; do
-    cp -a "$PAGEHUB_SOURCE/bin/$binary" "$stage/bin/"
-  done
-  cp -a "$PAGEHUB_SOURCE/frontend/dist/." "$stage/frontend/dist/"
+  copy_release_build "$stage"
+  mkdir -p "$stage/images"
   python3 "$PAGEHUB_SOURCE/scripts/offline-images.py" "$PAGEHUB_ROOT" "$PAGEHUB_SOURCE" "$stage/images/map.json" > "$stage/images/ids.txt"
   mapfile -t app_images < "$stage/images/ids.txt"
   caddy_id="$(docker image inspect "$PAGEHUB_CADDY_IMAGE" --format '{{.Id}}')"

@@ -9,12 +9,13 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
-	"strings"
 	"time"
 
 	"github.com/double-cloth-studio/PageHub/backend/internal/manifests"
 	"github.com/double-cloth-studio/PageHub/backend/internal/registry"
 )
+
+var backupNamePattern = regexp.MustCompile(`^travel-diary-[0-9T-]+$`)
 
 func composeArgs(a registry.Record, args ...string) []string {
 	base := []string{"compose", "--project-name", a.Project, "--project-directory", a.Directory, "-f", filepath.Join(a.Directory, "pagehub.runtime.json")}
@@ -74,28 +75,21 @@ func (s Service) Backup(ctx context.Context, id string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	if err = s.checkRecord(current); err != nil {
-		return "", err
-	}
 	if current.Manifest.Kind == "static" {
+		if err = s.checkRecord(current); err != nil {
+			return "", err
+		}
 		dir, err := s.Legacy.Backup(ctx, id)
 		if err != nil {
 			return "", err
 		}
 		return dir, s.Legacy.VerifyBackup(ctx, id, dir)
 	}
-	u, err := registry.Lock(s.Legacy.Store.Path("state", "locks", id+".lock"))
+	a, unlock, err := s.lockManaged(id)
 	if err != nil {
 		return "", err
 	}
-	defer u()
-	a, err := s.Legacy.Store.Get(id)
-	if err != nil {
-		return "", err
-	}
-	if err = s.checkRecord(a); err != nil {
-		return "", err
-	}
+	defer unlock()
 	return s.backupLocked(ctx, a, true)
 }
 
@@ -104,6 +98,9 @@ func (s Service) backupLocked(ctx context.Context, a registry.Record, resume boo
 		return "", errors.New("该驱动没有持久化数据备份")
 	}
 	status := s.Legacy.Adapter.Inspect(ctx, a)
+	if status.State == "unknown" {
+		return "", errors.New("无法确认日记容器状态，未停止服务或执行备份")
+	}
 	if status.State == "error" {
 		return "", errors.New("日记实际容器与托管登记不一致，请先核对原数据卷与镜像")
 	}
@@ -151,14 +148,22 @@ func (s Service) backupLocked(ctx context.Context, a registry.Record, resume boo
 func (s Service) backupReceipt(id, dir string) (BackupReceipt, error) {
 	var receipt BackupReceipt
 	base := s.Legacy.Store.Path("backups", id)
-	if filepath.Dir(filepath.Clean(dir)) != base || !regexp.MustCompile(`^travel-diary-[0-9T-]+$`).MatchString(filepath.Base(dir)) {
+	if filepath.Dir(filepath.Clean(dir)) != base || !backupNamePattern.MatchString(filepath.Base(dir)) {
 		return receipt, errors.New("备份须位于该应用的受控备份目录")
 	}
 	real, err := filepath.EvalSymlinks(dir)
 	if err != nil || real != dir {
 		return receipt, errors.New("备份路径无效或包含链接")
 	}
-	b, err := os.ReadFile(filepath.Join(dir, "receipt.json"))
+	file := filepath.Join(dir, "receipt.json")
+	info, err := os.Lstat(file)
+	if err != nil {
+		return receipt, err
+	}
+	if !info.Mode().IsRegular() {
+		return receipt, errors.New("备份收据必须为普通文件")
+	}
+	b, err := os.ReadFile(file)
 	if err != nil {
 		return receipt, err
 	}
@@ -171,6 +176,9 @@ func (s Service) backupReceipt(id, dir string) (BackupReceipt, error) {
 func (s Service) VerifyBackup(ctx context.Context, id, dir string) error {
 	a, err := s.Legacy.Store.Get(id)
 	if err != nil {
+		return err
+	}
+	if err = s.checkRecord(a); err != nil {
 		return err
 	}
 	return s.verifyBackupFor(ctx, a, dir)
@@ -199,19 +207,12 @@ func (s Service) Restore(ctx context.Context, id, dir string, confirmed bool) er
 		return err
 	}
 	defer global()
-	u, err := registry.Lock(s.Legacy.Store.Path("state", "locks", id+".lock"))
+	a, unlock, err := s.lockManaged(id)
 	if err != nil {
 		return err
 	}
-	defer u()
-	a, err := s.Legacy.Store.Get(id)
-	if err != nil {
-		return err
-	}
-	if err = s.checkRecord(a); err != nil {
-		return err
-	}
-	if err = s.VerifyBackup(ctx, id, dir); err != nil {
+	defer unlock()
+	if err = s.verifyBackupFor(ctx, a, dir); err != nil {
 		return err
 	}
 	if _, err = s.backupLocked(ctx, a, false); err != nil {
@@ -227,30 +228,4 @@ func (s Service) Restore(ctx context.Context, id, dir string, confirmed bool) er
 		return s.Legacy.Adapter.Start(ctx, a)
 	}
 	return nil
-}
-
-func (s Service) Purge(ctx context.Context, id, backup, confirmation string) error {
-	global, err := registry.Lock(s.Legacy.Store.Path("state", "platform.lock"))
-	if err != nil {
-		return err
-	}
-	defer global()
-	if confirmation != id+"_runtime" && !strings.HasSuffix(confirmation, "_runtime") {
-		return errors.New("请确认实际数据卷名")
-	}
-	a, err := s.Legacy.Store.Get(id)
-	if err != nil {
-		return err
-	}
-	if a.Managed == nil || a.Manifest.Kind != "compose" || confirmation != a.Project+"_runtime" {
-		return errors.New("确认的卷名与应用不一致")
-	}
-	if err = s.VerifyBackup(ctx, id, backup); err != nil {
-		return err
-	}
-	if err = s.uninstallLocked(ctx, id); err != nil {
-		return err
-	}
-	_, err = s.Legacy.Adapter.Docker.Run(ctx, "", "volume", "rm", confirmation)
-	return err
 }

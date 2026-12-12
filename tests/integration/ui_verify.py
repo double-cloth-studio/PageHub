@@ -9,7 +9,7 @@ import urllib.request
 
 root = pathlib.Path(os.environ["PAGEHUB_ROOT"])
 public = "http://127.0.0.1:" + os.environ["PAGEHUB_GATEWAY_PORT"]
-admin = "http://127.0.0.1:8091"
+admin = "http://127.0.0.1:" + os.getenv("PAGEHUB_ADMIN_PORT", "8091")
 browser = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(http.cookiejar.CookieJar()))
 
 
@@ -27,8 +27,9 @@ def call(origin, path, method="GET", data=None, csrf="", expected=200):
         response = browser.open(request, timeout=15)
     except urllib.error.HTTPError as error:
         response = error
-    body = json.loads(response.read())
-    assert response.code == expected, (path, response.code, body)
+    with response:
+        body = json.loads(response.read())
+        assert response.code == expected, (path, response.code, body)
     return body
 
 
@@ -39,6 +40,7 @@ assert portal["projects"] == [], "未通过离线验证的应用进入了项目�
 call(admin, "/admin/api/portal", "PUT", portal, expected=401)
 call(admin, "/admin/api/session", "POST", {"password": "incorrect"}, expected=401)
 csrf = call(admin, "/admin/api/session", "POST", {"password": password})["csrf"]
+call(admin, "/admin/api/portal", expected=401)
 portal = call(admin, "/admin/api/portal", csrf=csrf)
 portal["profile"]["signature"] = "UI integration verified."
 saved = call(admin, "/admin/api/portal", "PUT", portal, csrf=csrf)
@@ -48,9 +50,14 @@ assert call(public, "/_pagehub/api/portal")["profile"]["signature"] == "UI integ
 message = call(public, "/_pagehub/social/messages", "POST", {"content": "真实服务持久化弹幕验收"}, expected=201)
 call(public, "/_pagehub/social/messages", "POST", {"content": "冷却测试"}, expected=429)
 assert any(item["id"] == message["id"] for item in call(public, "/_pagehub/social/messages")["messages"])
+call(admin, f"/admin/api/social/messages/{message['id']}/delete", "POST", {}, expected=401)
+call(admin, "/admin/api/social/settings", "PUT", {}, csrf=csrf, expected=400)
+assert call(public, "/_pagehub/social/messages")["enabled"] is True
 call(admin, "/admin/api/social/settings", "PUT", {"enabled": False}, csrf=csrf)
 assert call(public, "/_pagehub/social/messages")["enabled"] is False
+call(public, "/_pagehub/social/messages", "POST", {"content": "暂停测试"}, expected=403)
 call(admin, "/admin/api/social/settings", "PUT", {"enabled": True}, csrf=csrf)
+assert call(public, "/_pagehub/social/messages")["enabled"] is True
 audit = call(admin, "/admin/api/audit", csrf=csrf)
 assert any(item["action"] == "portal.update" for item in audit)
 call(admin, "/admin/api/session/logout", "POST", {}, csrf=csrf)

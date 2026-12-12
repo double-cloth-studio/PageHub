@@ -5,6 +5,7 @@ import (
 	"archive/zip"
 	"compress/gzip"
 	"context"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -106,5 +107,43 @@ func TestArchiveDirectoryCaseConflict(t *testing.T) {
 	f.Close()
 	if _, err := Extract(context.Background(), file, t.TempDir()); err == nil {
 		t.Fatal("目录大小写冲突被接受")
+	}
+}
+
+func BenchmarkExtractSiblings(b *testing.B) {
+	const files = 128
+	file := filepath.Join(b.TempDir(), "static.zip")
+	f, err := os.Create(file)
+	if err != nil {
+		b.Fatal(err)
+	}
+	z := zip.NewWriter(f)
+	if _, err := z.Create("app.yaml"); err != nil {
+		b.Fatal(err)
+	}
+	for i := range files {
+		entry, err := z.Create(fmt.Sprintf("dist/assets/icons/%d.svg", i))
+		if err != nil {
+			b.Fatal(err)
+		}
+		if _, err = entry.Write([]byte("<svg/>")); err != nil {
+			b.Fatal(err)
+		}
+	}
+	if err = z.Close(); err != nil {
+		b.Fatal(err)
+	}
+	if err = f.Close(); err != nil {
+		b.Fatal(err)
+	}
+	b.ReportAllocs()
+	b.ResetTimer()
+	for range b.N {
+		b.StopTimer()
+		dest := b.TempDir()
+		b.StartTimer()
+		if _, err = Extract(b.Context(), file, dest); err != nil {
+			b.Fatal(err)
+		}
 	}
 }

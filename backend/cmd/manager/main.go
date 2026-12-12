@@ -15,6 +15,7 @@ import (
 
 	"github.com/double-cloth-studio/PageHub/backend/internal/auth"
 	"github.com/double-cloth-studio/PageHub/backend/internal/control"
+	"github.com/double-cloth-studio/PageHub/backend/internal/httpapi"
 	"github.com/double-cloth-studio/PageHub/backend/internal/presentation"
 	"github.com/double-cloth-studio/PageHub/backend/internal/registry"
 )
@@ -49,7 +50,7 @@ func main() {
 				log.Fatal(err)
 			}
 			var record presentation.OfflineRecord
-			if json.Unmarshal(data, &record) != nil || !record.Passed || record.AppID != app.Manifest.ID || record.Fingerprint != registry.Fingerprint(app) || record.Target == "" || record.Evidence == "" || record.VerifiedAt.IsZero() {
+			if json.Unmarshal(data, &record) != nil || !record.Matches(app) {
 				log.Fatal("离线验收记录须通过测试、匹配当前登记指纹并包含目标系统、证据及时间")
 			}
 			if err = registry.WriteJSON(store.Path("state", "offline", app.Manifest.ID+".json"), record, 0640); err != nil {
@@ -71,7 +72,7 @@ func main() {
 		return
 	}
 	m := control.Manager{Store: registry.Store{Root: root}, Runner: control.RunnerClient{Socket: "/run/pagehub/runner.sock"}, TokenFile: filepath.Join(root, "secrets", "admin.token"), Frontend: filepath.Join(root, "current", "frontend", "dist"), PublicOrigin: os.Getenv("PAGEHUB_PUBLIC_ORIGIN")}
-	listener, err := control.UnixListener("/run/pagehub-public/manager.sock", 0666)
+	listener, err := httpapi.UnixListener("/run/pagehub-public/manager.sock", 0666)
 	if err != nil {
 		log.Fatal(err)
 	}

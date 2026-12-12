@@ -22,7 +22,12 @@ func TestIndependentUpdaterReceipts(t *testing.T) {
 	}
 	t.Setenv("PATH", commands+":"+os.Getenv("PATH"))
 	c := configuration(t)
-	request, err := s.ScheduleSelf(context.Background(), c, strings.Repeat("a", 40), "stage")
+	t.Setenv("PAGEHUB_CONFIG_FILE", s.Legacy.Store.Path("config", "pagehub.yaml"))
+	if err := s.SaveConfig(c); err != nil {
+		t.Fatal(err)
+	}
+	approved := preparedRequest(t, s, c)
+	request, err := s.ScheduleSelf(context.Background(), approved)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -54,6 +59,15 @@ func TestIndependentUpdaterReceipts(t *testing.T) {
 	}
 	if err = s.WaitSelf(context.Background(), request); err != nil {
 		t.Fatal(err)
+	}
+	if err = registry.WriteJSON(s.Legacy.Store.Path("current", "source-version.json"), SourceVersion{Commit: strings.Repeat("b", 40)}, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = s.ScheduleSelf(context.Background(), approved); err == nil || !strings.Contains(err.Error(), "平台当前版本已变化") {
+		t.Fatal("提交了已过期的平台更新", err)
+	}
+	if err = s.CLI(context.Background(), []string{"verify-self"}); err == nil || !strings.Contains(err.Error(), "平台当前版本已变化") {
+		t.Fatal("平台切换前跳过了版本复核", err)
 	}
 }
 

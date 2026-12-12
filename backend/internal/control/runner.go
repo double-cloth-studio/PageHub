@@ -1,0 +1,136 @@
+package control
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"io"
+	"net/http"
+	"sync"
+	"time"
+
+	"github.com/double-cloth-studio/PageHub/backend/internal/adapters"
+	"github.com/double-cloth-studio/PageHub/backend/internal/httpapi"
+	"github.com/double-cloth-studio/PageHub/backend/internal/lifecycle"
+	"github.com/double-cloth-studio/PageHub/backend/internal/managed"
+	"github.com/double-cloth-studio/PageHub/backend/internal/manifests"
+)
+
+func maintenanceAction(action string) bool {
+	switch action {
+	case "backup", "restore", "update", "update-self", "rollback", "uninstall":
+		return true
+	}
+	return false
+}
+
+func RunnerHandler(service lifecycle.Service) http.Handler {
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /managed/self/{id}", func(w http.ResponseWriter, r *http.Request) {
+		result, err := (managed.Service{Legacy: service}).SelfResult(r.Context(), r.PathValue("id"))
+		if err != nil {
+			httpapi.Fail(w, 409, err.Error())
+			return
+		}
+		httpapi.JSON(w, 200, result)
+	})
+	mux.HandleFunc("GET /managed/operations", func(w http.ResponseWriter, r *http.Request) {
+		result, err := (managed.Service{Legacy: service}).Operations()
+		if err != nil {
+			httpapi.Fail(w, 409, "读取运维记录失败")
+			return
+		}
+		httpapi.JSON(w, 200, result)
+	})
+	mux.HandleFunc("GET /managed/plan/{id}", func(w http.ResponseWriter, r *http.Request) {
+		id := r.PathValue("id")
+		if !manifests.IDPattern.MatchString(id) {
+			httpapi.Fail(w, 400, "应用 ID 无效")
+			return
+		}
+		s := managed.Service{Legacy: service}
+		if id == "self" {
+			plan, err := s.SelfPlan(r.Context())
+			if err != nil {
+				httpapi.Fail(w, 409, err.Error())
+				return
+			}
+			httpapi.JSON(w, 200, plan)
+			return
+		}
+		c, err := s.Config()
+		if err != nil {
+			httpapi.Fail(w, 409, err.Error())
+			return
+		}
+		plan, err := s.TargetPlan(r.Context(), c, id)
+		if err != nil {
+			httpapi.Fail(w, 409, err.Error())
+			return
+		}
+		httpapi.JSON(w, 200, plan)
+	})
+	mux.HandleFunc("GET /status/{id}", func(w http.ResponseWriter, r *http.Request) {
+		a, err := service.Store.Get(r.PathValue("id"))
+		if err != nil {
+			httpapi.Fail(w, 404, "应用未登记")
+			return
+		}
+		if err = service.Store.Validate(a); err != nil {
+			httpapi.Fail(w, 409, "登记版本校验失败")
+			return
+		}
+		ctx, cancel := context.WithTimeout(r.Context(), 15*time.Second)
+		defer cancel()
+		httpapi.JSON(w, 200, service.Adapter.Inspect(ctx, a))
+	})
+	mux.HandleFunc("POST /execute", func(w http.ResponseWriter, r *http.Request) {
+		var p adapters.ExecutionPlan
+		if httpapi.Decode(w, r, 4096, &p) != nil {
+			httpapi.Fail(w, 400, "执行计划无效")
+			return
+		}
+		ctx, cancel := context.WithTimeout(r.Context(), 30*time.Minute)
+		defer cancel()
+		if maintenanceAction(p.Action) {
+			result, err := (managed.Service{Legacy: service}).Execute(ctx, p)
+			if err != nil {
+				httpapi.Fail(w, 409, err.Error())
+				return
+			}
+			httpapi.JSON(w, 200, result)
+			return
+		}
+		if err := service.Execute(ctx, p); err != nil {
+			httpapi.Fail(w, 409, err.Error())
+			return
+		}
+		httpapi.JSON(w, 200, map[string]string{"state": "succeeded"})
+	})
+	return mux
+}
+
+type RunnerClient struct {
+	Socket string
+	once   sync.Once
+	client *http.Client
+}
+
+func (c *RunnerClient) Call(ctx context.Context, method, path string, body io.Reader, out any) error {
+	c.once.Do(func() {
+		c.client = &http.Client{Transport: httpapi.UnixTransport(c.Socket), Timeout: 31 * time.Minute}
+	})
+	req, err := http.NewRequestWithContext(ctx, method, "http://runner"+path, body)
+	if err != nil {
+		return err
+	}
+	resp, err := c.client.Do(req)
+	if err != nil {
+		return errors.New("Runner 无法连接")
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != 200 {
+		return errors.New("Runner 拒绝或执行失败，请检查登记状态、任务锁及本机日志")
+	}
+	return json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(out)
+}

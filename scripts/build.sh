@@ -8,7 +8,11 @@ if [[ -f "$PAGEHUB_SOURCE/offline.env" || "$PAGEHUB_OFFLINE" == true ]]; then
   docker load -i "$PAGEHUB_SOURCE/images/runtime.tar"
 else
   mkdir -p "$PAGEHUB_SOURCE/bin"
-  docker run --rm -v "$PAGEHUB_SOURCE:/src" -w /src/backend -e CGO_ENABLED=0 golang:1.25.4-alpine sh -c 'go mod download && go build -trimpath -o /src/bin/pagehub-runner ./cmd/runner && go build -trimpath -o /src/bin/pagehub-manager ./cmd/manager && go build -trimpath -o /src/bin/pagehub-social ./cmd/social'
+  go_builder "$PAGEHUB_SOURCE/bin" sh -ec '
+    go mod download
+    for service in runner manager social; do
+      go build -trimpath -o "/out/pagehub-$service" "./cmd/$service"
+    done'
   docker run --rm -v "$PAGEHUB_SOURCE/frontend:/src" -w /src node:22.16.0-alpine sh -c 'npm ci && npm run build'
   docker pull "$PAGEHUB_CADDY_IMAGE"
   docker build -t "$PAGEHUB_PORTAL_IMAGE" -f "$PAGEHUB_SOURCE/infrastructure/portal/Dockerfile" "$PAGEHUB_SOURCE"

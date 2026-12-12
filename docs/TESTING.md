@@ -1,92 +1,84 @@
-# 验证记录
+# 测试、性能与发布验收
 
-## 2026-12-01 · Travel Diary 对接
+## 日常检查
 
-本轮在 Linux amd64 的隔离 Docker Engine 中联调，日记运行代码取自提交 `ddd2fed`。测试使用临时卷与测试密码。
+在仓库根目录执行。环境要求见[开发指南](DEVELOPMENT.md)。首次拉取工具链、依赖和漏洞库需要网络。竞态检测需要 CGO 及 C 编译器。
 
-| 流程 | 核对内容 |
-| --- | --- |
-| 首装 | 从 GitHub 冻结并提取完整日记源码，空卷使用原生交互设密，再次初始化复用原密码 |
-| 门户访问 | 桌面和移动尺寸下从管理台打开配置的公开入口，补尾斜杠后保留查询参数 |
-| 远程写入 | 测试 CA 签发的本地 HTTPS 入口保留带端口的 Host，登录后创建并回读日记，注销后会话失效 |
-| 备份与更新 | 原生备份、校验、恢复，镜像提交不符时拒绝升级，升级失败后核对原镜像、日记入口与密码 |
-| 旧站接管 | 独立 Caddy 迁出后沿用原卷，接管失败后恢复原容器的运行或停止状态，再次接管成功 |
+```bash
+go -C backend test -count=1 ./...
+go -C backend test -race -count=1 ./...
+go -C backend vet ./...
+go -C backend build ./cmd/...
+go -C backend mod verify
+go -C backend mod tidy -diff
+go -C backend run golang.org/x/vuln/cmd/govulncheck@v1.11.0 ./...
+npm --prefix frontend ci
+npm --prefix frontend test
+npm --prefix frontend run build
+npm --prefix frontend audit
+git ls-files -z '*.sh' | xargs -0 -n 1 bash -n
+bash tests/integration/platform.sh
+```
 
-日记的 Node 测试共 747 项通过。Windows 与 Linux 的 Go 竞态测试和 `go vet`、PageHub 前端 14 项测试及生产构建通过。本轮外网入口使用本地 TLS 代理模拟，真实 SakuraFrp、ARM64 实机和整机重启仍需在目标环境验收。
+- [平台脚本测试](../tests/integration/platform.sh)在临时目录内执行真实打包、升级、回滚、健康检查和门户备份恢复。用命令桩替换 systemd、容器及权限操作，使用真实 SQLite 校验不完整快照与恢复前的安全备份。测试包含预期失败日志，请核对退出码。
+- [任务并发回归](../backend/internal/control/control_test.go)覆盖提交快照、重复操作、查询与终态。定位时可单独运行 `go -C backend test -race ./internal/control -run '^TestJobSnapshotAndConcurrentSubmission$' -count=100`。
+- 允许访问 GitHub 时，在 Bash 单独执行 `PAGEHUB_TEST_GIT_NETWORK=true go -C backend test -count=1 -v ./internal/managed -run '^TestGitSourceFreeze$'`。该用例只向临时目录导出冻结版本的 Whalgebra 静态文件。
+- 前端测试包括传输错误、会话隔离、并发上限、取消轮询、搜索、布局和游戏逻辑。生产构建先执行 `vue-tsc --noEmit`。浏览器检查按[本地联调](DEVELOPMENT.md)启动演示环境，使用模拟凭据。
+- 配置变更时用支持 JSON Schema 2020-12 的工具核对[部署示例](../config/pagehub.yaml.example)、[模板](../apps/_template/app.yaml)和三个应用示例，并运行 Go 校验。运行时还检查权限、文件和已登记的资源。
 
-## 2026-11-16 · 平台验证
+## Linux 三进程联调
 
-验证日期为 2026-11-16。开发主机为 Windows amd64，使用 Docker Desktop 的 Linux Engine。Go 主机版本 1.27.1，Linux 测试版本 1.25.4，Docker Engine 29.9.2，Compose 5.6.1。前端使用锁文件中的 Vue、TypeScript 与 Vite 依赖。
+需要支持无特权用户命名空间、网络及挂载隔离的 Linux，安装 util-linux、iproute2、curl、Python 3 和 Go。无须 Docker。脚本接收包含 `manager`、`runner` 和 `social` 的可执行目录。运行时使用私有回环网络、临时内存文件系统和测试凭据，隔离不可用时会报错退出。
 
-## 已执行
+```bash
+mkdir -p tmp/services
+CGO_ENABLED=0 go -C backend build -trimpath -o ../tmp/services/ ./cmd/...
+bash tests/integration/services.sh tmp/services
+```
 
-| 检查 | 结果 |
-| --- | --- |
-| Windows 与 Linux `go test ./...`、`go vet ./...` | 通过 |
-| Linux `go test -race ./...` | 通过 |
-| Linux 跨进程锁、Docker CLI 子进程超时终止 | 通过 |
-| 前端 `npm test`、TypeScript 检查、生产构建 | 通过 |
-| Bash 全部入口与辅助脚本语法 | 通过 |
-| systemd 三个单元 `systemd-analyze verify` | 通过，使用 Debian systemd 校验环境 |
-| amd64、arm64 后端交叉编译 | 通过 |
-| Static、Image、Compose 真实导入 | 通过 |
-| dry-run、重复 ID、错误审批摘要、恶意归档与危险 Compose | 通过 |
-| 公开清单隐藏私有应用、实际私有路由 403 | 通过 |
-| localhost 管理鉴权、跨 Origin 拒绝、任务提交与查询 | 通过 |
-| manual 默认恢复跳过、Docker restart policy、幂等恢复 | 通过 |
-| Compose Web 与私有 Redis 网络隔离 | 通过 |
-| WebSocket 双向数据、Range 206、静态资源、SPA、前缀模式 | 通过 |
-| 数据经过启停与恢复保持一致 | 通过 |
-| 镜像 VOLUME 自动具名化，容器移除重建后数据保留 | 通过 |
-| 单应用健康失败、网关验证失败回退 | 通过，其他应用与登记记录保持可用 |
-| 静态更新回退、容器更新与维护收据授权回滚 | 通过 |
-| 卷备份、收据校验、原服务恢复 | 通过 |
-| 既有 Compose 工程接管 | 通过，原项目名、卷、数据和环境变量保留 |
-| 内置包启用清单与重复执行 | 通过，禁用条目跳过 |
-| 退出 Manager/Runner 后主页和已运行应用 | 通过 |
-| 解压源码发布包后的真实容器验收 | 通过 |
-| 离线包生成、SHA256SUMS、docker load、镜像映射 | 通过 |
-| 平台 release 内实际 Gateway/Portal 镜像 ID 选择 | 通过 |
+[服务测试](../tests/integration/services.sh)验证公开 Socket 隔离、Runner 运维接口，再通过 Manager 本机入口及其同源代理执行[接口用例](../tests/integration/ui_verify.py)，覆盖登录、CSRF、展示修订冲突、限流、暂停与恢复、审计和注销。最后重启 Social，重新读取持久化消息。此场景未启动 Caddy，不能验证网关路由及生产服务用户权限。
 
-容器集成使用独立测试工程和虚拟数据。自动入口为 `tests/integration/run.sh`，详细断言保存在 `tests/integration/verify.py`。CI 会打包、解压，再以发布包执行同一套容器验收。
+## 可复现的性能基准
 
-## 浏览器验证
+```bash
+go -C backend test ./internal/presentation -run '^$' -bench BenchmarkPresentation -benchmem -benchtime=300ms -count=5
+go -C backend test ./internal/desired -run '^$' -bench '^BenchmarkConfigValidate$' -benchmem -benchtime=300ms -count=5 -cpu=1
+go -C backend test ./internal/manifests -run '^$' -bench BenchmarkValidateStatic -benchmem -benchtime=500ms -count=5
+go -C backend test ./internal/importer -run '^$' -bench BenchmarkExtractSiblings -benchmem -benchtime=5x -count=5
+```
 
-本次会话的 Browser 插件不可用，使用 Playwright。公开页面同时通过 Windows Edge 和 Linux Chromium 检查，管理页面在隔离浏览器容器内连接回环 Manager 接口。主验证视口为 1440×1000 和 390×844，截图使用 Asia/Shanghai 时区。
+2026-12-12，Windows amd64，Intel Core Ultra 9 275HX。以 `ee54216` 为改造前代码，前后使用相同测试负载，表中为五次中位数。展示与配置使用 Go 1.27.1，清单与归档使用 Go 1.27.5。旧代码没有这些基准，比较时需带入相同的基准函数，配置中保留相同的显式设置。字节为每次操作的累计分配量。
 
-| 检查 | 结果 |
-| --- | --- |
-| URL、标题、主要内容、框架错误覆盖层 | 通过 |
-| 正常公开页面控制台 | 0 条错误、0 条警告 |
-| 页面 JavaScript 异常 | 0 条 |
-| 搜索、无匹配状态、类型筛选、打开独立应用 | 通过 |
-| 静态快照兜底与 unknown 状态 | 通过 |
-| 错误 Token、管理员连接、退出、内存凭据 | 通过 |
-| 管理页面启动、任务完成、真实健康状态、停止确认 | 通过 |
-| 并发冲突错误反馈持续显示 | 通过 |
-| 桌面与移动端横向溢出 | 通过 |
+| 负载 | 改造前 | 改造后 | 主要变化 |
+| --- | ---: | ---: | --- |
+| 100 个托管项目，展示校验 | 54.464 ms / 33,890,625 B | 0.561 ms / 360,468 B | 一次读取并按 ID 索引 |
+| 100 个项目，默认公开展示 | 1.151 ms / 467 次分配 | 0.624 ms / 232 次分配 | 复用准入计算和清单 |
+| 512 个应用，单核配置校验 | 7.630 ms / 5,225,416 B | 1.302 ms / 118,919 B | 排序判重、复用正则 |
+| 单份静态清单校验 | 8.204 µs / 69 次分配 | 0.903 µs / 1 次分配 | 复用已编译正则 |
+| 解压同目录 128 个图标 | 580,168 B / 12,375 次分配 | 298,216 B / 5,132 次分配 | 复用已创建目录，磁盘耗时波动大 |
 
-故障注入测试包含预期的 HTTP 401、409、503。页面脚本正常处理错误反馈，任务成功状态来自真实 Manager 与 Runner。检查过标题层级、正文与控制字体、白灰背景和蓝色操作色、列表间距、按钮及状态对齐、移动端换行。截图保存在本次任务的临时验证目录。
+浏览器演示使用 Node.js 26.13.0、Vite 7.3.8 和 8 个项目。统计从打开页面到首轮状态结束的 `/_pagehub/` 与 `/admin/api/` 请求，含 SSE，不计静态资源与下一轮定时刷新。
 
-主页按需求使用临时样式。后续提供正式 UI 后，可以继续复用现有 API、数据模型、应用列表与操作逻辑。
+| 指标 | 改造前 | 改造后 |
+| --- | ---: | ---: |
+| 公开首页请求 | 13 | 12 |
+| 管理页打开并登录 | 24，其中状态探测 16 | 13，其中状态探测 8 |
+| 首载 JS，Vite 报告原始 / gzip | 251.87 / 94.14 kB | 245.01 / 92.64 kB |
+| 登录后按需加载的管理 JS | 已并入首载 | 16.01 / 6.52 kB |
 
-## 目标环境验收
+全部 JS 的 gzip 大小合计由 94.14 增至 99.16 kB，公开页面免载管理模块。健康检查另用 Git Bash、四个各等待 300 ms 的 curl 命令桩及空 Runner，五次中位数从 1,635 ms 降到 623 ms。以上数据反映特定负载，不能用于推断生产网络延迟或发布耗时。
 
-以下验收需要独立 Linux systemd VM 或测试服务器。
+## 本轮验证范围
 
-- 首次安装、重复安装和完整平台升级/回滚的 systemd 实机演练。
-- 真实整机 reboot 后的自动恢复和数据核验。
-- Docker daemon 重启后的恢复。
-- 完全撤销外网条件下的首次离线安装与重启。
-- arm64 实机运行。
+- Windows 普通测试和竞态测试各通过 148 项，默认跳过 9 项。Linux amd64 在 WSL 执行 14 个包的测试二进制，通过 174 项，默认仅跳过联网用例，覆盖 Windows 未执行的文件锁、进程和脚本场景。计数含子测试。单独在 Windows 启用 GitHub 用例，成功冻结并导出 Whalgebra `693ca422c6d3fc6fcd4ea20559c77fded15bd1f6`。
+- 任务并发用例另跑 150 次普通测试和 100 次竞态测试。Go 静态检查、模块校验、三个程序的本机构建、Linux amd64 与 arm64 交叉编译通过。三进程联调和平台脚本测试在 WSL 通过。
+- 前端测试 18 项通过，TypeScript 与生产构建通过。`govulncheck` 和 `npm audit` 本次均无发现。扫描结果只针对当次使用的版本和公告库。
+- Playwright 驱动 Edge 检查 1440×900 和 390×844 的首页、项目搜索、无结果与清空、返回、弹幕发送、管理登录、保存、暂停与恢复、启动、审计和退出。正常流程无浏览器警告、脚本错误或页面横向溢出。故障注入覆盖首次 SSE 断开重连、清单 503 后展示静态快照且不探测、保存 409 保留草稿和注销中断轮询。
 
-整机测试入口为 `tests/reboot/verify.sh`，会比较实际 boot_id、卷名与数据摘要。运行结果应追加到本文件后再确认对应环境的发布验收。
+## 真实部署验收
 
-## 外部接入与静态恢复回归
+[CI](../.github/workflows/ci.yml) 构建镜像、解压源码发布包并执行[容器集成](../tests/integration/run.sh)，覆盖[应用导入与网关](../tests/integration/verify.py)、[门户与弹幕](../tests/integration/ui_verify.py)和[托管应用](../tests/integration/managed_verify.py)。只在独立的空白 Docker Engine 执行，测试会使用宿主网络、共享 Socket 并创建和清理资源。
 
-2026-11-16 补充验证已通过 Windows `go test ./...`、`go test -race ./...`、`go vet ./...`，以及 Linux `go test ./...`、`go vet ./...` 和真实 Docker 集成测试。
+本轮 Docker Desktop 的 Linux Engine 未运行，WSL 用户没有访问 Docker Socket 的权限。真实容器链路及远程 CI 未执行。发布前还需在专用 Linux VM 验证安装、重复安装、平台切换与回滚、断网安装、Docker 重启及整机重启，按[重启脚本](../tests/reboot/verify.sh)核对 boot_id、卷名和数据摘要。真实 TLS 隧道及 arm64 实机另行验收。
 
-- 静态恢复与后续备份读取独立恢复目录，原 Release 逐文件内容一致，网关重载和版本往返回滚后恢复引用有效。
-- 网关重载失败时恢复原注册表与路由。
-- 外部 Compose 已停止但上游 HTTP 仍正常时返回 `stopped`，容器健康检查失败但 HTTP 正常时返回 `unhealthy`。
-- 外部接入预检检查共享网络、网关实际网络连接、DNS、内部端口、入口页面根路径引用，并提示缺少已有容器、共享网络和运行中网关的情况。
+历史记录中，2026-11-16 曾覆盖真实容器导入、离线包和静态恢复，2026-12-01 使用 Travel Diary `ddd2fed` 验证接管、备份恢复与模拟 HTTPS 写入。历史结果仅供定位差异，当前版本需重新验收。

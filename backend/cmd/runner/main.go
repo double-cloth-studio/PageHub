@@ -19,9 +19,11 @@ import (
 	"github.com/double-cloth-studio/PageHub/backend/internal/control"
 	"github.com/double-cloth-studio/PageHub/backend/internal/docker"
 	"github.com/double-cloth-studio/PageHub/backend/internal/gateway"
+	"github.com/double-cloth-studio/PageHub/backend/internal/httpapi"
 	"github.com/double-cloth-studio/PageHub/backend/internal/importer"
 	"github.com/double-cloth-studio/PageHub/backend/internal/lifecycle"
 	"github.com/double-cloth-studio/PageHub/backend/internal/managed"
+	"github.com/double-cloth-studio/PageHub/backend/internal/manifests"
 	"github.com/double-cloth-studio/PageHub/backend/internal/registry"
 )
 
@@ -68,14 +70,14 @@ func run() error {
 	}
 	switch args[0] {
 	case "serve":
-		listener, err := control.UnixListener("/run/pagehub/runner.sock", 0660)
+		listener, err := httpapi.UnixListener("/run/pagehub/runner.sock", 0660)
 		if err != nil {
 			return err
 		}
 		server := &http.Server{Handler: control.RunnerHandler(service), ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 30 * time.Second, WriteTimeout: 31 * time.Minute, IdleTimeout: 30 * time.Second, MaxHeaderBytes: 16384}
 		return server.Serve(listener)
 	case "compose-review":
-		if len(args) != 4 || !filepath.IsAbs(args[1]) {
+		if len(args) != 4 || !filepath.IsAbs(args[1]) || !manifests.RelativeFile(args[2]) || !manifests.ValidProject(args[3]) {
 			return errors.New("用法: compose-review <绝对目录> <compose文件> <项目名>")
 		}
 		out, err := d.Run(ctx, args[1], "compose", "--project-directory", args[1], "--project-name", args[3], "-f", filepath.Join(args[1], args[2]), "config", "--format", "json")
@@ -181,13 +183,6 @@ func run() error {
 				return errors.New("指定目标 ID 冲突")
 			}
 			*expectedID = id
-			preview, e := imp.Import(ctx, archive, importer.Options{DryRun: true, Update: true})
-			if e != nil {
-				return e
-			}
-			if preview.Manifest.ID != id {
-				return errors.New("应用包 ID 与更新目标不一致")
-			}
 		}
 		plan, err := imp.Import(ctx, archive, importer.Options{DryRun: *dry, ApprovedSHA256: *sha, Update: update, MaintenanceReceipt: *receipt, AdoptProject: *project, ExpectedID: *expectedID})
 		_ = json.NewEncoder(os.Stdout).Encode(plan)

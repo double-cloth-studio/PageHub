@@ -7,9 +7,13 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      - id: go
+        run: |
+          version="$(bash scripts/go-version.sh)"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
       - uses: actions/setup-go@v5
         with:
-          go-version-file: backend/go.mod
+          go-version: ${{ steps.go.outputs.version }}
           cache-dependency-path: backend/go.sum
       - uses: actions/setup-node@v4
         with:
@@ -20,7 +24,11 @@ jobs:
         working-directory: backend
       - run: npm ci && npm test && npm run build
         working-directory: frontend
-      - run: find . -path ./frontend/node_modules -prune -o -name '*.sh' -exec bash -n {} \;
+      - name: 检查脚本语法、发布内容和平台切换
+        run: |
+          git ls-files -z '*.sh' | xargs -0 -n 1 bash -n
+          git ls-files -z '*.py' | PYTHONPYCACHEPREFIX="$RUNNER_TEMP/pycache" xargs -0 python3 -m py_compile
+          bash tests/integration/platform.sh
       - run: |
           mkdir -p bin
           cd backend

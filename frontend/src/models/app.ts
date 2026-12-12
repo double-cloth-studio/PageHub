@@ -16,8 +16,7 @@ export type Action =
   | "update-self"
   | "rollback"
   | "uninstall";
-export type MaintenanceAction =
-  "backup" | "restore" | "update" | "update-self" | "rollback" | "uninstall";
+export type MaintenanceAction = Exclude<Action, "start" | "stop" | "restart">;
 export interface DeploymentPlan {
   sha256: string;
   changes: {
@@ -50,6 +49,8 @@ export interface AppEntry {
   driver?: string;
 }
 export interface Job {
+  actor?: string;
+  created_at?: string;
   changes?: DeploymentPlan["changes"];
   commit?: string;
   id: string;

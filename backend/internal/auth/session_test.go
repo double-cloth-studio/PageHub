@@ -1,10 +1,12 @@
 package auth
 
 import (
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
 	"testing"
+	"time"
 )
 
 func TestPasswordSessionCSRFAndLogout(t *testing.T) {
@@ -37,5 +39,22 @@ func TestPasswordSessionCSRFAndLogout(t *testing.T) {
 	store.Logout(req)
 	if store.Authorized(req) {
 		t.Fatal("退出后会话仍有效")
+	}
+}
+
+func TestReauthenticationDoesNotCreateSessions(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "password.json")
+	if err := SetPassword(path, "valid-test-password"); err != nil {
+		t.Fatal(err)
+	}
+	store := Store{sessions: make(map[string]Session)}
+	for i := 0; i < 100; i++ {
+		store.sessions[fmt.Sprint(i)] = Session{Expires: time.Now().Add(time.Hour)}
+	}
+	if err := store.VerifyPassword(path, "valid-test-password", "127.0.0.1:9000"); err != nil || len(store.sessions) != 100 {
+		t.Fatalf("二次验证不应依赖会话容量 %v", err)
+	}
+	if _, _, err := store.Login(path, "valid-test-password", "127.0.0.1:9000"); err == nil {
+		t.Fatal("未限制登录会话数量")
 	}
 }

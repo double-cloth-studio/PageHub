@@ -1,7 +1,12 @@
-# 应用模板
+# Compose 应用模板
 
-修改 `app.yaml` 的 ID、名称和公开路径，检查应用自身的 Base Path、Cookie、重定向与资源地址。
+填写 [app.yaml](app.yaml) 的 ID、名称、公开路径和端口，核对 [compose.yaml](compose.yaml) 中的镜像摘要。检查应用的子路径、Cookie 和重定向。密码和生产数据通过独立受控流程准备。
 
-在模板目录内执行 `zip -r ../my-app.zip .`，然后执行 `sudo bash pagehub.sh add-app ../my-app.zip --dry-run`。
+从仓库根目录打包，示例仅包含模板所需文件。将压缩包传到已安装 PageHub 的主机并执行预检。
 
-导入前审核镜像和代码。生产镜像必须固定到真实 sha256 摘要。密码和生产数据通过独立受控流程准备，不能打进应用包。
+```bash
+(cd apps/_template && zip -r ../../my-app.zip app.yaml compose.yaml .env.example)
+sudo pagehub add-app /srv/uploads/my-app.zip --dry-run
+```
+
+扩展前请阅读[清单格式](../../docs/APP_SPEC.md)和[导入审批](../../docs/APP_ADAPTER.md)。

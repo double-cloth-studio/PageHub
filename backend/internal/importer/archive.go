@@ -20,12 +20,13 @@ const MaxExpanded = 256 << 20
 const MaxFiles = 10000
 
 type extractor struct {
-	root   *os.Root
-	seen   map[string]bool
-	names  map[string]string
-	bytes  int64
-	count  int
-	source bool
+	root        *os.Root
+	seen        map[string]bool
+	names       map[string]string
+	directories map[string]bool
+	bytes       int64
+	count       int
+	source      bool
 }
 
 func (e *extractor) add(ctx context.Context, name string, size int64, directory bool, executable bool, reader io.Reader) error {
@@ -80,23 +81,24 @@ func (e *extractor) add(ctx context.Context, name string, size int64, directory 
 	n, copyErr := io.CopyN(f, contextReader{ctx, reader}, size)
 	closeErr := f.Close()
 	if copyErr != nil || n != size {
-		return errors.New("归档文件长度不一致")
+		return errors.Join(errors.New("归档文件长度不一致"), copyErr, closeErr)
 	}
 	return closeErr
 }
 
 func (e *extractor) mkdir(name string) error {
-	if name == "." {
+	// 同一归档的兄弟文件共享已设置好权限的目录，路径检查仍对每一项执行。
+	if name == "." || e.directories[name] {
 		return nil
 	}
 	if err := e.root.MkdirAll(name, 0755); err != nil {
 		return err
 	}
-	parts := strings.Split(name, "/")
-	for index := range parts {
-		if err := e.root.Chmod(strings.Join(parts[:index+1], "/"), 0755); err != nil {
+	for dir := name; dir != "." && !e.directories[dir]; dir = path.Dir(dir) {
+		if err := e.root.Chmod(dir, 0755); err != nil {
 			return err
 		}
+		e.directories[dir] = true
 	}
 	return nil
 }
@@ -123,7 +125,7 @@ func extract(ctx context.Context, archive, destination string, source bool) (str
 		return "", errors.New("归档大小或类型无效，压缩包最大 64 MiB")
 	}
 	h := sha256.New()
-	if _, err = io.Copy(h, io.LimitReader(f, MaxArchive+1)); err != nil {
+	if _, err = io.Copy(h, contextReader{ctx, io.LimitReader(f, MaxArchive+1)}); err != nil {
 		return "", err
 	}
 	digest := hex.EncodeToString(h.Sum(nil))
@@ -135,7 +137,7 @@ func extract(ctx context.Context, archive, destination string, source bool) (str
 		return "", err
 	}
 	defer root.Close()
-	e := extractor{root: root, seen: map[string]bool{}, names: map[string]string{}, source: source}
+	e := extractor{root: root, seen: map[string]bool{}, names: map[string]string{}, directories: map[string]bool{}, source: source}
 	if strings.HasSuffix(strings.ToLower(archive), ".zip") {
 		z, err := zip.NewReader(f, st.Size())
 		if err != nil {

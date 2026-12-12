@@ -137,7 +137,7 @@ export function uiFixtures(): Plugin {
           res.writeHead(200, { "Content-Type": "text/event-stream" });
           res.write(": connected\n\n");
           streams.add(res);
-          req.on("close", () => streams.delete(res));
+          res.on("close", () => streams.delete(res));
           return;
         }
         let payload: any = {};
@@ -265,6 +265,7 @@ export function uiFixtures(): Plugin {
               created_at: new Date().toISOString(),
             };
             messages.unshift(message);
+            if (messages.length > 50) messages.pop();
             streams.forEach((stream) =>
               stream.write(
                 `event: message\ndata: ${JSON.stringify(message)}\n\n`,

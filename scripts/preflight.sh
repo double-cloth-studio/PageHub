@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 source "$(dirname -- "${BASH_SOURCE[0]}")/lib/common.sh"
 require_root
+check_install_endpoints
 [[ "$(uname -s)" == Linux ]] || die '部署目标必须为 Linux'
 [[ "$(uname -m)" == x86_64 || "$(uname -m)" == aarch64 ]] || die '支持 amd64 和 arm64'
 [[ -d /run/systemd/system ]] || die '部署目标需要 systemd，请使用 Linux 服务器或 VM'

@@ -1,0 +1,208 @@
+package control
+
+import (
+	"bytes"
+	"context"
+	"crypto/rand"
+	"encoding/hex"
+	"encoding/json"
+	"log"
+	"net/http"
+	"os"
+	"path/filepath"
+	"time"
+
+	"github.com/double-cloth-studio/PageHub/backend/internal/adapters"
+	"github.com/double-cloth-studio/PageHub/backend/internal/httpapi"
+	"github.com/double-cloth-studio/PageHub/backend/internal/managed"
+	"github.com/double-cloth-studio/PageHub/backend/internal/manifests"
+	"github.com/double-cloth-studio/PageHub/backend/internal/registry"
+)
+
+type Job struct {
+	Changes   []managed.Change  `json:"changes,omitempty"`
+	Commit    string            `json:"commit,omitempty"`
+	Result    map[string]string `json:"result,omitempty"`
+	ID        string            `json:"id"`
+	AppID     string            `json:"app_id"`
+	Action    string            `json:"action"`
+	State     string            `json:"state"`
+	Error     string            `json:"error,omitempty"`
+	Actor     string            `json:"actor,omitempty"`
+	CreatedAt time.Time         `json:"created_at"`
+	UpdatedAt time.Time         `json:"updated_at"`
+}
+
+func (m *Manager) startJob(w http.ResponseWriter, r *http.Request) {
+	if !m.authorized(w, r) {
+		return
+	}
+	id, action := r.PathValue("id"), r.PathValue("action")
+	if !manifests.IDPattern.MatchString(id) {
+		httpapi.Fail(w, 404, "应用不存在")
+		return
+	}
+	platformUpdate := id == "self" && action == "update-self"
+	var a registry.Record
+	var err error
+	if !platformUpdate {
+		a, err = m.Store.Get(id)
+		if err != nil {
+			httpapi.Fail(w, 404, "应用不存在")
+			return
+		}
+	}
+	maintenance := maintenanceAction(action) && (action != "update-self" || platformUpdate)
+	if action != "start" && action != "stop" && action != "restart" && !maintenance {
+		httpapi.Fail(w, 400, "操作无效")
+		return
+	}
+	var approval struct {
+		Backup       string `json:"backup"`
+		Password     string `json:"password"`
+		ConfirmID    string `json:"confirm_id"`
+		ApprovedPlan string `json:"approved_plan_sha256"`
+	}
+	if maintenance {
+		if !platformUpdate && a.Managed == nil {
+			httpapi.Fail(w, 403, "应用尚未托管")
+			return
+		}
+		if httpapi.Decode(w, r, 4096, &approval) != nil || approval.ConfirmID != id {
+			httpapi.Fail(w, 400, "需要确认目标应用")
+			return
+		}
+		if action == "restore" && (a.Manifest.Kind != "compose" || approval.Backup == "") {
+			httpapi.Fail(w, 400, "管理端恢复需要托管日记和已验证的备份目录")
+			return
+		}
+		if (action == "update" || action == "update-self") && approval.ApprovedPlan == "" {
+			httpapi.Fail(w, 400, "需要确认更新计划摘要")
+			return
+		}
+		if err := m.Sessions.VerifyPassword(m.Store.Path("secrets", "admin-password.json"), approval.Password, r.RemoteAddr); err != nil {
+			httpapi.Fail(w, 401, "需要重新验证管理员密码")
+			return
+		}
+	}
+	if !maintenance && !a.Allows(action) {
+		httpapi.Fail(w, 403, "应用未授权该操作")
+		return
+	}
+	m.mu.Lock()
+	if m.active[id] {
+		m.mu.Unlock()
+		httpapi.Fail(w, 409, "该应用有未完成任务")
+		return
+	}
+	m.active[id] = true
+	m.mu.Unlock()
+	random := make([]byte, 16)
+	if _, err = rand.Read(random); err != nil {
+		m.release(id)
+		httpapi.Fail(w, 500, "生成任务失败")
+		return
+	}
+	job := Job{ID: hex.EncodeToString(random), AppID: id, Action: action, State: "queued", CreatedAt: time.Now().UTC(), UpdatedAt: time.Now().UTC()}
+	file := m.Store.Path("state", "manager", "jobs", job.ID+".json")
+	if err = m.writeJob(file, job); err != nil {
+		m.release(id)
+		httpapi.Fail(w, 500, "持久化任务失败")
+		return
+	}
+	p := adapters.ExecutionPlan{ID: id, Action: action, Fingerprint: registry.Fingerprint(a)}
+	p.ApprovedPlan = approval.ApprovedPlan
+	p.Backup = approval.Backup
+	// 按值交给执行协程，202 响应始终返回已持久化的 queued 快照。
+	go m.executeJob(job, file, p)
+	httpapi.JSON(w, 202, job)
+}
+
+func (m *Manager) executeJob(job Job, file string, p adapters.ExecutionPlan) {
+	defer m.release(job.AppID)
+	job.State = "running"
+	job.UpdatedAt = time.Now().UTC()
+	if err := m.writeJob(file, job); err != nil {
+		job.State, job.Error = "error", "任务运行状态持久化失败"
+		m.saveJob(file, job)
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 31*time.Minute)
+	defer cancel()
+	payload, _ := json.Marshal(p)
+	var result map[string]string
+	err := m.Runner.Call(ctx, "POST", "/execute", bytes.NewReader(payload), &result)
+	job.State = "succeeded"
+	job.Result = result
+	if result["request_id"] != "" {
+		job.State = "running"
+	}
+	if err != nil {
+		job.State = "error"
+		job.Error = err.Error()
+	}
+	job.UpdatedAt = time.Now().UTC()
+	m.saveJob(file, job)
+}
+
+// 任务由同一 Manager 管理。读写互斥，避免 Windows 在替换快照时短暂拒绝并发打开。
+func (m *Manager) readJob(file string) (Job, error) {
+	m.jobFiles.RLock()
+	b, err := os.ReadFile(file)
+	m.jobFiles.RUnlock()
+	var job Job
+	if err == nil {
+		err = json.Unmarshal(b, &job)
+	}
+	return job, err
+}
+
+func (m *Manager) writeJob(file string, job Job) error {
+	m.jobFiles.Lock()
+	defer m.jobFiles.Unlock()
+	return registry.WriteJSON(file, job, 0600)
+}
+
+func (m *Manager) saveJob(file string, job Job) {
+	if err := m.writeJob(file, job); err != nil {
+		log.Printf("任务 %s 状态 %s 持久化失败: %v", job.ID, job.State, err)
+	}
+}
+func (m *Manager) release(id string) { m.mu.Lock(); delete(m.active, id); m.mu.Unlock() }
+
+func (m *Manager) refreshPlatformJob(ctx context.Context, job *Job) {
+	if job.Action != "update-self" || job.Result["request_id"] == "" || (job.State != "running" && job.State != "queued") {
+		return
+	}
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	var result map[string]string
+	if m.Runner.Call(ctx, "GET", "/managed/self/"+job.Result["request_id"], nil, &result) != nil {
+		return
+	}
+	state := result["state"]
+	if state != "succeeded" && state != "error" {
+		return
+	}
+	job.State = state
+	job.Error = result["error"]
+	job.UpdatedAt = time.Now().UTC()
+	m.saveJob(m.Store.Path("state", "manager", "jobs", job.ID+".json"), *job)
+}
+
+func (m *Manager) recoverJobs() {
+	m.active = map[string]bool{}
+	// 将进程退出时未完成的任务标为失败，避免重启后永远显示 running。
+	files, _ := filepath.Glob(m.Store.Path("state", "manager", "jobs", "*.json"))
+	for _, file := range files {
+		if job, err := m.readJob(file); err == nil && (job.State == "running" || job.State == "queued") {
+			if job.Action == "update-self" && job.Result["request_id"] != "" {
+				continue
+			}
+			job.State = "error"
+			job.Error = "Manager 重启中断任务，请检查实际容器状态"
+			job.UpdatedAt = time.Now().UTC()
+			m.saveJob(file, job)
+		}
+	}
+}

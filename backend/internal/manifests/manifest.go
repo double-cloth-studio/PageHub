@@ -62,6 +62,11 @@ var versionPattern = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$`)
 var ImagePattern = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9./:_-]*@sha256:[a-f0-9]{64}$`)
 var servicePattern = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9_-]{0,62}$`)
 var iconPathPattern = regexp.MustCompile(`^/assets/(?:[a-zA-Z0-9_-]+/)*[a-zA-Z0-9_-]+\.(?:svg|png|webp|ico|jpe?g|avif)$`)
+var relativeFilePattern = regexp.MustCompile(`^[a-zA-Z0-9_./-]+$`)
+var upstreamPattern = regexp.MustCompile(`^https?://[a-zA-Z0-9.\[\]:_-]+$`)
+var projectPattern = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{0,62}$`)
+var digestPattern = regexp.MustCompile(`^[a-f0-9]{64}$`)
+var devImagePattern = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9./:_-]+$`)
 
 func Decode(data []byte, devImages bool) (Manifest, error) {
 	var m Manifest
@@ -87,7 +92,16 @@ func Decode(data []byte, devImages bool) (Manifest, error) {
 }
 
 func RelativeFile(p string) bool {
-	return regexp.MustCompile(`^[a-zA-Z0-9_./-]+$`).MatchString(p) && !strings.HasPrefix(p, "/") && path.Clean(p) == p && p != "." && p != ".." && !strings.HasPrefix(p, "../")
+	return relativeFilePattern.MatchString(p) && !strings.HasPrefix(p, "/") && path.Clean(p) == p && p != "." && p != ".." && !strings.HasPrefix(p, "../")
+}
+
+// OwnsContainers 区分平台管理的容器与只登记路由的外部部署。
+func (m Manifest) OwnsContainers() bool {
+	return m.Kind == "image" || m.Kind == "compose"
+}
+
+func ValidProject(name string) bool {
+	return projectPattern.MatchString(name) && name != "pagehub-gateway" && name != "pagehub-portal"
 }
 
 func (m Manifest) Validate(devImages bool) error {
@@ -130,7 +144,7 @@ func (m Manifest) Validate(devImages bool) error {
 	switch m.Kind {
 	case "external", "external-compose":
 		u, err := url.Parse(s.Upstream)
-		if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Hostname() == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" || u.Path != "" || !regexp.MustCompile(`^https?://[a-zA-Z0-9.\[\]:_-]+$`).MatchString(s.Upstream) {
+		if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Hostname() == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" || u.Path != "" || !upstreamPattern.MatchString(s.Upstream) {
 			return errors.New("upstream 必须是网关可达的 HTTP(S) Origin")
 		}
 		if m.Backup.Mode != "external" || m.Startup != "manual" {
@@ -139,7 +153,7 @@ func (m Manifest) Validate(devImages bool) error {
 		if m.Kind == "external" && len(m.Lifecycle.Allow) != 0 {
 			return errors.New("外部服务生命周期由原部署工具管理")
 		}
-		if m.Kind == "external-compose" && (!strings.HasPrefix(s.ComposeDirectory, "/") || !RelativeFile(s.ComposeFile) || !regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{0,62}$`).MatchString(s.Project) || (s.Project == "pagehub-gateway" || s.Project == "pagehub-portal") || !regexp.MustCompile(`^[a-f0-9]{64}$`).MatchString(s.ConfigSHA256)) {
+		if m.Kind == "external-compose" && (!strings.HasPrefix(s.ComposeDirectory, "/") || !RelativeFile(s.ComposeFile) || !ValidProject(s.Project) || !digestPattern.MatchString(s.ConfigSHA256)) {
 			return errors.New("既有 Compose 需要绝对目录、原项目名和已审核配置摘要")
 		}
 	case "static":
@@ -163,7 +177,7 @@ func (m Manifest) Validate(devImages bool) error {
 }
 
 func ValidImage(image string, dev bool) bool {
-	return ImagePattern.MatchString(image) || regexp.MustCompile(`^sha256:[a-f0-9]{64}$`).MatchString(image) || (dev && regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9./:_-]+$`).MatchString(image))
+	return ImagePattern.MatchString(image) || (strings.HasPrefix(image, "sha256:") && digestPattern.MatchString(image[len("sha256:"):])) || (dev && devImagePattern.MatchString(image))
 }
 
 func Conflict(a, b Manifest) bool {

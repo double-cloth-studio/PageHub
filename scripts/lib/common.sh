@@ -4,11 +4,16 @@ umask 027
 
 PAGEHUB_SOURCE="${PAGEHUB_SOURCE:-$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd)}"
 PAGEHUB_ROOT="${PAGEHUB_ROOT:-/srv/pagehub}"
-[[ "$PAGEHUB_ROOT" =~ ^/[a-zA-Z0-9/_-]+$ && "$PAGEHUB_ROOT" != / ]] || { echo 'PAGEHUB_ROOT 必须是安全的 Linux 绝对目录' >&2; exit 1; }
+check_install_root() {
+  [[ "$PAGEHUB_ROOT" =~ ^/[a-zA-Z0-9/_-]+$ && ! "$PAGEHUB_ROOT" =~ ^/+$ && ! "$PAGEHUB_ROOT" -ef / ]] ||
+    { echo 'PAGEHUB_ROOT 必须是安全的 Linux 绝对目录' >&2; exit 1; }
+}
+check_install_root
 if [[ -f "$PAGEHUB_ROOT/config/pagehub.env" ]]; then
   set -a
   source "$PAGEHUB_ROOT/config/pagehub.env"
   set +a
+  check_install_root
 fi
 export PAGEHUB_ROOT PAGEHUB_SOURCE
 export PAGEHUB_GATEWAY_PORT="${PAGEHUB_GATEWAY_PORT:-8080}"
@@ -20,9 +25,26 @@ export PAGEHUB_PORTAL_IMAGE="${PAGEHUB_PORTAL_IMAGE:-pagehub-portal:0.1.0}"
 
 log() { printf '[PageHub] %s\n' "$*"; }
 die() { printf '[PageHub] %s\n' "$*" >&2; exit 1; }
+check_install_endpoints() {
+  local port origin_pattern='^https?://([a-zA-Z0-9.-]+|\[[a-fA-F0-9:.]+\])(:([0-9]{1,5}))?$'
+  for port in "$PAGEHUB_GATEWAY_PORT" "$PAGEHUB_ADMIN_PORT"; do
+    [[ "$port" =~ ^[1-9][0-9]{3,4}$ && "$port" -ge 1024 && "$port" -le 65535 ]] || die '网关和管理端口必须为 1024..65535 的十进制整数'
+  done
+  [[ "$PAGEHUB_GATEWAY_PORT" != "$PAGEHUB_ADMIN_PORT" ]] || die '网关和管理端口不能相同'
+  [[ "${PAGEHUB_PUBLIC_ORIGIN:-http://localhost:$PAGEHUB_GATEWAY_PORT}" =~ $origin_pattern ]] || die 'PAGEHUB_PUBLIC_ORIGIN 应为完整 HTTP(S) Origin'
+  port="${BASH_REMATCH[3]:-}"
+  [[ -z "$port" ]] || ((10#$port >= 1 && 10#$port <= 65535)) || die '公开入口端口无效'
+}
 require_root() { [[ $EUID == 0 ]] || die '请使用 sudo bash 执行此命令'; }
 require_install() { [[ -f "$PAGEHUB_ROOT/state/install-state.json" ]] || die '安装状态缺失，请先执行 install.sh'; }
 platform_lock() { mkdir -p "$PAGEHUB_ROOT/state"; exec 9>"$PAGEHUB_ROOT/state/platform.lock"; flock -n 9 || die '已有安装或恢复任务运行中'; }
+go_builder() {
+  local destination="$1" version
+  shift
+  version="$(bash "$PAGEHUB_SOURCE/scripts/go-version.sh")"
+  docker run --rm -v "$PAGEHUB_SOURCE/backend:/src:ro" -v "$destination:/out" -w /src \
+    -e CGO_ENABLED=0 -e GOTOOLCHAIN=local "golang:$version-alpine" "$@"
+}
 runner() (
   if [[ -f "$PAGEHUB_ROOT/current/runtime.env" ]]; then set -a; source "$PAGEHUB_ROOT/current/runtime.env"; set +a; fi
   "$PAGEHUB_ROOT/current/bin/pagehub-runner" "$@"

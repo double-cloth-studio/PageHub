@@ -1,0 +1,65 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { loadModule } from "./load-module.mjs";
+
+const { request, ApiError, refreshStatuses, waitForJob } =
+  await loadModule("../src/api/client.ts");
+
+test("会话与 Token 使用不同请求头，错误保留状态与限流等待时间", async (t) => {
+  const sent = [];
+  t.mock.method(globalThis, "fetch", async (path, init) => {
+    sent.push(init);
+    return Response.json({ error: "暂不可用" }, {
+      status: 429, headers: { "Retry-After": "15" },
+    });
+  });
+  for (const token of ["session:csrf", "secret", ""]) {
+    await assert.rejects(request("/example", token, "POST", undefined, { id: 1 }),
+      (e) => e instanceof ApiError && e.status === 429 &&
+        e.retryAfter === 15 && e.message === "暂不可用");
+  }
+  assert.deepEqual(sent[0].headers, { "X-CSRF-Token": "csrf", "Content-Type": "application/json" });
+  assert.equal(sent[1].headers.Authorization, "Bearer secret");
+  assert.equal(sent[1].headers["X-CSRF-Token"], undefined);
+  assert.equal(sent[2].headers.Authorization, undefined);
+  assert.equal(sent[2].body, '{"id":1}');
+});
+
+test("状态探测并发上限为四，单个服务失败不会阻塞其余服务", async (t) => {
+  const apps = Array.from({ length: 13 }, (_, i) => ({ id: String(i) }));
+  let peak = 0, active = 0;
+  t.mock.method(globalThis, "fetch", async (path) => {
+    peak = Math.max(peak, ++active);
+    await new Promise((resolve) => setImmediate(resolve));
+    active--;
+    return path.includes("/3/") ? new Response(null, { status: 503 }) : Response.json({ state: "healthy" });
+  });
+  await refreshStatuses(apps, "", new AbortController().signal);
+  assert.equal(peak, 4);
+  assert.equal(apps[3].state, "unknown");
+  assert.equal(apps.filter((app) => app.state === "healthy").length, 12);
+});
+
+test("退出会话后，旧队列即使收到响应也不能回写或启动下一次探测", async (t) => {
+  const entries = Array.from({ length: 20 }, (_, i) => ({ id: String(i), state: "unknown" }));
+  const controller = new AbortController();
+  const fetch = t.mock.method(globalThis, "fetch", async () => Response.json({ state: "healthy" }));
+  const pending = refreshStatuses(entries, "session:csrf", controller.signal);
+  controller.abort();
+  await pending;
+  assert.equal(fetch.mock.callCount(), 4);
+  assert.ok(fetch.mock.calls.every(({ arguments: [, init] }) => init.signal.aborted));
+  assert.ok(entries.every((entry) => entry.state === "unknown"));
+});
+
+test("注销中断任务等待，错误状态不能被当作完成", async (t) => {
+  const fetch = t.mock.method(globalThis, "fetch", () => assert.fail("注销后不应继续轮询"));
+  const controller = new AbortController();
+  const job = { id: "123", state: "running", action: "update" };
+  const pending = waitForJob(job, "token", controller.signal, () => {});
+  controller.abort();
+  await assert.rejects(pending, { name: "AbortError" });
+  assert.equal(fetch.mock.callCount(), 0);
+  await assert.rejects(waitForJob({ ...job, state: "error", error: "失败" }, "token",
+    new AbortController().signal, () => {}), /失败/);
+});

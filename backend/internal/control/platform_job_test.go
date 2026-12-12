@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/double-cloth-studio/PageHub/backend/internal/httpapi"
 	"github.com/double-cloth-studio/PageHub/backend/internal/lifecycle"
 	"github.com/double-cloth-studio/PageHub/backend/internal/registry"
 )
@@ -26,7 +27,7 @@ func TestPlatformJobSurvivesManagerRestart(t *testing.T) {
 		t.Fatal(err)
 	}
 	socket := store.Path("runner.sock")
-	listener, err := UnixListener(socket, 0600)
+	listener, err := httpapi.UnixListener(socket, 0600)
 	if err != nil {
 		t.Fatal(err)
 	}

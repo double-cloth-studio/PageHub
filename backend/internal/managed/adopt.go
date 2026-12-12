@@ -116,6 +116,20 @@ func (s Service) inspectAdoption(ctx context.Context, app desired.App) (*adoptio
 	return &a, nil
 }
 
+func (s Service) approvedAdoption(ctx context.Context, app desired.App, change Change, adopt bool) (*adoption, error) {
+	existing, err := s.inspectAdoption(ctx, app)
+	if err != nil {
+		return nil, err
+	}
+	if existing == nil && change.Action == "install" && change.AdoptionSHA256 == "" {
+		return nil, nil
+	}
+	if existing == nil || !adopt || change.Action != "adopt" || desired.Digest(existing) != change.AdoptionSHA256 {
+		return nil, errors.New("原项目在审批后发生变化，请重新生成接管计划")
+	}
+	return existing, nil
+}
+
 func (s Service) captureAdoption(app desired.App, origin string, existing adoption) (registry.Record, error) {
 	digest := desired.Digest(existing)
 	dir := s.Legacy.Store.Path("apps", app.ID, "releases", digest)

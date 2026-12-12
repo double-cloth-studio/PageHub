@@ -1,41 +1,43 @@
-# 备份与恢复
+# 备份与维护收据
 
-`pagehub.sh backup <id>` 根据能力执行。静态应用输出可重新导入的 bundle.zip。容器应用要求 `backup.mode=volume`，停止该应用后导出其 Compose 工程标签下的具名卷，并在原先运行时恢复应用。每份成功备份包含文件 SHA-256 收据。`none` 和需要 external 业务备份的容器返回明确错误。
+## 选择备份方式
 
-备份保存在 `/srv/pagehub/backups/<id>/<timestamp>/`，应另行复制到异机受控位置。卷备份属于停止写入后的文件系统快照，业务恢复仍需针对应用数据库版本验证。
+| 对象 | 命令或工具 | 备份内容 |
+| --- | --- | --- |
+| `static` 且 `backup.mode=external` | `sudo pagehub backup my-app` | 当前静态内容和清单打包为 `bundle.zip`，包含上次恢复后的内容 |
+| `image` 或 `compose` 且 `backup.mode=volume` | `sudo pagehub backup my-app` | 按 Compose 工程标签导出全部具名卷，每卷一份 `.tar.gz` |
+| 其他容器的 `external` 模式和[外部接入](EXTERNAL_APPS.md) | 原应用的业务备份工具 | 由原部署流程管理 |
+| 托管日记 | `sudo pagehub backup travel-diary` | 通过固定镜像的原生工具备份业务数据、回收站与密码，见[统一部署](UNIFIED_DEPLOYMENT.md) |
+| 门户 | `sudo pagehub backup portal` | 弹幕数据库、现有展示配置与离线审核记录，使用 `SHA256SUMS` 校验 |
 
-## 容器应用更新
+`backup.mode=none` 不生成应用备份。应用备份保存在 `$PAGEHUB_ROOT/backups/<id>/` 下，根目录默认是 `/srv/pagehub`。记录命令输出的完整路径，连同收据和演练结果复制到受控异机。备份可能含凭据，请限制读写权限。散列能检测文件变化，不能证明备份来源。
 
-先完成备份和恢复演练，在独立受控 JSON 文件中登记如下维护收据，然后传给更新命令。
+卷导出前记录正在运行和重启中的服务，暂停中或状态未知的容器需先人工核实。导出后先尝试恢复原先启用的服务，再计算归档摘要。停机或导出失败也会尝试恢复原运行状态。文件系统快照不能替代数据库一致性检查。成功后按[恢复演练](RESTORE.md)进行验证。
+
+## 传统应用包的维护收据
+
+更新和回滚 `image` 或 `compose` 应用前，准备独立的受控 JSON 文件。示例中的摘要、路径和有效期需要替换为本次维护窗口的实际值。当前版本 `digest` 取自 `$PAGEHUB_ROOT/config/apps.yaml` 的对应登记项。
 
 ```json
 {
   "id": "my-app",
-  "digest": "旧登记记录中的64位归档摘要",
+  "digest": "当前登记版本的64位归档摘要",
   "backup": "/srv/pagehub/backups/my-app/已验证备份/receipt.json",
   "restore_verified": true,
   "expires_at": "2030-01-01T00:00:00Z"
 }
 ```
 
-有效期应按实际维护窗口填写。真实旧摘要可从本机 `config/apps.yaml` 获取。
+卷应用的 `backup` 必须指向实际 `receipt.json`。Runner 会核对同目录的 `verification.json`，要求 ID、版本和完整文件清单一致，并重算每个归档的 SHA-256。旧收据如果只引用备份目录或其他文件，应先重新演练，再改为指向对应的 `receipt.json`。其他容器需由运维人员确认业务备份可恢复，并在维护声明中记录备份位置。
 
 ```bash
-sudo bash pagehub.sh update my-app /srv/uploads/my-app-v2.zip --maintenance-receipt /srv/approved/maintenance.json
+sudo pagehub update my-app /srv/uploads/my-app-v2.zip --maintenance-receipt /srv/approved/maintenance.json
 ```
 
-新版本准备失败保留旧实例，切换或健康失败恢复旧配置和旧路由。数据库不可逆迁移需要业务备份恢复。静态应用提供一键版本回退，容器版本回退需先确认当前数据兼容旧镜像，或完成已验证的业务备份恢复，再提供绑定当前版本摘要的维护收据。
+回滚前先确认旧镜像兼容当前数据，重新备份并演练当前版本，生成新的维护收据。只回退容器版本不会撤销数据库迁移。
 
 ```bash
-sudo bash pagehub.sh rollback my-app --maintenance-receipt /srv/approved/rollback.json
+sudo pagehub rollback my-app --maintenance-receipt /srv/approved/rollback.json
 ```
 
-## 手动卷恢复
-
-停止应用并检查本机备份收据的全部 SHA-256，记录现有卷名，再对相同命名卷恢复。恢复会覆盖数据，必须先保留当前卷快照并使用独立维护窗口。不要执行带 `-v` 的 compose down。恢复完成后先验证数据库，再恢复 Web 服务并探测公开路径。
-
-平台更新保存 config/secrets 快照和旧 release 路径。`platform-rollback` 切换旧 current 并重启控制平面与入口，应用数据保存在独立稳定目录。
-
-自动演练及恢复命令详见 [恢复流程](RESTORE.md)。
-
-对于 backup.mode=volume 的应用，更新和回滚还会读取备份同目录的 verification.json，并重新核对归档摘要。维护声明必须绑定当前登记版本的实际演练结果，单独填写 restore_verified=true 无法通过。
+静态应用回退使用 `sudo pagehub rollback static-demo`，无需容器维护收据。平台和 Git 托管应用的更新、回退流程见[统一部署](UNIFIED_DEPLOYMENT.md)。

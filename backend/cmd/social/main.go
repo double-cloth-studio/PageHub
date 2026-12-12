@@ -7,7 +7,7 @@ import (
 	"path/filepath"
 	"time"
 
-	"github.com/double-cloth-studio/PageHub/backend/internal/control"
+	"github.com/double-cloth-studio/PageHub/backend/internal/httpapi"
 	"github.com/double-cloth-studio/PageHub/backend/internal/social"
 )
 
@@ -28,11 +28,11 @@ func main() {
 		}
 		return
 	}
-	public, err := control.UnixListener("/run/pagehub-social/public.sock", 0666)
+	public, err := httpapi.UnixListener("/run/pagehub-social/public.sock", 0666)
 	if err != nil {
 		log.Fatal(err)
 	}
-	admin, err := control.UnixListener("/run/pagehub-social/admin.sock", 0660)
+	admin, err := httpapi.UnixListener("/run/pagehub-social/admin.sock", 0660)
 	if err != nil {
 		log.Fatal(err)
 	}

@@ -25,7 +25,8 @@ func configuration(t *testing.T) desired.Config {
 	return c
 }
 
-func TestPlanIdempotenceAndRouteDiff(t *testing.T) {
+func staticInstallation(t *testing.T) (Service, desired.Config, registry.Record) {
+	t.Helper()
 	c := configuration(t)
 	s := Service{Legacy: lifecycle.Service{Store: registry.Store{Root: t.TempDir()}}}
 	c.Platform.Root = s.Legacy.Store.Root
@@ -51,6 +52,93 @@ func TestPlanIdempotenceAndRouteDiff(t *testing.T) {
 	if err := s.Legacy.Store.Save(registry.Registry{SchemaVersion: 1, Apps: []registry.Record{r}}); err != nil {
 		t.Fatal(err)
 	}
+	return s, c, r
+}
+
+func TestManagedLockRejectsInvalidIDs(t *testing.T) {
+	s := Service{Legacy: lifecycle.Service{Store: registry.Store{Root: t.TempDir()}}}
+	for _, id := range []string{"", "../other", "app/child"} {
+		if _, unlock, err := s.lockManaged(id); err == nil {
+			unlock()
+			t.Fatal("接受了非法应用 ID", id)
+		} else if !strings.Contains(err.Error(), "ID 无效") {
+			t.Fatal("未在创建锁之前校验应用 ID", err)
+		}
+	}
+	if _, err := os.Stat(s.Legacy.Store.Path("state")); !os.IsNotExist(err) {
+		t.Fatal("无效 ID 造成了文件写入", err)
+	}
+}
+
+func TestStaticPlanChecksGeneratedProject(t *testing.T) {
+	s, c, r := staticInstallation(t)
+	other := registry.Record{Manifest: manifests.Manifest{ID: "other", Path: "/other/"}, Project: r.Project}
+	if err := s.Legacy.Store.Save(registry.Registry{SchemaVersion: 1, Apps: []registry.Record{r, other}}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Plan(context.Background(), c, false, false); err == nil || !strings.Contains(err.Error(), "项目冲突") {
+		t.Fatal("静态应用未在计划阶段检查自动生成的项目名", err)
+	}
+}
+
+func TestManagedUninstallLocksAndVerifiesRegistration(t *testing.T) {
+	s, c, r := staticInstallation(t)
+	s.ConfigPath = s.Legacy.Store.Path("config", "pagehub.yaml")
+	s.Legacy.Gateway.Store = s.Legacy.Store
+	if err := s.SaveConfig(c); err != nil {
+		t.Fatal(err)
+	}
+	cmd := filepath.Join(t.TempDir(), "docker")
+	if err := os.WriteFile(cmd, []byte("#!/bin/sh\nexit 0\n"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", filepath.Dir(cmd))
+	ctx, id := context.Background(), r.Manifest.ID
+	unlock, err := registry.Lock(s.Legacy.Store.Path("state", "locks", id+".lock"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	err = s.Uninstall(ctx, id)
+	unlock()
+	if err == nil || !strings.Contains(err.Error(), "已有任务") {
+		t.Fatal("已有导入任务时仍卸载了应用", err)
+	}
+	s.ExpectedFingerprint = registry.Fingerprint(r)
+	legacy := r
+	legacy.Managed = nil
+	if err = s.Legacy.Store.Save(registry.Registry{SchemaVersion: 1, Apps: []registry.Record{legacy}}); err != nil {
+		t.Fatal(err)
+	}
+	if err = s.Uninstall(ctx, id); err == nil || !strings.Contains(err.Error(), "已过期") {
+		t.Fatal("未校验登记指纹", err)
+	}
+	s.ExpectedFingerprint = ""
+	if err = s.Uninstall(ctx, id); err == nil || !strings.Contains(err.Error(), "已不再托管") {
+		t.Fatal("托管卸载移除了同名旧包", err)
+	}
+	if err = s.Legacy.Store.Save(registry.Registry{SchemaVersion: 1, Apps: []registry.Record{r}}); err != nil {
+		t.Fatal(err)
+	}
+	if err = s.Legacy.Remove(ctx, id); err == nil {
+		t.Fatal("旧包移除绕过了托管卸载")
+	}
+	if err = s.Uninstall(ctx, id); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = s.Legacy.Store.Get(id); !os.IsNotExist(err) {
+		t.Fatal("登记未移除", err)
+	}
+	if _, err = os.Stat(r.Directory); !os.IsNotExist(err) {
+		t.Fatal("静态发行文件未清理", err)
+	}
+	config, err := s.Config()
+	if err != nil || len(config.Apps) != 1 || config.Apps[0].Enabled {
+		t.Fatal("卸载未禁用原配置", err)
+	}
+}
+
+func TestPlanIdempotenceAndRouteDiff(t *testing.T) {
+	s, c, r := staticInstallation(t)
 	before, err := os.ReadFile(s.Legacy.Store.Path("config", "apps.yaml"))
 	if err != nil {
 		t.Fatal(err)
@@ -108,10 +196,107 @@ func TestPlanIdempotenceAndRouteDiff(t *testing.T) {
 }
 
 func TestCLIRejectsUnknownOptions(t *testing.T) {
-	for _, args := range [][]string{{"--unknown"}, {"--config"}, {"one", "two"}} {
+	for _, args := range [][]string{{"--unknown"}, {"--config"}, {"--config", "--check"}, {"one", "two"}} {
 		if _, err := parse(args); err == nil {
 			t.Fatal(args)
 		}
+	}
+}
+
+func TestCommandOptionsCannotSilentlyChangeScope(t *testing.T) {
+	for _, args := range [][]string{
+		{"uninstall", "diary", "--check"}, {"rollback", "diary", "--check"},
+		{"uninstall", "diary", "--purge-data"}, {"update", "self", "--all"},
+		{"apply", "diary"}, {"plan", "--all"}, {"update", "--purge-data"},
+		{"restore", "diary"}, {"uninstall", "diary", "--backup", "/backup"},
+	} {
+		opts, err := parse(args[1:])
+		if err == nil && opts.validate(args[0]) == nil {
+			t.Errorf("误接受了 %v", args)
+		}
+	}
+	for _, args := range [][]string{
+		{"plan", "--adopt"}, {"apply", "--approved-plan", "digest"},
+		{"update", "diary", "--check"}, {"update", "--all"}, {"update", "--check"},
+		{"restore", "diary", "--backup", "/backup"}, {"uninstall", "diary", "--purge-data", "--backup", "/backup"},
+	} {
+		opts, err := parse(args[1:])
+		if err != nil || opts.validate(args[0]) != nil {
+			t.Errorf("误拒绝了 %v", args)
+		}
+	}
+}
+
+func TestPlanOnlyResolvesSelectedRepositories(t *testing.T) {
+	if filepath.Separator == '\\' {
+		t.Skip("使用 Linux 路径和 Git、Docker 命令夹具")
+	}
+	c, err := desired.Load("../../../config/pagehub.yaml.example")
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := Service{Legacy: lifecycle.Service{Store: registry.Store{Root: t.TempDir()}}}
+	c.Platform.Root = s.Legacy.Store.Root
+	c.Platform.SourceDir = c.Platform.Root + "/sources/pagehub"
+	commands := t.TempDir()
+	for name, script := range map[string]string{
+		"docker": "#!/bin/sh\nexit 1\n",
+		"git":    "#!/bin/sh\necho \"$3 $4\" >> \"$0.log\"\nprintf '" + strings.Repeat("a", 40) + "\\t%s\\n' \"$4\"\n",
+	} {
+		if err := os.WriteFile(filepath.Join(commands, name), []byte(script), 0700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Setenv("PATH", commands)
+	ctx := context.Background()
+	plan, err := s.TargetPlan(ctx, c, c.Apps[1].ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if plan.Changes[0].Action != "install" || plan.Changes[1].Action != "noop" || plan.Changes[1].TargetCommit != "" {
+		t.Fatalf("单应用计划错误 %+v", plan.Changes)
+	}
+	apps, err := s.verifyChanges(ctx, plan)
+	if err != nil || apps[0].ID != c.Apps[1].ID {
+		t.Fatal("执行前复核顺序错误或访问了无关容器", err)
+	}
+	plan.Changes[0].Fingerprint = "stale"
+	if _, err = s.verifyChanges(ctx, plan); err == nil {
+		t.Fatal("接受了过期的应用指纹")
+	}
+	c.Apps[0].Enabled = false
+	other := c.Apps[1]
+	other.ID, other.Path = "another-calc", "/another-calc/"
+	c.Apps = append(c.Apps, other)
+	if _, err = s.Plan(ctx, c, false, true); err != nil {
+		t.Fatal(err)
+	}
+	log, err := os.ReadFile(filepath.Join(commands, "git.log"))
+	if err != nil || string(log) != strings.Repeat(desired.StaticRepository+" refs/heads/main\n", 2) {
+		t.Fatalf("两个计划各应只解析一次相同分支，实际记录 %q，错误 %v", log, err)
+	}
+}
+
+func TestMissingAdoptionCannotFallBackToInstall(t *testing.T) {
+	if filepath.Separator == '\\' {
+		t.Skip("使用 Linux Docker 命令夹具")
+	}
+	c, err := desired.Load("../../../config/pagehub.yaml.example")
+	if err != nil {
+		t.Fatal(err)
+	}
+	commands := t.TempDir()
+	if err = os.WriteFile(filepath.Join(commands, "docker"), []byte("#!/bin/sh\nexit 0\n"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", commands)
+	s := Service{}
+	approved := Change{Action: "adopt", AdoptionSHA256: strings.Repeat("a", 64)}
+	if _, err = s.approvedAdoption(context.Background(), c.Apps[0], approved, true); err == nil {
+		t.Fatal("接管目标消失后降级为新装")
+	}
+	if _, err = s.approvedAdoption(context.Background(), c.Apps[0], Change{Action: "install"}, true); err != nil {
+		t.Fatal("拒绝了正常新装", err)
 	}
 }
 

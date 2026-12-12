@@ -35,3 +35,34 @@ func TestNormalizedEntrypointDefault(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestComposeValidatesEveryDocument(t *testing.T) {
+	const first = "services:\n  web:\n    image: demo\n---\n"
+	for _, doc := range []string{"services:\n  web:\n    read_only: true", "networks:\n  local: {}"} {
+		if err := validateComposeYAML([]byte(first + doc)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, doc := range []string{"include: []", "services:\n  web:\n    privileged: true", "services: ["} {
+		if err := validateComposeYAML([]byte(first + doc)); err == nil {
+			t.Fatal("未检查第二份 Compose 文档")
+		}
+	}
+}
+
+func TestExternalSecurityApproval(t *testing.T) {
+	service := map[string]any{"image": "demo", "security_opt": []any{"no-new-privileges:true"}}
+	config := map[string]any{"services": map[string]any{"web": service}}
+	if err := checkExternalApprovals(config, nil); err != nil {
+		t.Fatal(err)
+	}
+	service["security_opt"] = []any{"nonstandard"}
+	for _, approval := range []map[string]any{nil, {"web.security_opt": []any{"different"}}} {
+		if err := checkExternalApprovals(config, approval); err == nil {
+			t.Fatal("应拒绝未逐项授权的安全配置")
+		}
+	}
+	if err := checkExternalApprovals(config, map[string]any{"web.security_opt": []any{"nonstandard"}}); err != nil {
+		t.Fatal(err)
+	}
+}

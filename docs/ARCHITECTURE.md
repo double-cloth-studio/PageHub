@@ -1,36 +1,38 @@
-# 架构
+# 架构与运行边界
 
-公网 HTTPS 由已有 SakuraFrp 隧道终止并转发到宿主机回环入口。共享 Caddy 使用 `pagehub-ingress` 连接独立 Portal 和各应用的 Web 服务。数据库保留应用自己的网络。
+[系统总体图](../README.md#系统架构)展示网络入口与数据流。三个 Go 进程分别由 `backend/cmd/manager`、`cmd/runner` 和 `cmd/social` 组装。部署环境还包括两个 Caddy 容器和一个按需执行的平台更新服务。
 
-```text
-浏览器 → SakuraFrp → 127.0.0.1:8080 → Caddy → Portal / 应用
-                                           ↓
-                              Manager 公开只读 Unix Socket
-SSH 转发 → 127.0.0.1:8091 → Manager → Runner Unix Socket → Docker
-```
+## 进程与模块
 
-`backend/internal/manifests` 负责严格 YAML 清单，`adapters` 负责三类应用与 Compose 权限，`importer` 负责受限解包、审批与发布事务，`registry` 负责稳定记录和原子写入，`gateway` 负责完整候选验证和重载，`lifecycle` 负责启停、恢复、备份，`control` 负责认证与持久任务。
+| 模块 | 职责与调用边界 |
+| --- | --- |
+| `frontend/src` | `App.vue` 负责首页、项目空间、登录及公开清单。`AdminDashboard.vue` 在登录后加载并管理任务和审计。HTTP 统一经 `api/client.ts`，实时事件由弹幕组件消费。 |
+| `internal/httpapi` | 有大小限制的单对象 JSON 解码、统一响应头、Unix Socket 监听与 HTTP 连接池。无运维依赖。 |
+| `control`、`auth` | Manager 分离公开只读、登录、管理和社交代理路由。任务状态由 `jobs.go` 维护，`runner.go` 定义命令边界。密码验证与会话读写分别加锁。 |
+| `presentation`、`registry` | 前者根据登记、离线审核和展示配置生成目录。后者读取登记、检查指纹和冲突，提供原子文件写入与跨进程锁。 |
+| `desired`、`managed` | 解析期望配置，冻结远端提交，生成审批计划，执行托管应用变更并协调平台更新。 |
+| `manifests`、`importer`、`adapters` | 验证清单、解包和审批，按应用类型生成运行配置、检查状态并执行有限操作。 |
+| `lifecycle`、`gateway`、`docker` | 生命周期、恢复和备份通过适配器或 Docker CLI 执行。网关校验候选配置，提交路由和公开快照。 |
+| `social` | 独立 SQLite WAL 服务，写入提交后广播。公开和管理接口使用不同的 Socket。 |
 
-注册表 `config/apps.yaml` 使用 JSON 表示，JSON 为 YAML 的子集。唯一写入口为受限运维进程。前端使用裁剪后的公开清单和独立静态快照。状态始终查询 Docker 与 HTTP 探测结果。
+## 三条主路径
 
-生产目录如下。
+1. **公开访问。** 共享网关通过 `pagehub-ingress` 连接 Portal 和应用 Web 服务，静态站点直接读取只读挂载。Manager 接受公开清单与状态请求，向 Runner 查询实际状态。Manager 不可用时，门户回退到网关静态清单并显示状态未知。弹幕使用独立连接。
+2. **管理操作。** 浏览器经 SSH 转发访问 Manager。通过会话或 Token 鉴权后，Manager 持久化排队记录，向 Runner 提交含应用指纹的执行计划。Runner 复核登记与授权。CLI 直接调用同一 Runner 二进制。Manager 重启时标记中断任务，有独立请求 ID 的平台更新继续查询收据。
+3. **版本切换。** 按需依次获取平台锁、应用锁、路由锁。路由锁内重新加载登记，复核版本、项目名和路径。候选路由通过验证后发布，失败时尝试恢复原配置与快照。多个应用逐项提交，已完成项保留。操作中断后的实际状态由 `pagehub status`、`doctor` 和收据确认。
 
-```text
-/srv/pagehub/
-  releases/<version>-<timestamp>/
-  current -> releases/...
-  config/pagehub.env
-  config/apps.yaml
-  gateway/Caddyfile
-  gateway/public/catalog.json
-  apps/<id>/releases/<archive-sha256>/
-  secrets/admin.token
-  state/manager/jobs/
-  state/imports/
-  state/failures/
-  backups/<id>/<timestamp>/
-```
+## 默认文件布局
 
-应用 Compose 工程名固定 `pagehub-<id>`。版本目录独立，具名卷归属于稳定工程名。镜像在首次准备后固定为本地实际镜像 ID，恢复时禁用拉取和构建。
+| 路径 | 归属和用途 |
+| --- | --- |
+| `/etc/pagehub/pagehub.yaml` | 管理员维护的正式配置，独立于安装目录 |
+| `/srv/pagehub/current` | 指向 `releases/<版本>-<时间>-<进程号>`，其中 `runtime.env` 记录固定的门户和网关镜像 ID |
+| `config/pagehub.env`、`config/pagehub.yaml` | 安装根目录下的派生环境与已应用配置快照 |
+| `config/apps.yaml` | JSON 编码的应用登记。所有入口以此识别版本、工程名和恢复目录 |
+| `apps/<id>/releases/<摘要>`、`apps/<id>/restores/` | 发行内容和独立静态恢复目录 |
+| `gateway/Caddyfile`、`gateway/public/catalog.json` | 路由与公开静态快照 |
+| `state/manager/{jobs,audit}`、`state/operations`、`state/self-results` | Manager 任务、审计及独立运维收据 |
+| `state/portal`、`state/offline`、`state/social/messages.db` | 展示配置、版本审核与弹幕 |
+| `secrets/`、`backups/` | 受限凭据和备份，独立于代码发行目录 |
 
-每个平台 release 的 runtime.env 保存该版本实际 Gateway/Portal 镜像 ID。升级构建可以复用构建标签，服务恢复及回滚使用 release 内保存的固定 ID。
+受控进程之间使用本机 Unix Socket。具体地址、权限和公开范围见[安全说明](SECURITY.md)。应用备份、门户备份和平台切版保护的对象不同，恢复前先核对[备份范围](BACKUP_AND_RECOVERY.md)。

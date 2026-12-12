@@ -1,21 +1,18 @@
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted, ref } from "vue";
+import { computed, defineAsyncComponent, onMounted, onUnmounted, ref } from "vue";
 import { gsap } from "gsap";
 import SnakeWorld from "./features/snake/SnakeWorld.vue";
 import ProjectUniverse from "./features/projects/ProjectUniverse.vue";
-import { searchProjects } from "./features/projects/project-search";
-import ProjectManager from "./features/admin/ProjectManager.vue";
-import MaintenancePanel from "./features/admin/MaintenancePanel.vue";
-import type { MaintenanceAction } from "./models/app";
 import DanmakuPanel, { type Message } from "./features/social/DanmakuPanel.vue";
 import Icon from "./ui/Icon.vue";
 import { defaultPresentation, type Presentation } from "./models/presentation";
 import { stateLabels } from "./models/app";
 import type { Direction } from "./features/snake/engine";
 import AppCatalog from "./features/app-catalog/AppCatalog.vue";
-import { loadApps, loadStatus, request, runAction } from "./api/client";
-import type { Action, AppEntry, Job } from "./models/app";
-import { actionLabels } from "./models/app";
+import { ApiError, loadApps, refreshStatuses, request } from "./api/client";
+import type { AppEntry } from "./models/app";
+
+const AdminDashboard = defineAsyncComponent(() => import("./features/admin/AdminDashboard.vue"));
 
 type Mode =
   | "HOME_AUTO"
@@ -39,10 +36,6 @@ const flights = ref<HTMLElement>();
 const dock = ref<HTMLElement>();
 const dockHeight = ref(80);
 let dockObserver: ResizeObserver;
-const editor = ref(false);
-const audit = ref<(Job & { created_at?: string; actor?: string })[]>([]);
-const showAudit = ref(false);
-const maintenance = ref<{ app: AppEntry; action: MaintenanceAction }>();
 const loginBusy = ref(false);
 const loginMethod = ref("password");
 const showCatalog = ref(false);
@@ -60,9 +53,9 @@ const inProjects = computed(
     mode.value === "TRANSITION_FROM_PROJECTS",
 );
 const visibleApps = computed(() => {
-  const byId = new Map(apps.value.map((app) => [app.id, app]));
   if (!settings.value.revision)
     return apps.value.filter((app) => app.displayReady ?? app.offlineReady);
+  const byId = new Map(apps.value.map((app) => [app.id, app]));
   return [...settings.value.projects]
     .sort((a, b) => a.displayOrder - b.displayOrder)
     .filter((project) => project.displayEnabled)
@@ -88,226 +81,121 @@ const adminMode = /^\/admin\/?$/.test(window.location.pathname);
 const apps = ref<AppEntry[]>([]);
 const tokenInput = ref("");
 const token = ref("");
-const query = ref("");
-const kind = ref("all");
 const loading = ref(false);
 const notice = ref("");
 const error = ref("");
+const catalogError = ref("");
 const snapshot = ref(false);
 const busy = ref<Record<string, boolean>>({});
 const lastUpdated = ref("");
 let timer: ReturnType<typeof setInterval> | undefined;
 let disposed = false;
-let generation = 0;
 
-const filtered = computed(() =>
-  searchProjects(
-    apps.value.filter((app) => kind.value === "all" || kind.value === app.kind),
-    query.value,
-  ),
-);
+let probes: AbortController | undefined;
 const healthy = computed(
   () => visibleApps.value.filter((app) => app.state === "healthy").length,
 );
 
 async function refresh(force = false) {
-  if (loading.value && !force) return;
+  if (disposed || (adminMode && !token.value) || (loading.value && !force)) return;
+  probes?.abort();
+  probes = new AbortController();
+  const { signal } = probes;
   loading.value = true;
-  error.value = "";
-  const current = ++generation;
   try {
     let entries: AppEntry[];
     let fromSnapshot = false;
     try {
       entries = await loadApps(token.value);
     } catch (cause) {
-      if (token.value) throw cause;
-      entries = await request<AppEntry[]>("/_pagehub/catalog.json");
+      if (signal.aborted || token.value) throw cause;
+      entries = await request<AppEntry[]>("/_pagehub/catalog.json", "", "GET", signal);
       fromSnapshot = true;
     }
-    if (disposed || generation !== current) return;
+    if (signal.aborted) return;
+    catalogError.value = "";
     snapshot.value = fromSnapshot;
     apps.value = entries.map((app) => ({ ...app, state: "unknown" }));
-    if (!snapshot.value) {
-      let cursor = 0;
-      await Promise.allSettled(
-        Array.from({ length: Math.min(4, apps.value.length) }, async () => {
-          while (
-            cursor < entries.length &&
-            generation === current &&
-            !disposed
-          ) {
-            const app = apps.value[cursor++];
-            if (!app) break;
-            try {
-              const status = await loadStatus(app.id, token.value);
-              if (generation === current && !disposed) app.state = status.state;
-            } catch {
-              app.state = "unknown";
-            }
-          }
-        }),
-      );
-    }
-    if (generation === current && !disposed)
+    if (!fromSnapshot) await refreshStatuses(apps.value, token.value, signal);
+    if (!signal.aborted)
       lastUpdated.value = new Date().toLocaleTimeString("zh-CN", {
         hour: "2-digit",
         minute: "2-digit",
         second: "2-digit",
       });
   } catch (cause) {
-    if (generation === current && !disposed)
-      error.value = cause instanceof Error ? cause.message : "应用清单加载失败";
+    if (signal.aborted) return;
+    if (token.value && cause instanceof ApiError && cause.status === 401)
+      void logout("管理会话已过期，请重新登录。");
+    else catalogError.value = cause instanceof Error ? cause.message : "应用清单加载失败";
   } finally {
-    if (generation === current) loading.value = false;
+    if (!signal.aborted) loading.value = false;
   }
 }
 
 async function login() {
   const credential = tokenInput.value.trim();
-  if (!credential) return;
+  if (!credential || loginBusy.value) return;
   error.value = "";
+  notice.value = "";
   loginBusy.value = true;
+  let auth = credential;
   try {
     if (loginMethod.value === "password") {
       const session = await request<{ csrf: string }>(
-        "/admin/api/session",
-        "",
-        "POST",
-        undefined,
-        { password: credential },
+        "/admin/api/session", "", "POST", undefined, { password: credential },
       );
-      token.value = `session:${session.csrf}`;
-    } else {
-      await loadApps(credential);
-      token.value = credential;
+      auth = `session:${session.csrf}`;
     }
-    settings.value = await request<Presentation>(
-      "/admin/api/portal",
-      token.value,
-    );
+    // 以管理员资料读取验证两种凭据，避免提前展示控制面或重复拉取清单。
+    const profile = await request<Presentation>("/admin/api/portal", auth);
+    if (disposed) return;
+    settings.value = profile;
+    token.value = auth;
     tokenInput.value = "";
     mode.value = "ADMIN_PROJECTS";
-    await refresh(true);
-    if (showAudit.value) await refreshAudit();
+    void refresh(true);
   } catch (cause) {
-    token.value = "";
     error.value = cause instanceof Error ? cause.message : "连接失败";
+    if (auth !== credential) {
+      try {
+        await request("/admin/api/session/logout", auth, "POST");
+      } catch {
+        error.value += "，未能确认服务器会话已注销";
+      }
+    }
   } finally {
     loginBusy.value = false;
   }
 }
 
-async function logout() {
-  try {
-    await request("/admin/api/session/logout", token.value, "POST");
-  } catch {
-    /* 页面退出仍清除内存凭据。 */
-  }
+async function logout(message = "") {
+  const previous = token.value;
+  if (!previous) return;
+  probes?.abort();
   token.value = "";
   tokenInput.value = "";
+  apps.value = [];
+  settings.value = structuredClone(defaultPresentation);
+  lastUpdated.value = "";
+  error.value = "";
+  catalogError.value = "";
+  notice.value = message;
+  panel.value = "";
+  busy.value = {};
+  loading.value = false;
   mode.value = "ADMIN_AUTH_ENTRY";
-  editor.value = false;
-  maintenance.value = undefined;
-  void refresh(true);
-}
-
-async function action(app: AppEntry, operation: Action, approval?: unknown) {
-  if (
-    !approval &&
-    operation !== "start" &&
-    !window.confirm(
-      `确认${actionLabels[operation]} ${app.name}？当前连接可能中断。`,
-    )
-  )
-    return;
-  busy.value[app.id] = true;
-  error.value = "";
-  notice.value = "";
-  let job: Job | undefined;
-  if (operation === "update-self") showAudit.value = true;
+  if (!previous.startsWith("session:") || message) return;
+  loginBusy.value = true;
   try {
-    job = await runAction(app.id, operation, token.value, approval);
-    if (operation === "update-self") await refreshAudit();
-    if (operation === "stop") app.state = "stopping";
-    if (operation === "start" || operation === "restart")
-      app.state = "starting";
-    const deadline = Date.now() + (approval ? 31 * 60_000 : 210_000);
-    while (job.state === "queued" || job.state === "running") {
-      if (disposed) return;
-      if (Date.now() > deadline)
-        throw new Error("任务等待超时，请查看任务记录和实际运行状态");
-      await new Promise((resolve) => setTimeout(resolve, 1000));
-      job = await request<Job>(`/admin/api/jobs/${job.id}`, token.value);
-      notice.value = `${app.name} · ${job.state === "queued" ? "任务已排队" : job.state === "running" ? "任务执行中" : "正在确认运行状态"}`;
-    }
-    if (job.state === "error") throw new Error(job.error || "任务执行失败");
-    notice.value = `${app.name} ${actionLabels[operation]}任务已完成`;
-    if (job.result?.backup)
-      notice.value += ` · 已验证备份 ${job.result.backup}`;
-    await refresh();
-  } catch (cause) {
-    if (
-      operation === "update-self" &&
-      job?.result?.request_id &&
-      job.state !== "error"
-    ) {
-      error.value = "";
-      token.value = "";
-      tokenInput.value = "";
-      mode.value = "ADMIN_AUTH_ENTRY";
-      notice.value =
-        "平台更新已提交，管理服务重启后请重新登录并查看任务与审计。";
-      return;
-    }
-    await refresh();
-    error.value = cause instanceof Error ? cause.message : "操作失败";
+    await request("/admin/api/session/logout", previous, "POST");
+  } catch {
+    error.value = "本机凭据已清除，未能确认服务器会话已注销。";
   } finally {
-    delete busy.value[app.id];
+    loginBusy.value = false;
   }
 }
 
-function submitMaintenance(approval: unknown) {
-  if (!maintenance.value) return;
-  const { app, action: operation } = maintenance.value;
-  maintenance.value = undefined;
-  void action(app, operation, approval);
-}
-
-function beginMaintenance(app: AppEntry, operation: MaintenanceAction) {
-  notice.value = "";
-  error.value = "";
-  maintenance.value = { app, action: operation };
-}
-
-function beginPlatformUpdate() {
-  beginMaintenance(
-    {
-      id: "self",
-      name: "PageHub",
-      path: "/",
-      kind: "compose",
-      startup: "always",
-      state: "unknown",
-      actions: [],
-      managed: true,
-    },
-    "update-self",
-  );
-}
-
-async function loadAudit() {
-  showAudit.value = !showAudit.value;
-  if (!showAudit.value) return;
-  await refreshAudit();
-}
-async function refreshAudit() {
-  try {
-    audit.value = await request<Job[]>("/admin/api/audit", token.value);
-  } catch (cause) {
-    error.value = cause instanceof Error ? cause.message : "审计记录读取失败";
-  }
-}
 async function loadPresentation() {
   try {
     settings.value = await request<Presentation>("/_pagehub/api/portal");
@@ -315,6 +203,12 @@ async function loadPresentation() {
     /* 保留编译内资料，目录接口独立可用。 */
   }
 }
+function fallbackAvatar(event: Event) {
+  const image = event.target as HTMLImageElement;
+  if (image.getAttribute("src") !== "/assets/avatar.webp")
+    image.src = "/assets/avatar.webp";
+}
+
 function avatarClick() {
   const now = Date.now();
   clicks = [...clicks.filter((time) => now - time < 2000), now];
@@ -424,6 +318,10 @@ function checkDesktop() {
   }
 }
 function keyboard(event: KeyboardEvent) {
+  if (event.key === "Escape" && !event.isComposing) {
+    if (panel.value) { panel.value = ""; return; }
+    if (!adminMode && mode.value === "ADMIN_AUTH_ENTRY") { void home(); return; }
+  }
   if (
     event.isComposing ||
     event.ctrlKey ||
@@ -499,6 +397,7 @@ function visibility() {
 function fly(message: Message) {
   if (
     isGame.value ||
+    matchMedia("(prefers-reduced-motion: reduce)").matches ||
     !flights.value ||
     document.hidden ||
     flights.value.children.length >= 2
@@ -541,11 +440,12 @@ onMounted(() => {
       gsap.globalTimeline.timeScale(1);
     };
   });
-  void loadPresentation();
-  void refresh();
+  if (!adminMode) {
+    void loadPresentation();
+    void refresh();
+  }
   timer = setInterval(() => {
     if (!document.hidden && !Object.keys(busy.value).length) void refresh();
-    if (!document.hidden && token.value && showAudit.value) void refreshAudit();
   }, 30_000);
 });
 onUnmounted(() => {
@@ -559,7 +459,7 @@ onUnmounted(() => {
   if (hero.value) gsap.killTweensOf(hero.value.querySelectorAll(".hero-group"));
   if (flights.value) gsap.killTweensOf(flights.value.children);
   disposed = true;
-  generation++;
+  probes?.abort();
   clearInterval(timer);
 });
 </script>
@@ -603,9 +503,7 @@ onUnmounted(() => {
             width="100"
             height="100"
             :alt="`${settings.profile.name} 的头像`"
-            @error="
-              ($event.target as HTMLImageElement).src = '/assets/avatar.webp'
-            "
+            @error="fallbackAvatar"
           />
         </button>
       </div>
@@ -736,111 +634,30 @@ onUnmounted(() => {
         <p v-if="error" class="message error" role="alert">{{ error }}</p>
       </div>
     </section>
-    <main v-if="adminMode && token" class="admin-dashboard">
-      <header class="admin-heading">
-        <div>
-          <h1>应用管理</h1>
-          <p>展示配置与实际运行状态。</p>
-        </div>
-        <div class="admin-controls">
-          <button
-            class="button"
-            :disabled="busy.self"
-            @click="beginPlatformUpdate"
-          >
-            更新平台
-          </button>
-          <button class="button" @click="editor = true">编辑展示</button
-          ><button class="button" @click="loadAudit">
-            {{ showAudit ? "收起审计" : "任务与审计" }}</button
-          ><button class="button" :disabled="loading" @click="refresh()">
-            刷新状态</button
-          ><button class="text-button" @click="logout">退出管理</button>
-        </div>
-      </header>
-      <MaintenancePanel
-        v-if="maintenance"
-        :key="maintenance.app.id + maintenance.action"
-        :app="maintenance.app"
-        :action="maintenance.action"
-        :token="token"
-        @close="maintenance = undefined"
-        @submit="submitMaintenance"
-      />
-      <section v-if="showAudit" class="audit-panel" aria-label="任务与审计">
-        <h2>最近任务与审计</h2>
-        <ul>
-          <li v-for="job in audit" :key="job.id">
-            <span>{{ job.app_id }}</span><span>{{
-              actionLabels[job.action] || job.action
-            }}</span
-            ><span>{{ job.state }}</span
-            ><time>{{
-              job.created_at
-                ? new Date(job.created_at).toLocaleString("zh-CN")
-                : ""
-            }}</time>
-            <span v-if="job.error" class="audit-receipt">{{ job.error }}</span>
-            <code v-if="job.result?.backup" class="audit-receipt"
-              >已验证备份 {{ job.result.backup }}</code
-            >
-            <code v-if="job.commit" class="audit-receipt">{{
-              job.commit
-            }}</code>
-            <details v-if="job.changes?.length" class="audit-details">
-              <summary>计划与版本</summary>
-              <pre>{{ JSON.stringify(job.changes, null, 2) }}</pre>
-            </details>
-          </li>
-        </ul>
-        <p v-if="!audit.length">暂无任务记录。</p>
-      </section>
-      <div class="toolbar">
-        <label class="search"
-          ><Icon name="search" :size="17" /><input
-            v-model="query"
-            type="search"
-            placeholder="搜索应用"
-            aria-label="搜索管理应用" /></label
-        ><select v-model="kind" aria-label="应用类型">
-          <option value="all">全部类型</option>
-          <option value="static">静态站点</option>
-          <option value="image">单镜像</option>
-          <option value="compose">Compose</option>
-          <option value="external">外部服务</option>
-          <option value="external-compose">既有 Compose</option>
-        </select>
-      </div>
-      <AppCatalog
-        :apps="filtered"
-        :managed="true"
-        :busy="busy"
-        @action="action"
-        @maintenance="beginMaintenance"
-      />
-      <p v-if="!filtered.length" class="empty-copy">没有匹配的应用。</p>
-    </main>
-    <div v-if="editor && token" class="modal-backdrop">
-      <ProjectManager
-        :settings="settings"
-        :apps="apps"
-        :token="token"
-        @close="editor = false"
-        @reload="settings = $event"
-        @saved="
-          settings = $event;
-          editor = false;
-          notice = '展示配置已保存';
-        "
-      />
-    </div>
+    <AdminDashboard
+      v-if="adminMode && token"
+      v-model:settings="settings"
+      v-model:error="error"
+      v-model:notice="notice"
+      v-model:busy="busy"
+      :apps="apps"
+      :token="token"
+      :loading="loading"
+      :refresh="refresh"
+      @logout="logout"
+    />
     <div
-      v-if="(error && mode !== 'ADMIN_AUTH_ENTRY') || notice || snapshot"
+      v-if="(error && mode !== 'ADMIN_AUTH_ENTRY') || catalogError || notice || snapshot"
       class="notice-stack"
       role="status"
     >
-      <p v-if="error" class="message error">
-        {{ error }}<button class="text-button" @click="refresh()">重试</button>
+      <p v-if="error && mode !== 'ADMIN_AUTH_ENTRY'" class="message error">
+        {{ error }}<button class="icon-button" aria-label="关闭错误提示" @click="error = ''">
+          <Icon name="close" :size="14" />
+        </button>
+      </p>
+      <p v-if="catalogError" class="message error">
+        {{ catalogError }}<button class="text-button" :disabled="loading" @click="refresh(true)">重试</button>
       </p>
       <p v-if="notice" class="message">
         {{ notice
@@ -884,8 +701,9 @@ onUnmounted(() => {
           >
         </li>
       </ul>
-      <p v-if="!visibleApps.length" class="empty-copy">
-        暂无已公开且通过离线验证的项目。
+      <p v-if="loading && !visibleApps.length" role="status">正在加载项目…</p>
+      <p v-else-if="!visibleApps.length" class="empty-copy">
+        暂无可展示的公开项目。
       </p>
       <button class="text-button" :disabled="loading" @click="refresh()">
         {{ loading ? "刷新中…" : "刷新状态"
@@ -900,12 +718,13 @@ onUnmounted(() => {
       />
     </aside>
     <DanmakuPanel
+      v-if="!adminMode || token"
       :open="panel === 'social'"
       :token="token"
       @close="panel = ''"
       @message="fly"
     />
-    <footer ref="dock" class="bottom-dock">
+    <footer :inert="mode === 'ADMIN_AUTH_ENTRY'" ref="dock" class="bottom-dock">
       <a
         class="github-link"
         :href="settings.profile.githubUrl"

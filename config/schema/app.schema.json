@@ -13,7 +13,7 @@
     "icon_path": { "type": "string", "pattern": "^/assets/(?:[a-zA-Z0-9_-]+/)*[a-zA-Z0-9_-]+\\.(?:svg|png|webp|ico|jpe?g|avif)$" },
     "version": { "type": "string", "pattern": "^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$" },
     "kind": { "enum": ["static", "image", "compose", "external", "external-compose"] },
-    "path": { "type": "string", "pattern": "^/[a-zA-Z0-9_-]+(/[a-zA-Z0-9_-]+)*/$" },
+    "path": { "type": "string", "pattern": "^/[a-zA-Z0-9_-]+(/[a-zA-Z0-9_-]+)*/$", "not": { "pattern": "^/(_pagehub/|admin/|healthz/$)" } },
     "startup": { "enum": ["always", "manual"] },
     "visibility": { "enum": ["public", "private"] },
     "route_mode": { "enum": ["strip_prefix", "preserve_prefix"] },
@@ -21,9 +21,9 @@
       "type": "object",
       "additionalProperties": false,
       "properties": {
-        "upstream": { "type": "string" },
-        "compose_directory": { "type": "string" },
-        "project": { "type": "string" },
+        "upstream": { "type": "string", "pattern": "^https?://[a-zA-Z0-9.\\[\\]:_-]+$" },
+        "compose_directory": { "type": "string", "pattern": "^/" },
+        "project": { "type": "string", "pattern": "^[a-z0-9][a-z0-9_-]{0,62}$", "not": { "enum": ["pagehub-portal", "pagehub-gateway"] } },
         "config_sha256": { "type": "string", "pattern": "^[a-f0-9]{64}$" },
         "approvals": { "type": "object" },
         "static_dir": { "$ref": "#/$defs/file" },
@@ -54,6 +54,29 @@
   },
   "allOf": [
     {
+      "if": { "properties": { "kind": { "enum": ["external", "external-compose"] } } },
+      "then": {
+        "properties": {
+          "startup": { "const": "manual" },
+          "backup": { "properties": { "mode": { "const": "external" } } },
+          "source": { "required": ["upstream"] }
+        }
+      },
+      "else": {
+        "properties": {
+          "source": { "not": { "anyOf": [{ "required": ["upstream"] }, { "required": ["compose_directory"] }, { "required": ["project"] }, { "required": ["config_sha256"] }, { "required": ["approvals"] }] } }
+        }
+      }
+    },
+    {
+      "if": { "properties": { "kind": { "const": "external" } } },
+      "then": { "properties": { "lifecycle": { "properties": { "allow": { "maxItems": 0 } } } } }
+    },
+    {
+      "if": { "properties": { "kind": { "const": "external-compose" } } },
+      "then": { "properties": { "source": { "required": ["compose_directory", "compose_file", "project", "config_sha256"] } } }
+    },
+    {
       "if": { "properties": { "kind": { "const": "static" } } },
       "then": {
         "properties": {
@@ -73,5 +96,7 @@
       "then": { "properties": { "source": { "required": ["compose_file", "web_service", "container_port"], "not": { "anyOf": [{ "required": ["static_dir"] }, { "required": ["fallback"] }, { "required": ["image"] }] } } } }
     }
   ],
-  "$defs": { "file": { "type": "string", "pattern": "^[a-zA-Z0-9_./-]+$", "minLength": 1 } }
+  "$defs": {
+    "file": { "type": "string", "pattern": "^[a-zA-Z0-9_.-]+(/[a-zA-Z0-9_.-]+)*$", "not": { "pattern": "(^|/)\\.{1,2}(/|$)" } }
+  }
 }

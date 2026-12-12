@@ -14,7 +14,8 @@
       "$ref": "#/$defs/update"
     },
     "apps": {
-      "type": "array",
+      "type": ["array", "null"],
+      "description": "没有托管应用时使用 []，兼容旧版空快照 null。Runner 会检查跨条目冲突。",
       "items": {
         "$ref": "#/$defs/app"
       }
@@ -26,6 +27,16 @@
     "apps"
   ],
   "$defs": {
+    "branch": {
+      "type": "string",
+      "pattern": "^[a-zA-Z0-9][a-zA-Z0-9._/-]{0,127}$",
+      "not": { "pattern": "\\.\\.|//|/$|/\\.|\\.(lock)?(/|$)" }
+    },
+    "file": {
+      "type": "string",
+      "pattern": "^[a-zA-Z0-9_.-]+(?:/[a-zA-Z0-9_.-]+)*$",
+      "not": { "pattern": "(^|/)\\.{1,2}(/|$)" }
+    },
     "endpoint": {
       "type": "object",
       "additionalProperties": false,
@@ -58,15 +69,14 @@
           ]
         },
         "branch": {
-          "type": "string",
-          "pattern": "^[a-zA-Z0-9][a-zA-Z0-9._/-]{0,127}$",
-          "default": "main"
+          "$ref": "#/$defs/branch",
+          "description": "省略时继承 update.default_branch。"
         },
         "sparse_paths": {
           "type": "array",
-          "items": {
-            "type": "string"
-          }
+          "description": "静态应用可指定唯一的 publish.source_file。日记需要完整源码。",
+          "maxItems": 1,
+          "items": { "$ref": "#/$defs/file" }
         }
       },
       "required": [
@@ -117,8 +127,7 @@
             "target_file": {
               "type": "string"
             }
-          },
-          "required": []
+          }
         }
       },
       "required": [
@@ -139,24 +148,24 @@
               "publish"
             ],
             "properties": {
+              "project": { "const": "" },
+              "compose_files": { "maxItems": 0 },
+              "service": { "const": "" },
+              "upstream_port": false,
+              "ingress_alias": { "const": "" },
               "publish": {
+                "properties": {
+                  "source_file": { "$ref": "#/$defs/file" },
+                  "target_file": { "$ref": "#/$defs/file" }
+                },
                 "required": [
                   "source_file",
                   "target_file"
                 ]
               }
             }
-          }
-        },
-        {
-          "if": {
-            "properties": {
-              "driver": {
-                "const": "managed-compose"
-              }
-            }
           },
-          "then": {
+          "else": {
             "required": [
               "project",
               "compose_files",
@@ -165,6 +174,20 @@
               "ingress_alias"
             ],
             "properties": {
+              "project": {
+                "pattern": "^[a-z0-9][a-z0-9_-]{0,62}$",
+                "not": { "pattern": "^pagehub-" }
+              },
+              "ingress_alias": {
+                "pattern": "^[a-z][a-z0-9-]{1,47}$",
+                "not": { "pattern": "^pagehub-" }
+              },
+              "publish": {
+                "properties": {
+                  "source_file": { "const": "" },
+                  "target_file": { "const": "" }
+                }
+              },
               "service": {
                 "const": "app"
               },
@@ -208,7 +231,7 @@
       ]
     },
     "settings": {
-      "type": "object",
+      "type": ["object", "null"],
       "additionalProperties": false,
       "properties": {
         "TRAVEL_DEPLOYMENT_MODE": {
@@ -236,8 +259,7 @@
             "false"
           ]
         }
-      },
-      "required": []
+      }
     },
     "app": {
       "type": "object",
@@ -245,7 +267,8 @@
       "properties": {
         "id": {
           "type": "string",
-          "pattern": "^[a-z][a-z0-9-]{1,47}$"
+          "pattern": "^[a-z][a-z0-9-]{1,47}$",
+          "not": { "enum": ["self", "pagehub"] }
         },
         "name": {
           "type": "string",
@@ -265,7 +288,8 @@
         },
         "path": {
           "type": "string",
-          "pattern": "^/[a-zA-Z0-9_-]+(?:/[a-zA-Z0-9_-]+)*/$"
+          "pattern": "^/[a-zA-Z0-9_-]+(?:/[a-zA-Z0-9_-]+)*/$",
+          "not": { "pattern": "^/(?:_pagehub/|admin/|healthz/$)" }
         },
         "source": {
           "$ref": "#/$defs/source"
@@ -316,6 +340,7 @@
               },
               "source": {
                 "properties": {
+                  "sparse_paths": { "maxItems": 0 },
                   "repository": {
                     "const": "https://github.com/double-cloth-studio/travel-diary.git"
                   }
@@ -343,6 +368,8 @@
           },
           "else": {
             "properties": {
+              "settings": { "maxProperties": 0 },
+              "startup": { "const": "always" },
               "source": {
                 "properties": {
                   "repository": {
@@ -352,6 +379,8 @@
               },
               "persistence": {
                 "properties": {
+                  "volume": { "const": "" },
+                  "backup_driver": false,
                   "kind": {
                     "const": "none"
                   }
@@ -374,16 +403,17 @@
           "const": "https://github.com/double-cloth-studio/PageHub.git"
         },
         "branch": {
-          "type": "string",
-          "pattern": "^[a-zA-Z0-9][a-zA-Z0-9._/-]{0,127}$",
-          "default": "main"
+          "$ref": "#/$defs/branch",
+          "description": "省略时继承 update.default_branch。"
         },
         "root": {
           "type": "string",
-          "pattern": "^/[a-zA-Z0-9/_-]+$"
+          "pattern": "^(?:/[a-zA-Z0-9_-]+)+$"
         },
         "source_dir": {
-          "type": "string"
+          "type": "string",
+          "pattern": "^(?:/[a-zA-Z0-9_-]+)+/sources/pagehub$",
+          "description": "必须是 platform.root 下的 sources/pagehub。"
         },
         "public_origin": {
           "type": "string",
@@ -406,7 +436,9 @@
               "const": "external"
             },
             "local_target": {
-              "type": "string"
+              "type": "string",
+              "pattern": "^127\\.0\\.0\\.1:[0-9]{4,5}$",
+              "description": "端口必须等于 platform.gateway.port。"
             }
           },
           "required": [
@@ -432,8 +464,7 @@
       "additionalProperties": false,
       "properties": {
         "default_branch": {
-          "type": "string",
-          "pattern": "^[a-zA-Z0-9][a-zA-Z0-9._/-]{0,127}$",
+          "$ref": "#/$defs/branch",
           "default": "main"
         },
         "mode": {
@@ -454,8 +485,7 @@
           "const": true,
           "default": true
         }
-      },
-      "required": []
+      }
     }
   },
   "allOf": [
@@ -463,6 +493,7 @@
       "if": {
         "properties": {
           "apps": {
+            "type": "array",
             "contains": {
               "properties": {
                 "deployment": {

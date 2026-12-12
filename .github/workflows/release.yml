@@ -25,9 +25,13 @@ jobs:
     runs-on: ${{ matrix.runner }}
     steps:
       - uses: actions/checkout@v4
+      - id: go
+        run: |
+          version="$(bash scripts/go-version.sh)"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
       - uses: actions/setup-go@v5
         with:
-          go-version-file: backend/go.mod
+          go-version: ${{ steps.go.outputs.version }}
           cache-dependency-path: backend/go.sum
       - uses: actions/setup-node@v4
         with:

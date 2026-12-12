@@ -17,36 +17,63 @@ const sending = ref(false);
 const cooldown = ref(0);
 const enabled = ref(true);
 const length = computed(() => Array.from(content.value.trim()).length);
+const changing = ref(false);
+const controller = new AbortController();
+const { signal } = controller;
+let historyRequest: AbortController | undefined;
+let initialLoad: ReturnType<typeof setTimeout>;
 let source: EventSource;
+// 回放拉取历史期间到达的事件，不依赖客户端和服务器时钟一致。
+let pending: Map<string, Message | null> | undefined;
+let settingsVersion = 0;
+function setEnabled(value: boolean) {
+  settingsVersion++;
+  enabled.value = value;
+}
+function discard(id: string) {
+  pending?.set(id, null);
+  messages.value = messages.value.filter((item) => item.id !== id);
+}
 let clock: ReturnType<typeof setInterval>;
 let disposed = false;
 let replay = 0;
 let reconnect: ReturnType<typeof setTimeout>;
 let retry = 0;
-function receive(message: Message, animate = true) {
+function receive(message: Message) {
+  pending?.set(message.id, message);
   if (messages.value.some((item) => item.id === message.id)) return;
   messages.value = [message, ...messages.value].slice(0, 50);
-  if (animate) emit("message", message);
+  emit("message", message);
 }
 async function load() {
-  const started = Date.now();
+  historyRequest?.abort();
+  historyRequest = new AbortController();
+  const requestSignal = historyRequest.signal;
+  const version = settingsVersion;
+  const updates = new Map<string, Message | null>();
+  pending = updates;
   try {
     const data = await request<{ messages: Message[]; enabled: boolean }>(
-      "/_pagehub/social/messages",
+      "/_pagehub/social/messages", "", "GET", requestSignal,
     );
-    if (disposed) return;
-    const live = messages.value.filter(
-      (message) => new Date(message.created_at).getTime() > started,
-    );
-    messages.value = data.messages;
-    live.forEach((message) => receive(message, false));
-    messages.value.sort((a, b) => b.created_at.localeCompare(a.created_at));
-    enabled.value = data.enabled;
+    if (requestSignal.aborted) return;
+    const merged = new Map(data.messages.map((item) => [item.id, item]));
+    for (const [id, message] of updates) {
+      if (message) merged.set(id, message);
+      else merged.delete(id);
+    }
+    messages.value = [...merged.values()]
+      .sort((a, b) => b.created_at.slice(0, -1).localeCompare(a.created_at.slice(0, -1)))
+      .slice(0, 50);
+    if (version === settingsVersion) enabled.value = data.enabled;
     available.value = true;
     error.value = "";
   } catch {
+    if (requestSignal.aborted) return;
     available.value = false;
     error.value = "弹幕服务暂不可用，请稍后重试。";
+  } finally {
+    if (pending === updates) pending = undefined;
   }
 }
 async function send() {
@@ -59,6 +86,7 @@ async function send() {
     length.value > 100
   )
     return;
+  const sent = content.value;
   sending.value = true;
   error.value = "";
   try {
@@ -66,11 +94,12 @@ async function send() {
       "/_pagehub/social/messages",
       "",
       "POST",
-      undefined,
-      { content: content.value.trim() },
+      signal,
+      { content: sent.trim() },
     );
+    if (signal.aborted) return;
     receive(message);
-    content.value = "";
+    if (content.value === sent) content.value = "";
     cooldown.value = 15;
   } catch (cause) {
     if (cause instanceof ApiError && cause.status === 429)
@@ -85,21 +114,29 @@ async function remove(message: Message) {
     await request(
       `/admin/api/social/messages/${message.id}/delete`,
       props.token,
-      "POST",
+      "POST", signal,
     );
-    messages.value = messages.value.filter((item) => item.id !== message.id);
+    discard(message.id);
   } catch (cause) {
     error.value = cause instanceof Error ? cause.message : "删除失败";
   }
 }
 async function toggle() {
+  if (changing.value) return;
+  changing.value = true;
+  error.value = "";
+  const version = settingsVersion;
   try {
-    await request("/admin/api/social/settings", props.token, "PUT", undefined, {
-      enabled: !enabled.value,
-    });
-    enabled.value = !enabled.value;
+    const result = await request<{ enabled: boolean }>(
+      "/admin/api/social/settings", props.token, "PUT", signal,
+      { enabled: !enabled.value },
+    );
+    // 同一修改也会通过 SSE 到达，不能再把已经更新的值反转一次。
+    if (version === settingsVersion) setEnabled(result.enabled);
   } catch (cause) {
     error.value = cause instanceof Error ? cause.message : "更新失败";
+  } finally {
+    changing.value = false;
   }
 }
 function connect() {
@@ -114,16 +151,23 @@ function connect() {
     }
   });
   source.addEventListener("delete", (event) => {
-    messages.value = messages.value.filter((item) => item.id !== event.data);
+    discard(event.data);
   });
   source.addEventListener("settings", (event) => {
-    enabled.value = JSON.parse(event.data).enabled;
+    try {
+      const value = JSON.parse(event.data).enabled;
+      if (typeof value === "boolean") setEnabled(value);
+    } catch {
+      void load();
+    }
   });
   source.onopen = () => {
+    clearTimeout(initialLoad);
     retry = 0;
     void load();
   };
   source.onerror = () => {
+    if (disposed) return;
     source.close();
     clearTimeout(reconnect);
     reconnect = setTimeout(
@@ -133,7 +177,7 @@ function connect() {
   };
 }
 onMounted(() => {
-  void load();
+  initialLoad = setTimeout(load, 1500);
   connect();
   clock = setInterval(() => {
     if (cooldown.value > 0) cooldown.value--;
@@ -147,6 +191,9 @@ onMounted(() => {
 });
 onUnmounted(() => {
   disposed = true;
+  controller.abort();
+  historyRequest?.abort();
+  clearTimeout(initialLoad);
   source?.close();
   clearTimeout(reconnect);
   clearInterval(clock);
@@ -198,7 +245,7 @@ onUnmounted(() => {
     </p>
     <div class="history-heading">
       <span>最近的声音</span><span class="mono">{{ messages.length }}</span
-      ><button v-if="token" class="text-button" @click="toggle">
+      ><button v-if="token" class="text-button" :disabled="changing" @click="toggle">
         {{ enabled ? "暂停发布" : "恢复发布" }}
       </button>
     </div>

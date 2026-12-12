@@ -10,37 +10,25 @@
 
 ## 本地预览
 
-```bash
-npm --prefix frontend ci
-npm --prefix frontend run dev:ui -- --port 15174
-```
-
-`dev:ui` 提供八个演示项目和进程内模拟接口。演示密码可使用任意非空值。生产构建不包含该中间件。真实后端联调使用 `npm --prefix frontend run dev`。
-
-默认资料采用 Double Cloth、Build. Explore. Create. 与本地头像，管理员可以修改。Barlow 字体及 OFL 许可证位于 `frontend/public/assets/fonts/`，页面运行时不请求外部字体或图片。
+按[开发指南](DEVELOPMENT.md)运行 `dev:ui` 使用八个演示项目，或用 `dev` 连接测试服务器。默认资料采用 Double Cloth、Build. Explore. Create. 与本地头像，管理员可以修改。Barlow 字体及 OFL 许可证位于 `frontend/public/assets/fonts/`，页面运行时不请求外部字体或图片。
 
 ## 管理与展示配置
 
 头像两秒内点击五次可发现管理入口，入口通过关闭按钮收起，连续点击头像及背景时保持打开。公网展示 SSH 转发说明。本机管理页面为 `http://127.0.0.1:8091/admin/`，公网网关继续拒绝 `/admin` 路由。
 
-```bash
-sudo bash pagehub.sh admin set-password
-ssh -L 8091:127.0.0.1:8091 user@server
-```
+登录前按[部署指南](DEPLOYMENT.md)设置密码并建立 SSH 转发。选择密码登录或兼容 Token，凭据仅保留在页面内存。会话与来源校验详见[安全边界](SECURITY.md)。
 
-密码以 Argon2id 哈希与随机盐保存。管理会话有效期三十分钟，Cookie 使用 HttpOnly 与 SameSite=Strict，TLS 下附加 Secure。回环 HTTP 支持 SSH 使用场景。请求同时核验管理 Host、Origin 和 CSRF。密码设置命令重启 Manager 以撤销旧会话。兼容 Token 可在登录框显式选择，凭据仅存在页面内存。
-
-展示管理支持修改名称、签名、本地头像、项目标题、显示开关、拖动或上下移动排序、撤销、添加和移除条目。保存采用 revision 检查与原子更新，冲突返回 409。配置保存于 `state/portal/ui-settings.json`，上一版本另存。启停仍经过 Manager 与 Runner，任务完成后继续读取真实健康状态。“任务与审计”面板显示生命周期任务、展示修改和弹幕管理记录。
+管理组件在登录后按需加载，退出时取消排队探测和任务轮询，已提交的后台任务继续执行。展示管理支持修改名称、签名、本地头像、项目标题、显示开关、拖动或上下移动排序、撤销、添加和移除条目。保存采用 revision 检查与原子更新，冲突返回 409。配置保存于 `state/portal/ui-settings.json`，上一版本另存。启停仍经过 Manager 与 Runner，任务完成后继续读取真实健康状态。“任务与审计”面板显示生命周期任务、展示修改和弹幕管理记录。
 
 ## 离线项目准入
 
 项目空间与 Dock 服务计数展示已启用且允许展示的公开应用。通过 `pagehub.yaml` 托管的项目可在配置中填写 `description` 和 `icon_path`，运行 `pagehub apply` 后更新门户。其他接入方式需要当前登记版本的离线审核记录。应用更新导致登记指纹变化后，原审核记录自动失效。
 
-完成方案第十二章的目标系统冷安装、出口阻断、依赖打包和核心功能验证后，本机管理员导入验收记录。
+完成目标系统冷安装、出口阻断、依赖打包和核心功能验证后，本机管理员导入验收记录。
 
 ```bash
-sudo bash pagehub.sh offline fingerprint my-app
-sudo bash pagehub.sh offline approve my-app /srv/reviews/my-app.json
+sudo pagehub offline fingerprint my-app
+sudo pagehub offline approve my-app /srv/reviews/my-app.json
 ```
 
 验收记录的 fingerprint 须匹配上述命令输出，evidence 定位实际保存的验收报告。
@@ -62,27 +50,6 @@ sudo bash pagehub.sh offline approve my-app /srv/reviews/my-app.json
 
 独立 `pagehub-social` 进程通过 Unix Socket 提供历史、发布和 SSE。SQLite WAL 数据库位于 `state/social/messages.db`，提交成功后广播。历史最多返回五十条，保留上限五千条或三十天。发布采用纯文本、Unicode 字符限制、会话十五秒冷却、客户端与全局配额、重复内容抑制和来源校验。重启后的冷却仍从数据库查询。
 
-管理删除与暂停发布经过 Manager 认证后转发至独立管理 Socket。Social 使用独立用户，systemd 限制其网络及秘密、Runner 和应用目录访问。客户端断线后退避重连并重新读取历史，删除事件同步在线客户端。
+管理删除与暂停发布经过 Manager 认证后转发至独立管理 Socket。Social 使用独立用户，systemd 限制其网络及秘密、Runner 和应用目录访问。客户端在 SSE 建连后读取历史，连接较慢时先尝试独立加载。断线后退避重连，拉取历史期间的新增、删除和暂停事件按顺序合并。
 
-```bash
-sudo bash pagehub.sh logs social
-sudo bash pagehub.sh backup portal
-sudo bash pagehub.sh restore portal /srv/pagehub/backups/portal-<timestamp>
-```
-
-备份使用 SQLite 一致性快照，并包含展示配置与审核记录。恢复前校验摘要并备份当前状态，停止服务后替换数据库和展示配置。离线审核须与当前版本重新核对。Social 已接入构建、systemd 启动、健康检查、日志和离线包二进制检查。
-
-## 检查
-
-```bash
-cd frontend
-npm test
-npm run build
-cd ../backend
-go test ./...
-go vet ./...
-```
-
-自动化覆盖回路、自动蛇长期生存与反色回收、手动碰撞和胜利、项目坐标、密码会话及 CSRF、展示版本冲突、离线指纹失效、SQLite 持久化与发布限制。Linux 互斥测试在 Linux 执行。`tests/integration/ui_verify.py` 使用真实网关和管理端验证密码登录、配置冲突、弹幕冷却、禁言及审计。
-
-浏览器已检查方案列出的十一种视口、桌面游戏、搜索外围项目、管理员编辑保存、触控平移与双指缩放，以及一百次连续进出项目空间。实际低端手机性能、独立 HTTPS 管理 Origin、目标 Linux 冷安装及整机重启仍需在对应环境验收。
+使用 `sudo pagehub logs social` 检查服务。门户快照的范围见[备份说明](BACKUP_AND_RECOVERY.md)，恢复顺序及服务状态见[恢复演练](RESTORE.md)。自动化、浏览器验收与限制见[测试记录](TESTING.md)。

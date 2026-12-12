@@ -32,6 +32,7 @@ type attempt struct {
 }
 type Store struct {
 	mu       sync.Mutex
+	verifyMu sync.Mutex
 	sessions map[string]Session
 	attempts map[string]attempt
 }
@@ -51,12 +52,12 @@ func SetPassword(path, password string) error {
 	hash := argon2.IDKey([]byte(password), []byte(salt), 3, 64*1024, 2, 32)
 	return registry.WriteJSON(path, Password{Salt: salt, Hash: base64.RawStdEncoding.EncodeToString(hash), Version: 1}, 0640)
 }
-func (s *Store) Login(file string, password string, remote string) (string, string, error) {
-	// 串行执行密码验证并限制请求，防止并行 Argon2 耗尽内存。
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if s.sessions == nil {
-		s.sessions = map[string]Session{}
+
+// VerifyPassword 串行运行 Argon2，独立于已登录会话的读取和注销。
+func (s *Store) VerifyPassword(file, password, remote string) error {
+	s.verifyMu.Lock()
+	defer s.verifyMu.Unlock()
+	if s.attempts == nil {
 		s.attempts = map[string]attempt{}
 	}
 	now := time.Now()
@@ -67,8 +68,8 @@ func (s *Store) Login(file string, password string, remote string) (string, stri
 		}
 	}
 	a := s.attempts[host]
-	if a.Count >= 5 || len(s.attempts) > 1024 {
-		return "", "", errors.New("登录尝试过多，请在十分钟后重试")
+	if a.Count >= 5 || (a.Count == 0 && len(s.attempts) >= 1024) {
+		return errors.New("登录尝试过多，请在十分钟后重试")
 	}
 	if a.Count == 0 {
 		a.Since = now
@@ -77,21 +78,34 @@ func (s *Store) Login(file string, password string, remote string) (string, stri
 	s.attempts[host] = a
 	data, err := os.ReadFile(file)
 	if err != nil {
-		return "", "", errors.New("尚未设置管理密码，请使用本机命令设置或选择兼容 Token")
+		return errors.New("尚未设置管理密码，请使用本机命令设置或选择兼容 Token")
 	}
 	var stored Password
 	if json.Unmarshal(data, &stored) != nil || stored.Version != 1 {
-		return "", "", errors.New("密码配置无效")
+		return errors.New("密码配置无效")
 	}
 	expected, err := base64.RawStdEncoding.DecodeString(stored.Hash)
-	if err != nil || len(password) > 256 {
-		return "", "", errors.New("密码验证失败")
+	if err != nil || len(expected) != 32 || len(password) > 256 {
+		return errors.New("密码验证失败")
 	}
 	hash := argon2.IDKey([]byte(password), []byte(stored.Salt), 3, 64*1024, 2, 32)
 	if subtle.ConstantTimeCompare(hash, expected) != 1 {
-		return "", "", errors.New("密码验证失败")
+		return errors.New("密码验证失败")
 	}
 	delete(s.attempts, host)
+	return nil
+}
+
+func (s *Store) Login(file, password, remote string) (string, string, error) {
+	if err := s.VerifyPassword(file, password, remote); err != nil {
+		return "", "", err
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.sessions == nil {
+		s.sessions = map[string]Session{}
+	}
+	now := time.Now()
 	for key, value := range s.sessions {
 		if now.After(value.Expires) {
 			delete(s.sessions, key)
@@ -120,16 +134,6 @@ func SafeOrigin(r *http.Request) bool {
 	return (origin == "" || origin == scheme+"://"+r.Host) && r.Header.Get("Sec-Fetch-Site") != "cross-site"
 }
 
-func (s *Store) VerifyPassword(file, password, remote string) error {
-	id, _, err := s.Login(file, password, remote)
-	if err != nil {
-		return err
-	}
-	s.mu.Lock()
-	delete(s.sessions, id)
-	s.mu.Unlock()
-	return nil
-}
 func (s *Store) Authorized(r *http.Request) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()

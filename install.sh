@@ -20,6 +20,7 @@ fi
 if [[ -n "$config_file" ]]; then
   source "$PAGEHUB_SOURCE/scripts/bootstrap-config.sh"
 fi
+check_install_root
 platform_lock
 if [[ -n "$config_file" ]]; then
   [[ ! -L /etc/pagehub && ! -L /etc/pagehub/pagehub.yaml ]] || die '声明式配置目录和文件须为普通路径'
@@ -71,4 +72,4 @@ rm -f -- "$PAGEHUB_ROOT/state/uninstalled.json"
 flock -u 9
 systemctl start pagehub.service
 if [[ -n "$config_file" ]]; then runner desired apply -c "$config_file" "${apply_options[@]}"; fi
-log '安装完成，管理员 Token 保存在 secrets/admin.token，请通过 SSH 转发 8091 端口访问 /admin/'
+log "安装完成，管理员 Token 保存在 secrets/admin.token，请通过 SSH 转发 $PAGEHUB_ADMIN_PORT 端口访问 /admin/"

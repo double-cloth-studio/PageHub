@@ -1,59 +1,123 @@
 package importer
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"io"
+	"maps"
 	"os"
 	"path/filepath"
-	"strings"
+	"regexp"
+	"time"
+
+	"github.com/double-cloth-studio/PageHub/backend/internal/registry"
 )
 
-// 卷更新必须引用程序生成的演练结果，并重新核对归档内容。
-func CheckBackupVerification(maintenance, id, digest string) error {
-	data, err := os.ReadFile(maintenance)
+type BackupReceipt struct {
+	ID       string            `json:"id"`
+	Digest   string            `json:"digest"`
+	Files    map[string]string `json:"files"`
+	Verified bool              `json:"restore_verified"`
+}
+
+var volumeArchivePattern = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9_.-]*\.tar\.gz$`)
+
+// FileDigest 仅对普通文件计算摘要，卷归档较大时响应上层取消。
+func FileDigest(ctx context.Context, file string) (string, error) {
+	info, err := os.Lstat(file)
+	if err != nil {
+		return "", err
+	}
+	if !info.Mode().IsRegular() {
+		return "", errors.New("备份含链接或特殊文件")
+	}
+	f, err := os.Open(file)
+	if err != nil {
+		return "", err
+	}
+	defer f.Close()
+	h := sha256.New()
+	if _, err = io.Copy(h, contextReader{ctx, f}); err != nil {
+		return "", err
+	}
+	return hex.EncodeToString(h.Sum(nil)), nil
+}
+
+// ReadBackup 供恢复和维护审批共用，确保两条路径认可完全相同的备份。
+func ReadBackup(ctx context.Context, directory string, a registry.Record) (BackupReceipt, error) {
+	var r BackupReceipt
+	data, err := os.ReadFile(filepath.Join(directory, "receipt.json"))
+	if err != nil {
+		return r, err
+	}
+	if json.Unmarshal(data, &r) != nil || r.ID != a.Manifest.ID || r.Digest != a.Digest || len(r.Files) == 0 {
+		return r, errors.New("备份与当前应用版本不匹配")
+	}
+	if a.Manifest.Kind == "static" {
+		if len(r.Files) != 1 || r.Files["bundle.zip"] == "" {
+			return r, errors.New("静态备份文件清单无效")
+		}
+	} else if a.Manifest.Backup.Mode != "volume" {
+		return r, errors.New("该应用须使用外部恢复工具")
+	}
+	for name, expected := range r.Files {
+		if (a.Manifest.Kind != "static" && !volumeArchivePattern.MatchString(name)) || len(expected) != sha256.Size*2 {
+			return r, errors.New("备份文件清单无效")
+		}
+		actual, err := FileDigest(ctx, filepath.Join(directory, name))
+		if err != nil {
+			return r, err
+		}
+		if actual != expected {
+			return r, errors.New("备份 SHA-256 校验失败")
+		}
+	}
+	return r, nil
+}
+
+// CheckMaintenance 在读取一次维护声明后绑定版本、备份收据与实际演练结果。
+func CheckMaintenance(ctx context.Context, file string, a registry.Record) error {
+	if !a.Manifest.OwnsContainers() {
+		return nil
+	}
+	if file == "" {
+		return errors.New("容器更新需 --maintenance-receipt，记录外部备份、可恢复性和维护窗口")
+	}
+	b, err := os.ReadFile(file)
 	if err != nil {
 		return err
 	}
 	var approval struct {
-		Backup string `json:"backup"`
+		ID              string    `json:"id"`
+		Digest          string    `json:"digest"`
+		Backup          string    `json:"backup"`
+		RestoreVerified bool      `json:"restore_verified"`
+		Expires         time.Time `json:"expires_at"`
 	}
-	if err = json.Unmarshal(data, &approval); err != nil {
-		return err
+	if json.Unmarshal(b, &approval) != nil || approval.ID != a.Manifest.ID || approval.Digest != a.Digest || approval.Backup == "" || !approval.RestoreVerified || !time.Now().Before(approval.Expires) {
+		return errors.New("维护收据无效或已过期")
+	}
+	if a.Manifest.Backup.Mode != "volume" {
+		return nil
+	}
+	if filepath.Base(approval.Backup) != "receipt.json" {
+		return errors.New("卷备份维护收据必须引用 receipt.json")
 	}
 	directory := filepath.Dir(approval.Backup)
-	data, err = os.ReadFile(filepath.Join(directory, "verification.json"))
+	receipt, err := ReadBackup(ctx, directory, a)
 	if err != nil {
 		return err
 	}
-	var result struct {
-		ID       string            `json:"id"`
-		Digest   string            `json:"digest"`
-		Verified bool              `json:"restore_verified"`
-		Files    map[string]string `json:"files"`
+	data, err := os.ReadFile(filepath.Join(directory, "verification.json"))
+	if err != nil {
+		return err
 	}
-	if json.Unmarshal(data, &result) != nil || result.ID != id || result.Digest != digest || !result.Verified || len(result.Files) == 0 {
-		return errors.New("缺少与当前版本匹配的恢复演练结果")
-	}
-	for name, expected := range result.Files {
-		if filepath.Base(name) != name || strings.ContainsAny(name, "/\\") {
-			return errors.New("演练清单路径无效")
-		}
-		f, err := os.Open(filepath.Join(directory, name))
-		if err != nil {
-			return err
-		}
-		hash := sha256.New()
-		_, err = io.Copy(hash, f)
-		f.Close()
-		if err != nil {
-			return err
-		}
-		if hex.EncodeToString(hash.Sum(nil)) != expected {
-			return errors.New("演练后备份内容已变化")
-		}
+	var result BackupReceipt
+	if json.Unmarshal(data, &result) != nil || result.ID != receipt.ID || result.Digest != receipt.Digest || !result.Verified || !maps.Equal(result.Files, receipt.Files) {
+		return errors.New("缺少与当前版本及备份收据匹配的恢复演练结果")
 	}
 	return nil
 }
