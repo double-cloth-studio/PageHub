@@ -165,6 +165,48 @@ func TestBoundedClientsAndRateBuckets(t *testing.T) {
 	}
 }
 
+func TestSettingsWriteRequiresExistingRow(t *testing.T) {
+	s, err := Open(filepath.Join(t.TempDir(), "messages.db"), "http://pagehub")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	if _, err = s.db.Exec("DELETE FROM settings"); err != nil {
+		t.Fatal(err)
+	}
+	ch := make(chan event, 1)
+	s.clients[ch] = "client"
+	w := httptest.NewRecorder()
+	s.Admin().ServeHTTP(w, httptest.NewRequest("PUT", "/admin/api/social/settings", strings.NewReader(`{"enabled":false}`)))
+	if w.Code != 503 || !s.enabled || len(ch) != 0 {
+		t.Fatalf("设置未写入数据库却改变运行状态 %d %v %d", w.Code, s.enabled, len(ch))
+	}
+}
+
+func TestHistoryRetentionOnSend(t *testing.T) {
+	s, err := Open(filepath.Join(t.TempDir(), "messages.db"), "http://pagehub")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	now := time.Now().UTC()
+	_, err = s.db.Exec(`WITH RECURSIVE n(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM n WHERE i < 5000)
+		INSERT INTO messages(id,content,created_at,sender_hash) SELECT i, 'test', ?, 'test' FROM n`, now.Add(-time.Hour).Format(time.RFC3339Nano))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = s.db.Exec("INSERT INTO messages(id,content,created_at,sender_hash) VALUES('old','old',?,'test')", now.Add(-31*24*time.Hour).Format(time.RFC3339Nano)); err != nil {
+		t.Fatal(err)
+	}
+	if response := post(s, "最新消息", nil); response.Code != 201 {
+		t.Fatal(response.Body.String())
+	}
+	var total, old, latest int
+	if err = s.db.QueryRow("SELECT count(*), sum(id='old'), sum(content='最新消息') FROM messages").Scan(&total, &old, &latest); err != nil || total != 5000 || old != 0 || latest != 1 {
+		t.Fatalf("清理后消息数量错误 %d %d %d %v", total, old, latest, err)
+	}
+}
+
 func TestHistoryPaginatesWithinTheSameSecond(t *testing.T) {
 	s, err := Open(filepath.Join(t.TempDir(), "messages.db"), "http://pagehub")
 	if err != nil {

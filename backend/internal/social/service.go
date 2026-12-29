@@ -350,7 +350,11 @@ func (s *Service) Admin() http.Handler {
 			httpapi.Fail(w, 503, "删除失败")
 			return
 		}
-		count, _ := result.RowsAffected()
+		count, err := result.RowsAffected()
+		if err != nil {
+			httpapi.Fail(w, 503, "无法确认删除结果")
+			return
+		}
 		if count == 0 {
 			httpapi.Fail(w, 404, "弹幕不存在")
 			return
@@ -368,11 +372,12 @@ func (s *Service) Admin() http.Handler {
 		}
 		s.mu.Lock()
 		defer s.mu.Unlock()
-		if _, err := s.db.ExecContext(r.Context(), "UPDATE settings SET enabled=? WHERE id=1", *body.Enabled); err != nil {
+		var enabled bool
+		if err := s.db.QueryRowContext(r.Context(), "UPDATE settings SET enabled=? WHERE id=1 RETURNING enabled", *body.Enabled).Scan(&enabled); err != nil {
 			httpapi.Fail(w, 503, "更新失败")
 			return
 		}
-		s.enabled = *body.Enabled
+		s.enabled = enabled
 		s.broadcast(event{Kind: "settings", Data: body})
 		httpapi.JSON(w, 200, body)
 	})

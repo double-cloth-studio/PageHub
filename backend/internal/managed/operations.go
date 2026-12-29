@@ -71,7 +71,11 @@ func operationInterrupted(pid int, bootID string) bool {
 	}
 	boot, _ := os.ReadFile("/proc/sys/kernel/random/boot_id")
 	process, err := os.FindProcess(pid)
-	return err != nil || process.Signal(syscall.Signal(0)) != nil || bootID != strings.TrimSpace(string(boot))
+	if err != nil {
+		return true
+	}
+	defer process.Release()
+	return process.Signal(syscall.Signal(0)) != nil || bootID != strings.TrimSpace(string(boot))
 }
 
 func (s Service) auditComponents() ([]map[string]any, error) {

@@ -132,14 +132,16 @@ func (m *Manager) executeJob(job Job, file string, p adapters.ExecutionPlan) {
 	payload, _ := json.Marshal(p)
 	var result map[string]string
 	err := m.Runner.Call(ctx, "POST", "/execute", bytes.NewReader(payload), &result)
-	job.State = "succeeded"
-	job.Result = result
-	if result["request_id"] != "" {
-		job.State = "running"
-	}
-	if err != nil {
+	switch {
+	case err != nil:
 		job.State = "error"
 		job.Error = err.Error()
+	case result["state"] == "succeeded" && result["request_id"] == "":
+		job.State, job.Result = "succeeded", result
+	case job.Action == "update-self" && result["state"] == "running" && result["request_id"] != "":
+		job.State, job.Result = "running", result
+	default:
+		job.State, job.Error = "error", "Runner 返回的执行结果无效，请核对实际状态"
 	}
 	job.UpdatedAt = time.Now().UTC()
 	m.saveJob(file, job)
@@ -186,6 +188,10 @@ func (m *Manager) refreshPlatformJob(ctx context.Context, job *Job) {
 	}
 	job.State = state
 	job.Error = result["error"]
+	job.Result["state"] = state
+	if commit := result["commit"]; commit != "" {
+		job.Result["commit"] = commit
+	}
 	job.UpdatedAt = time.Now().UTC()
 	m.saveJob(m.Store.Path("state", "manager", "jobs", job.ID+".json"), *job)
 }

@@ -48,4 +48,8 @@ func TestPlatformJobSurvivesManagerRestart(t *testing.T) {
 	if response.Code != 200 || json.Unmarshal(response.Body.Bytes(), &actual) != nil || actual.State != "succeeded" {
 		t.Fatal("重启后未续读独立平台更新收据", response.Body.String())
 	}
+	persisted, err := m.readJob(file)
+	if err != nil || persisted.Result["state"] != actual.State || persisted.Result["commit"] != strings.Repeat("b", 40) || persisted.Result["request_id"] != "12345" {
+		t.Fatalf("终态与持久化收据不一致 %+v %v", persisted, err)
+	}
 }

@@ -40,6 +40,6 @@ func main() {
 		server := &http.Server{Handler: service.Admin(), ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 10 * time.Second, WriteTimeout: 10 * time.Second}
 		log.Fatal(server.Serve(admin))
 	}()
-	server := &http.Server{Handler: service.Public(), ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 10 * time.Second, IdleTimeout: 60 * time.Second, MaxHeaderBytes: 8192}
+	server := &http.Server{Handler: service.Public(), ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 10 * time.Second, WriteTimeout: 30 * time.Second, IdleTimeout: 60 * time.Second, MaxHeaderBytes: 8192}
 	log.Fatal(server.Serve(public))
 }

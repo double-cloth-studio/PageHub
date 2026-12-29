@@ -1,6 +1,7 @@
 package control
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -8,6 +9,7 @@ import (
 	"net/http"
 	"sync"
 	"time"
+	"unicode/utf8"
 
 	"github.com/double-cloth-studio/PageHub/backend/internal/adapters"
 	"github.com/double-cloth-studio/PageHub/backend/internal/httpapi"
@@ -132,5 +134,14 @@ func (c *RunnerClient) Call(ctx context.Context, method, path string, body io.Re
 	if resp.StatusCode != 200 {
 		return errors.New("Runner 拒绝或执行失败，请检查登记状态、任务锁及本机日志")
 	}
-	return json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(out)
+	const maxResponse = 1 << 20
+	data, err := io.ReadAll(io.LimitReader(resp.Body, maxResponse+1))
+	if err != nil || len(data) > maxResponse || !utf8.Valid(data) {
+		return errors.New("Runner 响应读取失败或超出大小限制")
+	}
+	data = bytes.TrimSpace(data)
+	if len(data) == 0 || (data[0] != '{' && data[0] != '[') || json.Unmarshal(data, out) != nil {
+		return errors.New("Runner 响应格式无效")
+	}
+	return nil
 }

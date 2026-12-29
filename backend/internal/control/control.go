@@ -79,12 +79,22 @@ func (m *Manager) public(origin string) http.Handler {
 		}
 		ctx, cancel := context.WithTimeout(r.Context(), 20*time.Second)
 		defer cancel()
-		status := adapters.Status{ID: id, State: "unknown"}
-		_ = m.Runner.Call(ctx, "GET", "/status/"+id, nil, &status)
+		status := m.status(ctx, id)
 		status.Message = ""
 		httpapi.JSON(w, 200, status)
 	})
 	return mux
+}
+
+func (m *Manager) status(ctx context.Context, id string) adapters.Status {
+	var status adapters.Status
+	if err := m.Runner.Call(ctx, "GET", "/status/"+id, nil, &status); err != nil {
+		return adapters.Status{ID: id, State: "unknown", Message: err.Error()}
+	}
+	if status.ID != id || status.State == "" {
+		return adapters.Status{ID: id, State: "unknown", Message: "Runner 返回的应用状态不匹配"}
+	}
+	return status
 }
 
 func (m *Manager) authorized(w http.ResponseWriter, r *http.Request) bool {
@@ -156,11 +166,7 @@ func (m *Manager) Admin() http.Handler {
 		}
 		ctx, cancel := context.WithTimeout(r.Context(), 20*time.Second)
 		defer cancel()
-		status := adapters.Status{ID: id, State: "unknown"}
-		if err := m.Runner.Call(ctx, "GET", "/status/"+id, nil, &status); err != nil {
-			status.Message = err.Error()
-		}
-		httpapi.JSON(w, 200, status)
+		httpapi.JSON(w, 200, m.status(ctx, id))
 	})
 	mux.HandleFunc("POST /admin/api/apps/{id}/{action}", func(w http.ResponseWriter, r *http.Request) { m.startJob(w, r) })
 	mux.HandleFunc("GET /admin/api/jobs/{id}", func(w http.ResponseWriter, r *http.Request) {

@@ -11,10 +11,57 @@ import (
 	"testing"
 	"time"
 
+	"github.com/double-cloth-studio/PageHub/backend/internal/adapters"
 	"github.com/double-cloth-studio/PageHub/backend/internal/manifests"
 	"github.com/double-cloth-studio/PageHub/backend/internal/presentation"
 	"github.com/double-cloth-studio/PageHub/backend/internal/registry"
 )
+
+func TestRunnerResponseBoundary(t *testing.T) {
+	store := registry.Store{Root: t.TempDir()}
+	app := registry.Record{Manifest: manifests.Manifest{ID: "demo", Visibility: "public"}}
+	if err := store.Save(registry.Registry{SchemaVersion: 1, Apps: []registry.Record{app}}); err != nil {
+		t.Fatal(err)
+	}
+	socket := store.Path("runner.sock")
+	listener, err := net.Listen("unix", socket)
+	if err != nil {
+		t.Fatal(err)
+	}
+	server := &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/status/demo":
+			_, _ = w.Write([]byte(`{"id":"other","state":"healthy","running":"invalid","message":"private"}`))
+		case "/large":
+			_, _ = w.Write([]byte(`{}` + strings.Repeat(" ", 1<<20)))
+		case "/null":
+			_, _ = w.Write([]byte("null"))
+		case "/execute":
+			_, _ = w.Write([]byte("{}"))
+		default:
+			_, _ = w.Write([]byte(`{"state":"succeeded"} {}`))
+		}
+	})}
+	go server.Serve(listener)
+	defer server.Close()
+	m := Manager{Store: store, Runner: RunnerClient{Socket: socket}, active: map[string]bool{"demo": true}}
+	for _, path := range []string{"/large", "/null", "/trailing"} {
+		var result map[string]string
+		if err := m.Runner.Call(t.Context(), "GET", path, nil, &result); err == nil {
+			t.Errorf("未拒绝异常响应 %s", path)
+		}
+	}
+	w := httptest.NewRecorder()
+	m.Public().ServeHTTP(w, httptest.NewRequest("GET", "/_pagehub/api/apps/demo/status", nil))
+	if got := strings.TrimSpace(w.Body.String()); got != `{"id":"demo","state":"unknown","running":false}` {
+		t.Errorf("公开响应保留了无效的部分结果 %s", got)
+	}
+	file := store.Path("job.json")
+	m.executeJob(Job{ID: "job", AppID: "demo", Action: "start"}, file, adapters.ExecutionPlan{ID: "demo", Action: "start"})
+	if job, err := m.readJob(file); err != nil || job.State != "error" || job.Error == "" {
+		t.Errorf("缺少执行结果时任务未报错 %+v %v", job, err)
+	}
+}
 
 func TestCatalogAppLinksOnAdminPort(t *testing.T) {
 	store := registry.Store{Root: t.TempDir()}
