@@ -5,9 +5,11 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/url"
 	"path"
 	"regexp"
+	"strconv"
 	"strings"
 	"unicode/utf8"
 
@@ -63,7 +65,7 @@ var ImagePattern = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9./:_-]*@sha256:[a-f
 var servicePattern = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9_-]{0,62}$`)
 var iconPathPattern = regexp.MustCompile(`^/assets/(?:[a-zA-Z0-9_-]+/)*[a-zA-Z0-9_-]+\.(?:svg|png|webp|ico|jpe?g|avif)$`)
 var relativeFilePattern = regexp.MustCompile(`^[a-zA-Z0-9_./-]+$`)
-var upstreamPattern = regexp.MustCompile(`^https?://[a-zA-Z0-9.\[\]:_-]+$`)
+var originPattern = regexp.MustCompile(`^https?://(?:[a-zA-Z0-9._-]+|\[[a-fA-F0-9:.]+\])(?::[0-9]+)?$`)
 var projectPattern = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{0,62}$`)
 var digestPattern = regexp.MustCompile(`^[a-f0-9]{64}$`)
 var devImagePattern = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9./:_-]+$`)
@@ -102,6 +104,25 @@ func (m Manifest) OwnsContainers() bool {
 
 func ValidProject(name string) bool {
 	return projectPattern.MatchString(name) && name != "pagehub-gateway" && name != "pagehub-portal"
+}
+
+// ValidHTTPOrigin 允许网关上游使用带下划线的容器别名，公开域名另有限制。
+func ValidHTTPOrigin(raw string) bool {
+	if !originPattern.MatchString(raw) {
+		return false
+	}
+	u, err := url.Parse(raw)
+	if err != nil || u.Hostname() == "" {
+		return false
+	}
+	if strings.HasPrefix(u.Host, "[") && (!strings.Contains(u.Hostname(), ":") || net.ParseIP(u.Hostname()) == nil) {
+		return false
+	}
+	if u.Port() == "" {
+		return true
+	}
+	port, err := strconv.ParseUint(u.Port(), 10, 16)
+	return err == nil && port != 0
 }
 
 func (m Manifest) Validate(devImages bool) error {
@@ -143,8 +164,7 @@ func (m Manifest) Validate(devImages bool) error {
 	}
 	switch m.Kind {
 	case "external", "external-compose":
-		u, err := url.Parse(s.Upstream)
-		if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Hostname() == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" || u.Path != "" || !upstreamPattern.MatchString(s.Upstream) {
+		if !ValidHTTPOrigin(s.Upstream) {
 			return errors.New("upstream 必须是网关可达的 HTTP(S) Origin")
 		}
 		if m.Backup.Mode != "external" || m.Startup != "manual" {

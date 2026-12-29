@@ -21,7 +21,7 @@ func BenchmarkConfigValidate(b *testing.B) {
 	if err != nil {
 		b.Fatal(err)
 	}
-	// 固定初始基线的显式 Portal 配置，避免示例精简后改变测试负载。
+	// 显式填写门户派生设置，固定各组校验的字段数量。
 	for key, value := range c.Apps[0].portalSettings() {
 		c.Apps[0].Settings[key] = value
 	}
@@ -85,6 +85,8 @@ func TestRejectInvalidConfiguration(t *testing.T) {
 		"double port":          strings.Replace(base, "https://example.com:63445", "https://example.com:8080:443", 1),
 		"malformed ipv6":       strings.Replace(base, "https://example.com:63445", "https://[a::b::c]", 1),
 		"zero port":            strings.Replace(base, "https://example.com:63445", "https://example.com:00", 1),
+		"oversized port":       strings.Replace(base, "https://example.com:63445", "https://example.com:65536", 1),
+		"container alias":      strings.Replace(base, "https://example.com:63445", "https://web_service", 1),
 		"port collision":       strings.Replace(base, "port: 8091", "port: 8080", 1),
 		"admin exposure":       strings.Replace(base, "bind: 127.0.0.1", "bind: 0.0.0.0", 1),
 		"duplicate id":         strings.Replace(base, "id: whalgebra", "id: travel-diary", 1),

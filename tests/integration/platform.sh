@@ -9,6 +9,9 @@ source scripts/lib/common.sh
 source scripts/lib/release.sh
 if PAGEHUB_ROOT=/// bash scripts/lib/common.sh 2>/dev/null; then die '不应允许安装到文件系统根目录'; fi
 PAGEHUB_PUBLIC_ORIGIN='https://[::1]:8443' check_install_endpoints
+PAGEHUB_PUBLIC_ORIGIN='http://example.org:65535' check_install_endpoints
+if (PAGEHUB_PUBLIC_ORIGIN='https://[a::b::1]' check_install_endpoints) 2>/dev/null; then die '未拒绝无效 IPv6 地址'; fi
+if (PAGEHUB_PUBLIC_ORIGIN='https://example.org:0' check_install_endpoints) 2>/dev/null; then die '未拒绝零端口'; fi
 if (PAGEHUB_ADMIN_PORT="$PAGEHUB_GATEWAY_PORT" check_install_endpoints) 2>/dev/null; then die '未拒绝端口冲突'; fi
 if (PAGEHUB_ADMIN_PORT='70000' check_install_endpoints) 2>/dev/null; then die '未拒绝管理端口越界'; fi
 if (PAGEHUB_PUBLIC_ORIGIN='https://example.org:65536' check_install_endpoints) 2>/dev/null; then die '未拒绝公开入口端口越界'; fi

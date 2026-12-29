@@ -26,14 +26,17 @@ export PAGEHUB_PORTAL_IMAGE="${PAGEHUB_PORTAL_IMAGE:-pagehub-portal:0.1.0}"
 log() { printf '[PageHub] %s\n' "$*"; }
 die() { printf '[PageHub] %s\n' "$*" >&2; exit 1; }
 check_install_endpoints() {
-  local port origin_pattern='^https?://([a-zA-Z0-9.-]+|\[[a-fA-F0-9:.]+\])(:([0-9]{1,5}))?$'
+  local port origin_pattern='^https?://([a-zA-Z0-9.-]+|\[([a-fA-F0-9:.]+)\])(:0*([1-9][0-9]{0,4}))?$'
   for port in "$PAGEHUB_GATEWAY_PORT" "$PAGEHUB_ADMIN_PORT"; do
     [[ "$port" =~ ^[1-9][0-9]{3,4}$ && "$port" -ge 1024 && "$port" -le 65535 ]] || die '网关和管理端口必须为 1024..65535 的十进制整数'
   done
   [[ "$PAGEHUB_GATEWAY_PORT" != "$PAGEHUB_ADMIN_PORT" ]] || die '网关和管理端口不能相同'
   [[ "${PAGEHUB_PUBLIC_ORIGIN:-http://localhost:$PAGEHUB_GATEWAY_PORT}" =~ $origin_pattern ]] || die 'PAGEHUB_PUBLIC_ORIGIN 应为完整 HTTP(S) Origin'
-  port="${BASH_REMATCH[3]:-}"
-  [[ -z "$port" ]] || ((10#$port >= 1 && 10#$port <= 65535)) || die '公开入口端口无效'
+  port="${BASH_REMATCH[4]:-}"
+  if [[ -n "${BASH_REMATCH[2]:-}" ]]; then
+    python3 -c 'import ipaddress, sys; ipaddress.IPv6Address(sys.argv[1])' "${BASH_REMATCH[2]}" 2>/dev/null || die '公开入口 IPv6 地址无效'
+  fi
+  [[ -z "$port" ]] || ((10#$port <= 65535)) || die '公开入口端口无效'
 }
 require_root() { [[ $EUID == 0 ]] || die '请使用 sudo bash 执行此命令'; }
 # 只在平台锁内初始化。临时文件在同一目录，避免中断后留下空配置或半份凭据。

@@ -8,7 +8,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"net"
 	"net/url"
 	"os"
 	"path"
@@ -108,7 +107,6 @@ const StaticRepository = "https://github.com/double-cloth-studio/Whalgebra.git"
 
 var branchPattern = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9._/-]{0,127}$`)
 var rootPattern = regexp.MustCompile(`^/[a-zA-Z0-9/_-]+$`)
-var originPattern = regexp.MustCompile(`^https?://(?:[a-zA-Z0-9.-]+|\[[a-fA-F0-9:.]+\])(?::[0-9]+)?$`)
 
 func Load(file string) (Config, error) {
 	b, err := os.ReadFile(file)
@@ -231,17 +229,8 @@ func (c Config) Validate() error {
 	if !rootPattern.MatchString(p.Root) || path.Clean(p.Root) != p.Root || p.Root == "/" || p.SourceDir != p.Root+"/sources/pagehub" {
 		return errors.New("平台 root 或 source_dir 无效")
 	}
-	u, err := url.Parse(p.PublicOrigin)
-	if err != nil || !originPattern.MatchString(p.PublicOrigin) {
-		return errors.New("public_origin 必须为不含路径和凭据的完整 HTTP(S) Origin")
-	}
-	if strings.HasPrefix(u.Host, "[") && (!strings.Contains(u.Hostname(), ":") || net.ParseIP(u.Hostname()) == nil) {
-		return errors.New("public_origin 的 IPv6 地址无效")
-	}
-	if u.Port() != "" {
-		if port, err := net.LookupPort("tcp", u.Port()); err != nil || port == 0 {
-			return errors.New("public_origin 端口无效")
-		}
+	if strings.Contains(p.PublicOrigin, "_") || !manifests.ValidHTTPOrigin(p.PublicOrigin) {
+		return errors.New("public_origin 必须为完整 HTTP(S) Origin，端口范围为 1..65535，不允许路径和凭据")
 	}
 	for _, endpoint := range []Endpoint{p.Gateway, p.Admin} {
 		if endpoint.Bind != "127.0.0.1" || endpoint.Port < 1024 || endpoint.Port > 65535 {

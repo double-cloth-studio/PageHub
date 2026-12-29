@@ -1,6 +1,7 @@
 package manifests
 
 import (
+	"os"
 	"strings"
 	"testing"
 )
@@ -39,6 +40,38 @@ func TestManifestValidation(t *testing.T) {
 				t.Fatal("应拒绝非法清单")
 			}
 		})
+	}
+}
+
+func TestAppExamples(t *testing.T) {
+	for _, dir := range []string{"_template", "examples/static-site", "examples/image-web", "examples/compose-web"} {
+		data, err := os.ReadFile("../../../apps/" + dir + "/app.yaml")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err = Decode(data, false); err != nil {
+			t.Errorf("%s 清单校验失败: %v", dir, err)
+		}
+	}
+}
+
+func TestExternalUpstream(t *testing.T) {
+	m, err := Decode([]byte(valid), false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	m.Kind, m.Startup, m.Backup.Mode = "external", "manual", "external"
+	for _, origin := range []string{"http://web_service:1", "https://[::1]:65535", "https://app.example.org"} {
+		m.Source = Source{Upstream: origin}
+		if err := m.Validate(false); err != nil {
+			t.Errorf("合法上游 %q 被拒绝: %v", origin, err)
+		}
+	}
+	for _, origin := range []string{"http://web:", "http://web:0", "http://web:65536", "http://web:80:80", "http://[a::b::1]", "http://::1", "http://web/path", "http://user@web"} {
+		m.Source = Source{Upstream: origin}
+		if err := m.Validate(false); err == nil {
+			t.Errorf("无效上游 %q 被接受", origin)
+		}
 	}
 }
 
