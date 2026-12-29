@@ -51,6 +51,20 @@
   border: 1px solid var(--control);
   color: var(--fg);
 }
+.example-controls {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  margin: 0 8px 0 auto;
+}
+@media (max-width: 560px) {
+  .example-controls span {
+    display: none;
+  }
+  .example-controls .button {
+    padding-inline: 12px;
+  }
+}
 .home-stage {
   position: absolute;
   inset: var(--header) 0 var(--foot);

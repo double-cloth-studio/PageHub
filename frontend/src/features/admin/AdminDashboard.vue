@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, ref, watch } from "vue";
-import { request, runAction, sessionExpired, waitForJob } from "../../api/client";
+import { isExample, request, runAction, sessionExpired, waitForJob } from "../../api/client";
 import {
   actionLabels,
   kindLabels,
@@ -45,6 +45,7 @@ const sections = [
 ] as const;
 type Section = (typeof sections)[number]["title"];
 const section = ref<Section>("应用管理");
+const exitLabel = isExample ? "返回门户" : "退出登录";
 const workspace = ref<HTMLElement>();
 const content = ref<HTMLElement>();
 const editor = ref<InstanceType<typeof ProjectManager>>();
@@ -196,9 +197,12 @@ onBeforeUnmount(() => {
 <template>
   <div class="admin-dashboard">
     <nav aria-label="管理导航">
-      <a href="/" class="admin-brand" target="_blank" rel="noopener" aria-label="打开 PageHub 首页"
-        ><Brand
-      /></a>
+      <a v-if="isExample" href="./" class="admin-brand" aria-label="返回门户" @click.prevent="logout">
+        <Brand />
+      </a>
+      <a v-else href="/" class="admin-brand" target="_blank" rel="noopener" aria-label="打开 PageHub 首页">
+        <Brand />
+      </a>
       <button
         v-for="item in sections"
         :key="item.title"
@@ -214,12 +218,13 @@ onBeforeUnmount(() => {
         </select>
         <Icon name="down" :size="18" />
       </div>
-      <button class="logout" aria-label="退出登录" title="退出登录" @click="logout">
-        <Icon name="logout" :size="18" /><span>退出登录</span>
+      <button class="logout" :aria-label="exitLabel" :title="exitLabel" @click="logout">
+        <Icon :name="isExample ? 'back' : 'logout'" :size="18" /><span>{{ exitLabel }}</span>
       </button>
     </nav>
     <main ref="workspace" class="workspace">
       <div class="admin-inner">
+        <p v-if="isExample" class="muted">管理演示 · 操作只在当前标签页生效，刷新即可还原。</p>
         <header class="admin-heading">
           <h1>{{ section }}</h1>
           <button

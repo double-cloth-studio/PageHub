@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref } from "vue";
 import Modal from "../../ui/Modal.vue";
-import { request, sessionExpired } from "../../api/client";
+import { isExample, request, sessionExpired } from "../../api/client";
 import {
   actionLabels,
   type AppEntry,
@@ -37,9 +37,9 @@ const target = computed(() => {
 const updating = props.action === "update" || props.action === "update-self";
 const loading = ref(updating);
 const error = ref("");
-const password = ref("");
+const password = ref(isExample ? "example" : "");
 const confirmation = ref("");
-const backup = ref("");
+const backup = ref(isExample && props.action === "restore" ? "diary-example" : "");
 const controller = new AbortController();
 const ready = computed(
   () =>
@@ -155,7 +155,8 @@ onBeforeUnmount(() => {
           autocomplete="off"
           spellcheck="false"
       /></label>
-      <label
+      <p v-if="isExample" class="muted">本次操作仅作演示，不会连接服务器。</p>
+      <label v-else
         >重新输入管理员密码<input v-model="password" type="password" required autocomplete="off"
       /></label>
       <button

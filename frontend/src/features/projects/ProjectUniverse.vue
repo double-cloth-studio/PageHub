@@ -26,6 +26,7 @@ const props = defineProps<{
   }[];
 }>();
 const emit = defineEmits<{ close: []; ready: []; retry: []; prepare: [count: number] }>();
+const homeUrl = import.meta.env.BASE_URL;
 const root = ref<HTMLElement>();
 const plane = ref<HTMLElement>();
 const query = ref("");
@@ -360,7 +361,7 @@ onBeforeUnmount(() => {
 <template>
   <main ref="root" class="project-universe" aria-label="项目空间" tabindex="-1">
     <header class="universe-header">
-      <a class="project-brand" href="/" aria-label="PageHub 首页" @click.prevent="emit('close')"
+      <a class="project-brand" :href="homeUrl" aria-label="PageHub 首页" @click.prevent="emit('close')"
         ><Brand
       /></a>
       <button class="text-button back-button" aria-label="返回首页" @click="emit('close')">

@@ -15,12 +15,12 @@ import SnakeWorld from "./features/snake/SnakeWorld.vue";
 import ProjectUniverse from "./features/projects/ProjectUniverse.vue";
 import type { Message } from "./features/social/messages";
 import Icon from "./ui/Icon.vue";
-import { defaultPresentation, type Presentation } from "./models/presentation";
+import { assetUrl, defaultPresentation, type Presentation } from "./models/presentation";
 import Brand from "./ui/Brand.vue";
 import Modal from "./ui/Modal.vue";
 import "./ui/portal.css";
 import type { Direction } from "./features/snake/engine";
-import { loadCatalog, refreshStatuses, request, sessionExpired } from "./api/client";
+import { isExample, loadCatalog, refreshStatuses, request, sessionExpired } from "./api/client";
 import type { AppEntry } from "./models/app";
 
 const AdminDashboard = defineAsyncComponent(() => import("./features/admin/AdminDashboard.vue"));
@@ -85,10 +85,11 @@ let transition: gsap.core.Timeline | undefined;
 let clicks: number[] = [];
 let returning = false;
 const reducedMotion = matchMedia("(prefers-reduced-motion: reduce)");
-const adminMode = /^\/admin\/?$/.test(window.location.pathname);
+const homeUrl = import.meta.env.BASE_URL;
 const apps = ref<AppEntry[]>([]);
 const tokenInput = ref("");
 const token = ref("");
+const adminMode = computed(() => isExample ? !!token.value : /^\/admin\/?$/.test(location.pathname));
 const loading = ref(false);
 const notice = ref("");
 const error = ref("");
@@ -103,7 +104,7 @@ const authOpen = computed(() => mode.value === "ADMIN_AUTH_ENTRY");
 watch(
   authOpen,
   (open) => {
-    if (open && adminMode) credentialField.value?.focus();
+    if (open && adminMode.value) credentialField.value?.focus();
   },
   { flush: "post" },
 );
@@ -117,7 +118,7 @@ function updateMotion() {
 
 let probes: AbortController | undefined;
 async function refresh(force = false) {
-  if (disposed || (adminMode && !token.value) || (loading.value && !force)) return;
+  if (disposed || (adminMode.value && !token.value) || (loading.value && !force)) return;
   probes?.abort();
   probes = new AbortController();
   const { signal } = probes;
@@ -152,7 +153,7 @@ async function refresh(force = false) {
 }
 
 async function login() {
-  const credential = tokenInput.value.trim();
+  const credential = isExample ? "example" : tokenInput.value.trim();
   if (!credential || loginBusy.value) return;
   error.value = "";
   notice.value = "";
@@ -175,6 +176,7 @@ async function login() {
     settings.value = profile;
     token.value = auth;
     tokenInput.value = "";
+    panel.value = "";
     mode.value = "ADMIN_PROJECTS";
     void refresh(true);
   } catch (cause) {
@@ -211,7 +213,11 @@ async function logout(message = "") {
   panel.value = "";
   busy.value = {};
   loading.value = false;
-  mode.value = "ADMIN_AUTH_ENTRY";
+  mode.value = isExample ? "HOME_AUTO" : "ADMIN_AUTH_ENTRY";
+  if (isExample) {
+    void loadPresentation();
+    void refresh(true);
+  }
   if (!previous.startsWith("session:") || message) return;
   loginBusy.value = true;
   try {
@@ -237,7 +243,8 @@ async function loadPresentation() {
 }
 function fallbackAvatar(event: Event) {
   const image = event.target as HTMLImageElement;
-  if (image.getAttribute("src") !== "/assets/avatar.webp") image.src = "/assets/avatar.webp";
+  const fallback = assetUrl(defaultPresentation.profile.avatarPath);
+  if (image.getAttribute("src") !== fallback) image.src = fallback;
 }
 
 function avatarClick() {
@@ -248,11 +255,12 @@ function avatarClick() {
     clicks = [];
     transition?.kill();
     panel.value = "";
-    mode.value = "ADMIN_AUTH_ENTRY";
+    if (isExample) void login();
+    else mode.value = "ADMIN_AUTH_ENTRY";
   }
 }
 function openProjects(fromHistory = false) {
-  if (mode.value !== "HOME_AUTO" || adminMode) return;
+  if (mode.value !== "HOME_AUTO" || adminMode.value) return;
   panel.value = "";
   mode.value = "TRANSITION_TO_PROJECTS";
   if (!fromHistory) history.pushState({ pagehub: "projects" }, "", "#projects");
@@ -266,7 +274,7 @@ function openProjects(fromHistory = false) {
   });
 }
 function navigateHome(event: MouseEvent) {
-  if (adminMode || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
+  if (adminMode.value || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
   event.preventDefault();
   if (mode.value === "HOME_AUTO") panel.value = "";
   else void home();
@@ -336,7 +344,7 @@ function checkDesktop() {
   if (!desktop.value && mode.value === "GAME_RUNNING") world.value?.pause();
 }
 function keyboard(event: KeyboardEvent) {
-  if (adminMode || event.defaultPrevented) return;
+  if (adminMode.value || event.defaultPrevented) return;
   if (
     event.isComposing ||
     event.ctrlKey ||
@@ -468,9 +476,9 @@ onMounted(() => {
   window.addEventListener("resize", resize);
   window.addEventListener("popstate", popstate);
   document.addEventListener("visibilitychange", visibility);
-  if (adminMode) mode.value = "ADMIN_AUTH_ENTRY";
+  if (adminMode.value) mode.value = "ADMIN_AUTH_ENTRY";
   if (location.hash === "#projects") history.replaceState(null, "", location.pathname);
-  if (!adminMode) {
+  if (!adminMode.value) {
     void loadPresentation();
     void refresh();
   }
@@ -506,7 +514,13 @@ onBeforeUnmount(() => {
       />
       <div ref="flights" class="danmaku-layer" aria-hidden="true"></div>
       <header v-if="!isGame && !inProjects" class="site-header">
-        <a href="/" aria-label="PageHub 首页" @click="navigateHome"><Brand /></a>
+        <a :href="homeUrl" aria-label="PageHub 首页" @click="navigateHome"><Brand /></a>
+        <div v-if="isExample" class="example-controls">
+          <span class="muted">演示数据 · 刷新还原</span>
+          <button class="button" :disabled="loginBusy" @click="login">
+            <Icon name="settings" :size="16" />管理演示
+          </button>
+        </div>
         <button
           class="icon-button motion-toggle"
           :aria-label="paused ? '播放棋盘动画' : '暂停棋盘动画'"
@@ -525,7 +539,7 @@ onBeforeUnmount(() => {
           <div class="hero-group avatar-group">
             <button class="avatar-button" aria-label="工作室头像" @click="avatarClick">
               <img
-                :src="settings.profile.avatarPath"
+                :src="assetUrl(settings.profile.avatarPath)"
                 width="108"
                 height="108"
                 :alt="`${settings.profile.name} 的头像`"
@@ -611,7 +625,7 @@ onBeforeUnmount(() => {
     </template>
     <main v-else-if="authOpen" class="login-stage">
       <section class="auth-panel">
-        <a href="/" aria-label="PageHub 首页"><Brand /></a>
+        <a :href="homeUrl" aria-label="PageHub 首页"><Brand /></a>
         <h1>管理员登录</h1>
         <p>通过本机入口连接，凭据仅用于当前页面。</p>
         <form autocomplete="off" @submit.prevent="login">

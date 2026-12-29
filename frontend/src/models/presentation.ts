@@ -1,3 +1,8 @@
+// 配置中的路径始终相对站点根目录，渲染时才换算为 Pages 所在的子目录。
+export function assetUrl(path: string) {
+  return path.startsWith("/assets/") ? import.meta.env.BASE_URL + path.slice(1) : path;
+}
+
 export interface DisplayProject {
   id: string;
   appId: string;

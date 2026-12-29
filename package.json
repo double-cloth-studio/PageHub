@@ -1,0 +1,8 @@
+{
+  "name": "pagehub",
+  "private": true,
+  "scripts": {
+    "example": "node frontend/dev/example.mjs",
+    "example:build": "node frontend/dev/example.mjs --build"
+  }
+}

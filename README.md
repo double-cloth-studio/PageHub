@@ -2,6 +2,18 @@
 
 PageHub 把单台 Linux 主机上的静态站点、容器和已有服务放到同一个域名下。访客可以搜索项目、查看状态和收发弹幕。管理员通过 SSH 转发进入本机控制台，或在服务器上用 `pagehub` 管理版本、备份和恢复。
 
+## 体验示例
+
+**[打开在线示例](https://double-cloth-studio.github.io/PageHub/)**，也可以使用 Node.js 22.16+ 在仓库根目录启动同一份示例。
+
+```bash
+npm run example
+```
+
+首次运行会自动安装前端依赖。打开终端显示的地址，默认是 [127.0.0.1:15175](http://127.0.0.1:15175/)。无需 Go、Docker、服务器配置或管理密码。
+
+试试在「查看项目」里搜索日记，再进入右上角的「管理演示」，启动「随手记」。在「任务与审计」里查看结果，返回门户就能看到服务状态变化。也可以修改首页资料、调整项目排序或发送和管理弹幕。10 个项目的状态和运维操作均为模拟，改动只在当前标签页生效，刷新即可还原。
+
 ## 系统架构
 
 ```mermaid
@@ -43,7 +55,7 @@ flowchart TB
 
 | 目的 | 开始方式 |
 | --- | --- |
-| 只体验界面 | 在仓库根目录执行 `npm --prefix frontend ci` 和 `npm --prefix frontend run dev:ui`，打开终端显示的地址 |
+| 体验门户和管理端 | [在线示例](https://double-cloth-studio.github.io/PageHub/) 或 `npm run example`，也可[构建静态示例](docs/DEVELOPMENT.md#静态示例与-github-pages) |
 | 用 Git 托管 Travel Diary 或 Whalgebra | 按下面的步骤安装，先了解[计划、审批与更新](docs/UNIFIED_DEPLOYMENT.md) |
 | 只安装平台，后续接入应用 | 见[部署与平台升级](docs/DEPLOYMENT.md)、[应用包导入](docs/APP_ADAPTER.md)和[外部服务](docs/EXTERNAL_APPS.md) |
 | 使用离线发布包 | 按[离线部署](docs/OFFLINE_DEPLOYMENT.md)核验包与镜像，目标机需预装运行依赖 |

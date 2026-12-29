@@ -8,7 +8,7 @@ copy_release_source() {
     .dockerignore apps backend config/policies config/schema
     config/apps.yaml.example config/pagehub.yaml.example docs frontend infrastructure scripts tests
   )
-  for name in AGENTS.md DESIGN.md CLAUDE.md .github .gitattributes .gitignore; do
+  for name in AGENTS.md DESIGN.md CLAUDE.md .github .gitattributes .gitignore package.json; do
     if [[ -e "$PAGEHUB_SOURCE/$name" ]]; then entries+=("$name"); fi
   done
   tar -C "$PAGEHUB_SOURCE" --exclude=.git --exclude=node_modules --exclude=frontend/dist \

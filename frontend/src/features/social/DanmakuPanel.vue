@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
-import { ApiError, request, sessionExpired } from "../../api/client";
+import { ApiError, isExample, request, sessionExpired } from "../../api/client";
 import Modal from "../../ui/Modal.vue";
 import Icon from "../../ui/Icon.vue";
 import { insertMessage, mergeHistory, type Message } from "./messages";
@@ -216,8 +216,13 @@ function connect() {
   };
 }
 onMounted(() => {
-  initialLoad = setTimeout(load, 1500);
-  connect();
+  if (isExample) {
+    // 示例中只有当前标签页能修改消息，发送和管理操作的响应已包含全部更新。
+    void load();
+  } else {
+    initialLoad = setTimeout(load, 1500);
+    connect();
+  }
   clock = setInterval(() => {
     if (cooldown.value > 0) cooldown.value--;
     replay++;

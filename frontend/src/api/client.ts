@@ -1,5 +1,7 @@
 import type { Action, AppEntry, AppState, Job } from "../models/app";
 
+export const isExample = import.meta.env?.MODE === "example";
+
 export class ApiError extends Error {
   constructor(
     message: string,
@@ -24,7 +26,8 @@ export async function request<T>(
   const timeout = AbortSignal.timeout(25_000);
   const lifetime = signal ? AbortSignal.any([signal, timeout]) : timeout;
   lifetime.throwIfAborted();
-  const response = await fetch(path, {
+  const send = isExample ? (await import("../../dev/example-api")).exampleRequest : fetch;
+  const response = await send(path, {
     method,
     signal: lifetime,
     headers: {

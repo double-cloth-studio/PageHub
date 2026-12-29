@@ -1,0 +1,113 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { mkdtemp, readFile, readdir, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { build, createServer } from "vite";
+
+test("静态示例在标签页内完成管理、展示和弹幕操作，刷新后恢复初始数据", async (t) => {
+  const vite = await createServer({
+    mode: "example",
+    server: { middlewareMode: true, hmr: false, ws: false, watch: null },
+    optimizeDeps: { noDiscovery: true },
+  });
+  t.after(() => vite.close());
+  assert.equal(vite.config.server.proxy, undefined);
+  const fetch = t.mock.method(globalThis, "fetch", async () => assert.fail("不应发送真实请求"));
+  const { request, loadCatalog, runAction, refreshStatuses } =
+    await vite.ssrLoadModule("/src/api/client.ts");
+  const signal = new AbortController().signal;
+  const { entries: apps } = await loadCatalog("", signal);
+  assert.equal(apps.length, 10);
+  for (const app of apps) {
+    assert.equal(app.publicUrl, "?project=" + app.id);
+    for (const key of ["managed", "commit", "driver", "image"]) assert.ok(!(key in app));
+  }
+  await assert.rejects(request("/admin/api/apps"), { status: 401 });
+  const { csrf } = await request("/admin/api/session", "", "POST", signal, { password: "example" });
+  const auth = "session:" + csrf;
+  const { entries } = await loadCatalog(auth, signal);
+  const diary = entries.find((app) => app.id === "travel-diary");
+  assert.equal(diary.driver, "managed-compose");
+  const plan = await request("/admin/api/apps/travel-diary/plan", auth);
+  const approval = { confirm_id: diary.id, password: "example" };
+  await assert.rejects(runAction(diary.id, "update", auth, approval), { status: 400 });
+  await runAction(diary.id, "update", auth, { ...approval, approved_plan_sha256: plan.sha256 });
+  const version = async () =>
+    (await loadCatalog(auth, signal)).entries.find((app) => app.id === diary.id).commit;
+  assert.equal(await version(), plan.changes[0].target_commit);
+  await runAction(diary.id, "rollback", auth, approval);
+  assert.equal(await version(), diary.commit);
+  const notes = apps.find((app) => app.id === "notes");
+  await refreshStatuses([notes], "", signal);
+  assert.equal(notes.state, "stopped");
+  const job = await runAction("notes", "start", auth);
+  assert.equal(job.state, "queued");
+  assert.equal((await request("/admin/api/jobs/" + job.id, auth)).state, "succeeded");
+  await refreshStatuses([notes], "", signal);
+  assert.equal(notes.state, "healthy");
+
+  const draft = await request("/admin/api/portal", auth);
+  draft.profile.name = "另一间工作室";
+  draft.projects[0].displayEnabled = false;
+  const save = () => request("/admin/api/portal", auth, "PUT", signal, draft);
+  assert.equal((await save()).revision, 2);
+  await assert.rejects(save(), { status: 409 });
+  const visible = await request("/_pagehub/api/portal");
+  assert.equal(visible.profile.name, draft.profile.name);
+  assert.equal(visible.projects.length, 9);
+
+  const send = () =>
+    request("/_pagehub/social/messages", "", "POST", signal, { content: "本页留言" });
+  const sent = await send();
+  await assert.rejects(send(), { status: 429, retryAfter: 15 });
+  await request("/admin/api/social/messages/" + sent.id + "/delete", auth, "POST");
+  await request("/admin/api/social/settings", auth, "PUT", signal, { enabled: false });
+  await assert.rejects(send(), { status: 403 });
+  assert.ok(
+    !(await request("/_pagehub/social/messages")).messages.some((item) => item.id === sent.id),
+  );
+  const audit = await request("/admin/api/audit", auth);
+  assert.ok(audit.some((item) => item.id === job.id));
+  assert.ok(audit.some((item) => item.action === "portal.update"));
+  assert.ok(audit.some((item) => item.action === "social.manage"));
+  await runAction(diary.id, "uninstall", auth, approval);
+  assert.ok(!(await loadCatalog("", signal)).entries.some((app) => app.id === diary.id));
+  const updated = await request("/admin/api/portal", auth);
+  assert.ok(!updated.projects.some((item) => item.appId === diary.id));
+
+  const { createDemoApi } = await vite.ssrLoadModule("/dev/demo-api.ts");
+  const fresh = createDemoApi({ example: true });
+  const read = async (path) => (await fresh(path)).json();
+  assert.equal((await read("/_pagehub/api/portal")).revision, 1);
+  assert.equal((await read("/_pagehub/social/messages")).enabled, true);
+  assert.equal((await read("/_pagehub/api/apps/notes/status")).state, "stopped");
+  assert.equal((await read("/_pagehub/api/apps")).length, 10);
+  assert.equal(fetch.mock.callCount(), 0);
+});
+
+test("示例支持任意静态子路径，正式构建不包含演示模块", async (t) => {
+  const root = await mkdtemp(join(tmpdir(), "pagehub-example-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  for (const mode of ["production", "example"]) {
+    const outDir = join(root, mode);
+    const result = await build({ mode, logLevel: "error", build: { outDir, emptyOutDir: true } });
+    const modules = result.output
+      .filter((chunk) => chunk.type === "chunk")
+      .flatMap((chunk) => chunk.moduleIds);
+    assert.equal(
+      modules.some((id) => id.endsWith("/dev/demo-api.ts")),
+      mode === "example",
+    );
+    if (mode === "production") continue;
+    const html = await readFile(join(outDir, "index.html"), "utf8");
+    assert.doesNotMatch(html, /(?:src|href)="\//);
+    assert.match(html, /src="\.\/assets\//);
+    const files = await readdir(outDir, { recursive: true });
+    for (const file of files) {
+      assert.match(file.replaceAll("\\", "/"), /^(?:index\.html|favicon\.svg|assets(?:\/.*)?)$/);
+      if (file.endsWith(".css"))
+        assert.doesNotMatch(await readFile(join(outDir, file), "utf8"), /url\(["']?\//);
+    }
+  }
+});

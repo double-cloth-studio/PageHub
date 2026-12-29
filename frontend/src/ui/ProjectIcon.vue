@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, ref } from "vue";
+import { assetUrl } from "../models/presentation";
 const props = defineProps<{ src?: string; name: string; id?: string }>();
 const failed = ref("");
 const kind = computed(() => {
@@ -32,7 +33,7 @@ const tint = computed(() => {
     v-if="src && failed !== src"
     class="project-icon"
     :key="src"
-    :src="src"
+    :src="assetUrl(src)"
     alt=""
     width="40"
     height="40"

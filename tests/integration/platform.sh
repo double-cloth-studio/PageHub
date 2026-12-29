@@ -40,7 +40,8 @@ for path in pagehub.yaml .env frontend/.env.local config/apps.yaml config/pagehu
   [[ ! -e "$work/unpacked/$path" ]] || die "源码包泄露本机文件 $path"
 done
 for path in .env.example apps/_template/.env.example apps/examples/static-site/dist/index.html \
-  scripts/lib/release.sh scripts/go-version.sh install.sh source-version.json backend/go.mod; do
+  scripts/lib/release.sh scripts/go-version.sh install.sh source-version.json backend/go.mod \
+  package.json frontend/dev/example.mjs; do
   [[ -f "$work/unpacked/$path" ]] || die "源码包缺少 $path"
 done
 version="$(bash "$work/unpacked/scripts/go-version.sh")"

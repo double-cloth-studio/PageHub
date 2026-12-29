@@ -30,6 +30,8 @@ Dock 在刷新、静态清单或读取失败时单独说明数据状态。已确
 
 ## 本地预览
 
+使用 `npm run example` 或[访问在线示例](https://double-cloth-studio.github.io/PageHub/)可体验十个项目。首页右上角的「管理演示」直接进入模拟管理端，点击「返回门户」或管理端标志即可在当前标签页查看修改。维护操作仍需核对应用 ID，无需输入密码。示例自带的图片路径为 `/assets/avatar.webp`、`/assets/projects/travel-diary.svg` 和 `/assets/projects/whalgebra.ico`。刷新恢复初始数据。
+
 按[开发指南](DEVELOPMENT.md)运行 `dev:ui` 使用八个演示项目，或用 `dev` 连接测试服务器。默认资料采用 Double Cloth、Build. Explore. Create. 与原始本地头像。英文姓名使用 [Fraunces](https://github.com/google/fonts/tree/main/ofl/fraunces) 的拉丁字形，其他英文保留 Barlow。中文界面使用 [Noto Sans SC](https://github.com/google/fonts/tree/main/ofl/notosanssc) 的界面文案子集，新增文案或自定义内容缺字时由系统中文字体补足。字体和对应 OFL 许可证都位于 `frontend/public/assets/fonts/`，页面运行时无需访问外部字体或图片服务。
 
 ## 管理与展示配置

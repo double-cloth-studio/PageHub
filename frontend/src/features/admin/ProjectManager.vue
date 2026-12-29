@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, toRaw } from "vue";
 import type { AppEntry } from "../../models/app";
-import type { DisplayProject, Presentation } from "../../models/presentation";
+import { assetUrl, type DisplayProject, type Presentation } from "../../models/presentation";
 import { ApiError, request, sessionExpired } from "../../api/client";
 import ProjectIcon from "../../ui/ProjectIcon.vue";
 import Icon from "../../ui/Icon.vue";
@@ -160,7 +160,7 @@ onBeforeUnmount(() => {
       <div class="profile-fields">
         <img
           v-if="preview(draft.profile.avatarPath) && draft.profile.avatarPath !== failedAvatar"
-          :src="preview(draft.profile.avatarPath)"
+          :src="assetUrl(draft.profile.avatarPath)"
           alt="头像预览"
           width="88"
           height="88"

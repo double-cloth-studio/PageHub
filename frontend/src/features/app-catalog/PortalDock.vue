@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed } from "vue";
+import { isExample } from "../../api/client";
 import type { AppEntry } from "../../models/app";
 import type { Message } from "../social/messages";
 import Modal from "../../ui/Modal.vue";
@@ -34,7 +35,7 @@ const summary = computed(() =>
   >
     <header class="panel-heading">
       <div>
-        <h2>服务状态</h2>
+        <h2>{{ isExample ? "服务状态 · 演示" : "服务状态" }}</h2>
         <p role="status">
           {{ summary.label }}<span v-if="summary.count"> · {{ summary.count }} 正常</span
           ><span v-if="lastUpdated && !loading && !catalogError">
