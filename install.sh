@@ -12,6 +12,7 @@ while [[ $# -gt 0 ]]; do
     *) die '用法: install.sh [-c pagehub.yaml] [--approved-plan <摘要>] [--adopt]' ;;
   esac
 done
+if [[ -z "$config_file" && ${#apply_options[@]} -gt 0 ]]; then die '--approved-plan 和 --adopt 需要 --config'; fi
 if [[ -f "$PAGEHUB_SOURCE/offline.env" ]]; then
   set -a
   source "$PAGEHUB_SOURCE/offline.env"
@@ -50,7 +51,13 @@ if [[ -f "$PAGEHUB_ROOT/state/install-state.json" ]]; then
     runner desired apply -c "$config_file" "${apply_options[@]}"
     flock 9
     if ! grep -q '^PAGEHUB_CONFIG_FILE=' "$PAGEHUB_ROOT/config/pagehub.env"; then
-      printf 'PAGEHUB_CONFIG_FILE=/etc/pagehub/pagehub.yaml\n' >> "$PAGEHUB_ROOT/config/pagehub.env"
+      (
+        pending="$(mktemp "$PAGEHUB_ROOT/config/pagehub.env.pending-XXXXXXXX")"
+        trap 'rm -f -- "$pending"' EXIT
+        cat "$PAGEHUB_ROOT/config/pagehub.env" > "$pending"
+        printf '\nPAGEHUB_CONFIG_FILE=/etc/pagehub/pagehub.yaml\n' >> "$pending"
+        mv -fT -- "$pending" "$PAGEHUB_ROOT/config/pagehub.env"
+      )
       systemctl restart pagehub-runner.service
     fi
   fi
@@ -66,7 +73,7 @@ bash "$PAGEHUB_ROOT/current/scripts/start-services.sh"
 bash "$PAGEHUB_ROOT/current/scripts/import-bundled-apps.sh"
 bash "$PAGEHUB_ROOT/current/scripts/healthcheck.sh"
 date -u +%FT%TZ > "$PAGEHUB_ROOT/current/.pagehub-verified"
-printf '{"version":"%s","installed_at":"%s","root":"%s"}\n' "$(cat "$PAGEHUB_ROOT/current/VERSION")" "$(date -u +%FT%TZ)" "$PAGEHUB_ROOT" > "$PAGEHUB_ROOT/state/install-state.json.pending"
+printf '{"version":"%s","installed_at":"%s","root":"%s"}\n' "$(tr -d '\r\n' < "$PAGEHUB_ROOT/current/VERSION")" "$(date -u +%FT%TZ)" "$PAGEHUB_ROOT" > "$PAGEHUB_ROOT/state/install-state.json.pending"
 mv -f "$PAGEHUB_ROOT/state/install-state.json.pending" "$PAGEHUB_ROOT/state/install-state.json"
 rm -f -- "$PAGEHUB_ROOT/state/uninstalled.json"
 flock -u 9

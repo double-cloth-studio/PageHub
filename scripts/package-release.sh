@@ -2,14 +2,20 @@
 source "$(dirname -- "${BASH_SOURCE[0]}")/lib/common.sh"
 source "$(dirname -- "${BASH_SOURCE[0]}")/lib/release.sh"
 mode="${1:-source}"
-[[ "$mode" == source || "$mode" == offline ]] || die '用法: package-release.sh [source|offline]'
+[[ $# -le 1 && ( "$mode" == source || "$mode" == offline ) ]] || die '用法: package-release.sh [source|offline]'
 version="$(tr -d '\r\n' < "$PAGEHUB_SOURCE/VERSION")"
 [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || die 'VERSION 格式无效'
-arch="$(uname -m)"; [[ "$arch" != x86_64 ]] || arch=amd64; [[ "$arch" != aarch64 ]] || arch=arm64
+case "$(uname -m)" in
+  x86_64) arch=amd64 ;;
+  aarch64) arch=arm64 ;;
+  *) die '发布包仅支持 amd64 和 arm64' ;;
+esac
 output="$PAGEHUB_SOURCE/dist"
 mkdir -p "$output"
-stage="$(mktemp -d)"
-trap 'rm -rf -- "$stage"' EXIT
+work="$(mktemp -d "$output/.package-XXXXXXXX")"
+trap 'rm -rf -- "$work"' EXIT
+stage="$work/source"
+mkdir "$stage"
 copy_release_source "$stage"
 if [[ "$mode" == offline ]]; then
   if [[ -f "$PAGEHUB_SOURCE/runtime.env" ]]; then source "$PAGEHUB_SOURCE/runtime.env"; fi
@@ -27,7 +33,9 @@ if [[ "$mode" == offline ]]; then
   printf 'PAGEHUB_OFFLINE=true\nPAGEHUB_CADDY_IMAGE=%s\nPAGEHUB_PORTAL_IMAGE=%s\n' "$caddy_id" "$portal_id" > "$stage/offline.env"
   (cd "$stage" && find . -type f ! -name SHA256SUMS -print0 | sort -z | xargs -0 sha256sum > SHA256SUMS)
 fi
-archive="$output/pagehub-$version-$mode-$arch.tar.gz"
-tar -C "$stage" -czf "$archive" .
-(cd "$output" && sha256sum "$(basename "$archive")" > "$(basename "$archive").sha256")
-log "$archive"
+archive="pagehub-$version-$mode-$arch.tar.gz"
+tar -C "$stage" -czf "$work/$archive" .
+(cd "$work" && sha256sum "$archive" > "$archive.sha256")
+mv -fT -- "$work/$archive" "$output/$archive"
+mv -fT -- "$work/$archive.sha256" "$output/$archive.sha256"
+log "$output/$archive"

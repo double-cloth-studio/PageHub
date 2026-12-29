@@ -146,6 +146,9 @@ func run() error {
 		if err = f.Parse(args[1:]); err != nil {
 			return err
 		}
+		if f.NArg() != 0 || (*force && *check) {
+			return errors.New("恢复参数无效，检查与强制恢复不能混用")
+		}
 		return service.Recover(ctx, *force, *check)
 	case "add-app", "update", "adopt-app":
 		update := args[0] == "update"
@@ -170,6 +173,9 @@ func run() error {
 		expectedID := f.String("expected-id", "", "")
 		if err = f.Parse(args[offset+1:]); err != nil {
 			return err
+		}
+		if f.NArg() != 0 {
+			return errors.New("应用包路径后有多余参数")
 		}
 		imp := importer.Importer{Store: store, Adapter: adapter, Gateway: g}
 		if args[0] == "adopt-app" && *project == "" {
@@ -240,6 +246,9 @@ func run() error {
 		receipt := f.String("maintenance-receipt", "", "")
 		if err = f.Parse(args[2:]); err != nil {
 			return err
+		}
+		if f.NArg() != 0 {
+			return errors.New("回滚目标后有多余参数")
 		}
 		return service.Rollback(ctx, args[1], *receipt)
 	case "remove-app":

@@ -13,7 +13,7 @@ case "$command" in
   plan|apply|uninstall) runner desired "$command" "$@" ;;
   start|stop|restart) runner app "$command" "$@" ;;
   admin)
-    [[ "${1:-}" == set-password ]] || die '用法: pagehub.sh admin set-password'
+    [[ $# == 1 && "$1" == set-password ]] || die '用法: pagehub.sh admin set-password'
     read -r -s -p '设置管理员密码（至少 12 字节）: ' password; printf '\n'
     read -r -s -p '再次输入密码: ' repeated; printf '\n'
     [[ "$password" == "$repeated" ]] || die '两次密码不一致'
@@ -23,8 +23,8 @@ case "$command" in
     ;;
   offline)
     case "${1:-}" in
-      fingerprint) "$PAGEHUB_ROOT/current/bin/pagehub-manager" offline-fingerprint "${2:?需要应用 ID}" ;;
-      approve) "$PAGEHUB_ROOT/current/bin/pagehub-manager" approve-offline "${2:?需要应用 ID}" "${3:?需要验收记录路径}"; runner gateway reload ;;
+      fingerprint) "$PAGEHUB_ROOT/current/bin/pagehub-manager" offline-fingerprint "${@:2}" ;;
+      approve) "$PAGEHUB_ROOT/current/bin/pagehub-manager" approve-offline "${@:2}"; runner gateway reload ;;
       *) die '用法: pagehub.sh offline [fingerprint <app-id>|approve <app-id> <记录.json>]' ;;
     esac
     ;;
@@ -38,7 +38,12 @@ case "$command" in
     ;;
   status|compose-review|app|doctor|remove-app|gateway) runner "$command" "$@" ;;
   rollback)
-    if [[ "${1:-}" == self ]]; then bash "$PAGEHUB_ROOT/current/scripts/rollback.sh"; else runner rollback "$@"; fi
+    if [[ "${1:-}" == self ]]; then
+      [[ $# == 1 ]] || die '用法: pagehub rollback self'
+      bash "$PAGEHUB_ROOT/current/scripts/rollback.sh"
+    else
+      runner rollback "$@"
+    fi
     ;;
   add-app|update|adopt-app)
     if [[ "$command" == update && ( $# -lt 2 || "${1:-}" == --* || "${2:-}" == --* ) ]]; then
@@ -61,6 +66,9 @@ case "$command" in
     case "${1:-}" in gateway|portal) platform_compose "$1" logs --tail 100 ;; manager|runner|social|updater) journalctl -u "pagehub-$1" -n 100 --no-pager ;; *) runner logs "$@" ;; esac
     ;;
   platform-update) bash "$PAGEHUB_ROOT/current/scripts/update.sh" "$@" ;;
-  platform-rollback) bash "$PAGEHUB_ROOT/current/scripts/rollback.sh" ;;
+  platform-rollback)
+    [[ $# == 0 ]] || die '用法: pagehub platform-rollback'
+    bash "$PAGEHUB_ROOT/current/scripts/rollback.sh"
+    ;;
   *) die '未知命令，参见 README.md' ;;
 esac

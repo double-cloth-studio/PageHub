@@ -14,17 +14,25 @@ if (PAGEHUB_ADMIN_PORT='70000' check_install_endpoints) 2>/dev/null; then die '�
 if (PAGEHUB_PUBLIC_ORIGIN='https://example.org:65536' check_install_endpoints) 2>/dev/null; then die '未拒绝公开入口端口越界'; fi
 
 mkdir "$work/src" "$work/unpacked"
+(
+  chown() { :; }
+  printf 'original\n' | write_initial_file "$work/config" 0600
+  if printf 'changed\n' | write_initial_file "$work/config" 0600 2>/dev/null; then die '初始化不能覆盖已有文件'; fi
+  grep -Fxq original "$work/config"
+  if write_initial_file "$work/empty" </dev/null 2>/dev/null; then die '初始化不应提交空文件'; fi
+  [[ ! -e "$work/empty" && -z "$(find "$work" -name '*.pending-*' -print -quit)" ]]
+)
 copy_release_source "$work/src"
 export PAGEHUB_SOURCE="$work/src"
 mkdir -p "$work/src/"{images,bin,frontend/dist,frontend/node_modules}
-for path in pagehub.yaml .env frontend/.env.local config/apps.yaml config/pagehub.env \
+for path in pagehub.yaml .env frontend/.env.local config/apps.yaml config/pagehub.env backend/dev.key frontend/private.pem scripts/local.pyc \
   runtime.env offline.env images/runtime.tar bin/other frontend/dist/index.html frontend/node_modules/local; do
   printf 'fixture\n' > "$work/src/$path"
 done
 bash "$work/src/scripts/package-release.sh" source
 (cd "$work/src/dist" && sha256sum --check ./*.sha256)
 tar -C "$work/unpacked" -xzf "$work/src"/dist/*.tar.gz
-for path in pagehub.yaml .env frontend/.env.local config/apps.yaml config/pagehub.env \
+for path in pagehub.yaml .env frontend/.env.local config/apps.yaml config/pagehub.env backend/dev.key frontend/private.pem scripts/local.pyc \
   runtime.env offline.env images bin frontend/dist frontend/node_modules; do
   [[ ! -e "$work/unpacked/$path" ]] || die "源码包泄露本机文件 $path"
 done
@@ -45,6 +53,12 @@ require_root() { :; }
 platform_lock() { :; }
 systemctl() { printf '%s\n' "$*" >> "$PAGEHUB_ROOT/state/units"; }
 install() { cp -- "${@: -2}"; }
+mv() {
+  if [[ "${FAIL_PORTAL_CONFIG:-}" == true && "${!#}" == "$PAGEHUB_ROOT/state/portal/ui-settings.json" ]]; then
+    return 1
+  fi
+  command mv "$@"
+}
 # Git Bash 不支持 mkdir -m，Linux CI 仍运行原始权限命令。
 if [[ "$OSTYPE" == msys* || "$OSTYPE" == cygwin* ]]; then
   mkdir() { if [[ "$1" == -m ]]; then shift 2; fi; command mkdir "$@"; }
@@ -85,6 +99,12 @@ if FAIL_RELEASE=previous bash "$scripts/rollback.sh" 2>"$work/error"; then die '
 grep -Fxq "$previous" "$PAGEHUB_ROOT/state/start"
 check_release "$current" "$previous"
 bash "$scripts/rollback.sh"
+check_release "$previous" "$current"
+
+# 错位的预览参数不能在命令转发时丢失，否则会执行真实切换。
+if PAGEHUB_SOURCE="$work/unpacked" bash "$scripts/../pagehub.sh" rollback self --dry-run 2>"$work/error"; then die '平台回滚不应忽略预览参数'; fi
+if PAGEHUB_SOURCE="$work/unpacked" bash "$scripts/../pagehub.sh" platform-rollback --dry-run 2>"$work/error"; then die '回滚别名不应忽略预览参数'; fi
+if bash "$scripts/../restart.sh" --boot --check 2>"$work/error"; then die '恢复脚本不应忽略检查参数'; fi
 check_release "$previous" "$current"
 
 touch "$candidate/VERSION" "$candidate/scripts/build.sh" "$candidate/scripts/configure.sh"
@@ -138,4 +158,28 @@ grep -q '"revision":1' "$settings"
 bash "$scripts/portal-state.sh" restore "$PAGEHUB_ROOT/backups"/portal-before-restore-*
 grep -q '"revision":2' "$settings"
 grep -q '^start pagehub-social pagehub-manager$' "$PAGEHUB_ROOT/state/units"
+python3 - "$database" <<'PY'
+import sqlite3, sys
+with sqlite3.connect(sys.argv[1]) as db:
+    db.execute("INSERT INTO messages VALUES('retained', '保留', 0, '', 1)")
+PY
+before="$(sha256sum "$database" "$settings")"
+: > "$PAGEHUB_ROOT/state/units"
+if FAIL_PORTAL_CONFIG=true bash "$scripts/portal-state.sh" restore "$backup" 2>"$work/error"; then
+  die '配置提交失败应使门户恢复失败'
+fi
+[[ "$(sha256sum "$database" "$settings")" == "$before" ]] || die '配置提交失败后数据库与展示配置未同时回退'
+grep -q '^start pagehub-social pagehub-manager$' "$PAGEHUB_ROOT/state/units"
+[[ -z "$(find "$PAGEHUB_ROOT/state" -name '*.restore*' -print -quit)" ]] || die '门户恢复遗留临时副本'
+cp -a "$backup" "$work/invalid"
+echo '{"schemaVersion":true,"revision":"错误"}' > "$work/invalid/portal/ui-settings.json"
+(cd "$work/invalid" && find . -type f ! -path ./SHA256SUMS -print0 | sort -z | xargs -0 sha256sum > SHA256SUMS)
+: > "$PAGEHUB_ROOT/state/units"
+if bash "$scripts/portal-state.sh" restore "$work/invalid" 2>"$work/error"; then die '展示配置类型错误应拒绝恢复'; fi
+[[ ! -s "$PAGEHUB_ROOT/state/units" ]] || die '校验失败不应访问 systemd'
+if bash "$scripts/portal-state.sh" backup extra 2>"$work/error"; then die '备份应拒绝多余参数'; fi
+mv "$database" "$work/saved.db"
+if bash "$scripts/portal-state.sh" backup 2>"$work/error"; then die '数据库缺失时不应生成新库'; fi
+[[ ! -e "$database" ]]
+mv "$work/saved.db" "$database"
 log '门户备份、拒绝不完整快照和安全备份恢复通过'

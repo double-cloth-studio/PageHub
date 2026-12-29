@@ -1,4 +1,6 @@
-.git
-tmp
-frontend/node_modules
-dist
+**
+!frontend/
+frontend/*
+!frontend/Caddyfile
+!frontend/dist/
+!frontend/dist/**

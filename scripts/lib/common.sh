@@ -36,6 +36,17 @@ check_install_endpoints() {
   [[ -z "$port" ]] || ((10#$port >= 1 && 10#$port <= 65535)) || die '公开入口端口无效'
 }
 require_root() { [[ $EUID == 0 ]] || die '请使用 sudo bash 执行此命令'; }
+# 只在平台锁内初始化。临时文件在同一目录，避免中断后留下空配置或半份凭据。
+write_initial_file() (
+  local target="$1" mode="$2" pending
+  pending="$(mktemp "$target.pending-XXXXXXXX")"
+  trap 'rm -f -- "$pending"' EXIT
+  cat > "$pending"
+  [[ -s "$pending" ]] || die '拒绝提交空配置'
+  chown root:pagehub "$pending"
+  chmod "$mode" "$pending"
+  ln -T -- "$pending" "$target"
+)
 require_install() { [[ -f "$PAGEHUB_ROOT/state/install-state.json" ]] || die '安装状态缺失，请先执行 install.sh'; }
 platform_lock() { mkdir -p "$PAGEHUB_ROOT/state"; exec 9>"$PAGEHUB_ROOT/state/platform.lock"; flock -n 9 || die '已有安装或恢复任务运行中'; }
 go_builder() {

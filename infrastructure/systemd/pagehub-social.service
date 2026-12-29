@@ -11,6 +11,7 @@ EnvironmentFile=/srv/pagehub/config/pagehub.env
 ExecStart=/srv/pagehub/current/bin/pagehub-social
 RuntimeDirectory=pagehub-social
 RuntimeDirectoryMode=0755
+RuntimeDirectoryPreserve=yes
 Restart=on-failure
 RestartSec=3
 ProtectSystem=strict

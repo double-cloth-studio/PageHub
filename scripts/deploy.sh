@@ -2,7 +2,7 @@
 source "$(dirname -- "${BASH_SOURCE[0]}")/lib/common.sh"
 source "$(dirname -- "${BASH_SOURCE[0]}")/lib/release.sh"
 require_root
-version="$(cat "$PAGEHUB_SOURCE/VERSION")"
+version="$(tr -d '\r\n' < "$PAGEHUB_SOURCE/VERSION")"
 [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || die 'VERSION 格式无效'
 release="$PAGEHUB_ROOT/releases/$version-$(date -u +%Y%m%dT%H%M%S)-$$"
 mkdir "$release"

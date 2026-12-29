@@ -12,7 +12,8 @@ copy_release_source() {
     if [[ -e "$PAGEHUB_SOURCE/$name" ]]; then entries+=("$name"); fi
   done
   tar -C "$PAGEHUB_SOURCE" --exclude=.git --exclude=node_modules --exclude=frontend/dist \
-    --exclude=.env --exclude='.env.*' --exclude='*.log' --exclude=__pycache__ \
+    --exclude=.env --exclude='.env.*' --exclude='*.key' --exclude='*.pem' --exclude=id_rsa \
+    --exclude='*.log' --exclude=__pycache__ --exclude='*.pyc' --exclude='*.test' --exclude='*.exe' \
     --exclude=coverage --exclude=playwright-report --exclude=test-results \
     -cf - "${entries[@]}" | tar -C "$destination" -xf -
   for name in .env.example apps/_template/.env.example; do

@@ -3,6 +3,7 @@ source "$(dirname -- "${BASH_SOURCE[0]}")/lib/common.sh"
 source "$(dirname -- "${BASH_SOURCE[0]}")/lib/release.sh"
 require_root
 require_install
+[[ $# == 0 ]] || die '用法: pagehub rollback self'
 platform_lock
 previous="$(cat "$PAGEHUB_ROOT/state/previous-release")"
 releases="$(realpath -e -- "$PAGEHUB_ROOT/releases")"
