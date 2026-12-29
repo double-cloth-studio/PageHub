@@ -182,6 +182,9 @@ func (s Service) Restore(ctx context.Context, id, directory string, dry bool) (e
 		err = errors.Join(err, registry.WriteJSON(s.Store.Path("state", "restores", fmt.Sprintf("%d.json", time.Now().UnixNano())), map[string]any{"id": id, "backup": directory, "safety_backup": safety, "state": state, "at": time.Now().UTC()}, 0600))
 	}()
 	if a.Manifest.Kind == "static" {
+		if err = s.VerifyBackup(ctx, id, safety); err != nil {
+			return fmt.Errorf("安全备份不可恢复，保留当前静态内容: %w", err)
+		}
 		return s.restoreStatic(ctx, a, directory, receipt.Files["bundle.zip"])
 	}
 	// 如果当前卷含不支持恢复的链接或特殊文件，不能用这份安全备份兜底。

@@ -27,6 +27,7 @@ type extractor struct {
 	bytes       int64
 	count       int
 	source      bool
+	hasManifest bool
 }
 
 func (e *extractor) add(ctx context.Context, name string, size int64, directory bool, executable bool, reader io.Reader) error {
@@ -38,14 +39,31 @@ func (e *extractor) add(ctx context.Context, name string, size int64, directory 
 		return errors.New("归档路径非法")
 	}
 	key := strings.ToLower(name)
-	parts := strings.Split(name, "/")
-	for index := range parts {
-		prefix := strings.Join(parts[:index+1], "/")
+	// ZIP 可能省略目录项。沿路径向上检查每个隐式目录，遇到已核验的相同路径即可停止。
+	for prefix := name; ; {
 		folded := strings.ToLower(prefix)
-		if previous, exists := e.names[folded]; exists && previous != prefix {
-			return errors.New("归档目录存在大小写冲突")
+		if previous, exists := e.names[folded]; exists {
+			if previous != prefix {
+				return errors.New("归档目录存在大小写冲突")
+			}
+			break
+		}
+		base := path.Base(folded)
+		if base == ".env" || strings.HasPrefix(base, ".env.") && base != ".env.example" || strings.HasSuffix(base, ".pem") || strings.HasSuffix(base, ".key") || base == "id_rsa" || base == ".git" || (!e.source && strings.HasPrefix(base, "pagehub.")) {
+			return errors.New("应用包包含秘密文件或平台保留文件")
+		}
+		if !e.source && base == "app.yaml" {
+			if name != "app.yaml" || directory {
+				return errors.New("包内仅允许根目录普通文件 app.yaml")
+			}
+			e.hasManifest = true
 		}
 		e.names[folded] = prefix
+		cut := strings.LastIndexByte(prefix, '/')
+		if cut < 0 {
+			break
+		}
+		prefix = prefix[:cut]
 	}
 	if e.seen[key] {
 		return errors.New("归档包含重复路径或大小写冲突")
@@ -56,10 +74,6 @@ func (e *extractor) add(ctx context.Context, name string, size int64, directory 
 		return errors.New("归档超过文件数或解压大小限制")
 	}
 	e.bytes += size
-	base := strings.ToLower(path.Base(name))
-	if base == ".env" || strings.HasPrefix(base, ".env.") && base != ".env.example" || strings.HasSuffix(base, ".pem") || strings.HasSuffix(base, ".key") || base == "id_rsa" || base == ".git" || strings.Contains("/"+key, "/.git/") || (!e.source && strings.HasPrefix(base, "pagehub.")) {
-		return errors.New("应用包包含秘密文件或平台保留文件")
-	}
 	if directory {
 		return e.mkdir(name)
 	}
@@ -205,13 +219,8 @@ func extract(ctx context.Context, archive, destination string, source bool) (str
 	} else {
 		return "", errors.New("仅接受 .zip 或 .tar.gz")
 	}
-	if !source && !e.seen["app.yaml"] {
+	if !source && !e.hasManifest {
 		return "", errors.New("归档根目录缺少 app.yaml")
-	}
-	for name := range e.seen {
-		if !source && strings.HasSuffix(name, "/app.yaml") {
-			return "", errors.New("包内仅允许根目录 app.yaml")
-		}
 	}
 	return digest, nil
 }

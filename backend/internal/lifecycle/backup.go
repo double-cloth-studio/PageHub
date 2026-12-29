@@ -83,11 +83,8 @@ func backupStatic(ctx context.Context, content, destination string) (string, err
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		if entry.IsDir() {
+		if path == content {
 			return nil
-		}
-		if !entry.Type().IsRegular() {
-			return errors.New("备份目录含特殊文件")
 		}
 		rel, err := filepath.Rel(content, path)
 		if err != nil {
@@ -95,6 +92,18 @@ func backupStatic(ctx context.Context, content, destination string) (string, err
 		}
 		if strings.HasPrefix(rel, "pagehub.") {
 			return nil
+		}
+		if entry.IsDir() {
+			// 非空目录可由子项重建，避免显式目录项挤占归档文件数限额。
+			children, err := os.ReadDir(path)
+			if err != nil || len(children) != 0 {
+				return err
+			}
+			_, err = writer.Create(filepath.ToSlash(rel) + "/")
+			return err
+		}
+		if !entry.Type().IsRegular() {
+			return errors.New("备份目录含特殊文件")
 		}
 		output, err := writer.Create(filepath.ToSlash(rel))
 		if err != nil {

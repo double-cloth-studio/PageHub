@@ -13,7 +13,7 @@ import (
 )
 
 func TestArchive(t *testing.T) {
-	for _, name := range []string{"../escape", "/absolute", "C:\\escape", "dist/../../escape", "dist\\escape", ".env", "secret.pem", "dist/app.yaml", "pagehub.runtime.json"} {
+	for _, name := range []string{"../escape", "/absolute", "C:\\escape", "dist/../../escape", "dist\\escape", ".env", "secret.pem", "dist/app.yaml", "pagehub.runtime.json", "dist/.env/hidden", "dist/pagehub.cache/index.html"} {
 		t.Run(name, func(t *testing.T) {
 			dir := t.TempDir()
 			file := filepath.Join(dir, "bad.zip")
@@ -107,6 +107,29 @@ func TestArchiveDirectoryCaseConflict(t *testing.T) {
 	f.Close()
 	if _, err := Extract(context.Background(), file, t.TempDir()); err == nil {
 		t.Fatal("目录大小写冲突被接受")
+	}
+}
+
+func TestArchiveRequiresExactManifestName(t *testing.T) {
+	for _, name := range []string{"APP.yaml", "app.yaml/"} {
+		file := filepath.Join(t.TempDir(), "invalid.zip")
+		f, err := os.Create(file)
+		if err != nil {
+			t.Fatal(err)
+		}
+		z := zip.NewWriter(f)
+		if _, err := z.Create(name); err != nil {
+			t.Fatal(err)
+		}
+		if err := z.Close(); err != nil {
+			t.Fatal(err)
+		}
+		if err := f.Close(); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := Extract(t.Context(), file, t.TempDir()); err == nil {
+			t.Errorf("错误接受清单 %q", name)
+		}
 	}
 }
 

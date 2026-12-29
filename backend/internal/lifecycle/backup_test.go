@@ -41,6 +41,9 @@ func TestStaticBackupAndVerify(t *testing.T) {
 	}
 	write("app.yaml", manifest)
 	write("dist/index.html", "demo")
+	if err = os.Mkdir(filepath.Join(a.Directory, "dist", "empty"), 0755); err != nil {
+		t.Fatal(err)
+	}
 	write("pagehub.runtime.json", "{}")
 	if err = store.Save(registry.Registry{SchemaVersion: 1, Apps: []registry.Record{a}}); err != nil {
 		t.Fatal(err)
@@ -61,6 +64,13 @@ func TestStaticBackupAndVerify(t *testing.T) {
 	}
 	if len(receipt.Files) != 1 || receipt.Files["bundle.zip"] == "" {
 		t.Fatalf("收据缺少有效静态包 %v", receipt.Files)
+	}
+	stage := t.TempDir()
+	if err = service.extractStatic(t.Context(), a, dir, stage, receipt.Files["bundle.zip"]); err != nil {
+		t.Fatal(err)
+	}
+	if info, err := os.Stat(filepath.Join(stage, "dist", "empty")); err != nil || !info.IsDir() {
+		t.Fatalf("空目录在备份恢复后丢失 %v", err)
 	}
 	write("app.yaml", strings.Replace(manifest, "id: demo", "id: other", 1))
 	otherDir, err := service.backupLocked(t.Context(), a, false)
