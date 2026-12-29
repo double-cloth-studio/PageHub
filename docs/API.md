@@ -1,13 +1,13 @@
 # HTTP 与进程接口
 
-除 SSE 外，业务响应使用 JSON。错误对象含字符串 `error`。写入 JSON 时使用 `Content-Type: application/json`，只发送一个 UTF-8 对象，拒绝未知字段和尾随内容。敏感操作通过本机管理入口执行。
+业务接口使用 JSON，实时弹幕使用 SSE。业务错误对象含字符串 `error`。提交 JSON 时使用 `Content-Type: application/json`，只发送一个 UTF-8 对象。接口拒绝未知字段和尾随内容。敏感操作通过本机管理入口执行。
 
 ## 公开目录与展示
 
 | 方法和路径 | 返回内容 |
 | --- | --- |
 | `GET /_pagehub/api/health` | Manager 进程健康状态 |
-| `GET /_pagehub/api/apps` | 已启用且公开的登记数组，默认 `state=unknown` |
+| `GET /_pagehub/api/apps` | 已启用且公开的应用目录数组，默认 `state=unknown` |
 | `GET /_pagehub/api/apps/{id}/status` | `id`、`state`、`running`。不可见的目标返回 404，Runner 不可用时返回未知状态 |
 | `GET /_pagehub/api/portal` | `schemaVersion`、`revision`、`profile` 和已允许展示的 `projects` |
 | `GET /_pagehub/catalog.json` | 由网关提供的静态目录，无法确认实时状态 |
@@ -24,14 +24,14 @@
 
 | 方法和路径 | 行为 |
 | --- | --- |
-| `GET /admin/api/apps` | 完整登记，托管应用附带 `managed`、`driver` 和可用版本信息 |
-| `GET /admin/api/apps/{id}/status` | 真实探测，允许返回管理诊断信息 |
-| `GET /admin/api/apps/{id}/plan` | 读取更新计划，核对 `changes` 并取得 `sha256`。平台目标为 `self` |
+| `GET /admin/api/apps` | 全部登记应用的管理目录，含私有和停用项。托管项附带 `managed`、`driver` 及可用的 `commit`、`image`。目录不返回挂载路径和运行配置 |
+| `GET /admin/api/apps/{id}/status` | 探测超时为 20 秒，结果可含管理诊断 `message` |
+| `GET /admin/api/apps/{id}/plan` | 返回含 `config`、`changes`、`adopt` 和 `sha256` 的更新计划。核对目标、路径和提交后使用最外层摘要。平台目标为 `self` |
 | `POST /admin/api/apps/{id}/{action}` | 按权限提交动作，返回 202 和 `queued` 任务快照 |
 | `GET /admin/api/jobs/{jobId}` | 查询 32 位十六进制 ID 对应的任务 |
 | `GET /admin/api/audit` | 按创建时间倒序，最多 200 条，合并任务、门户审计与可用的 Runner 运维记录 |
 | `GET /admin/api/portal` | 完整展示配置 |
-| `PUT /admin/api/portal` | 提交完整展示配置，最大 256 KiB。校验准入和连续排序，成功后 `revision` 加一。冲突时先保留草稿，再读取最新版本 |
+| `PUT /admin/api/portal` | 提交完整展示配置，最大 256 KiB。校验准入和连续排序，成功后 `revision` 加一。修订冲突返回 409，客户端保留草稿，重新加载前提示确认 |
 
 `start`、`stop`、`restart` 无需请求体。以下维护动作仅适用于托管应用或平台自更新，请求体最大 4 KiB，均需 `confirm_id` 与 `password` 重新核实操作范围和管理员身份，包括使用 Token 登录的场景。
 
@@ -42,7 +42,7 @@
 | `update` | 提供目标计划的 `approved_plan_sha256` |
 | `update-self` | 仅 `/admin/api/apps/self/update-self`，确认值为 `self`，提供平台计划摘要 |
 
-任务含 `id`、`app_id`、`action`、`state`、`created_at`、`updated_at` 和可选 `error`、`result`。轮询至 `succeeded` 或 `error`，再独立核对运行状态。网络中断时先查询原任务。平台切换可能需要重新登录，通过任务和审计核对收据。
+任务含 `id`、`app_id`、`action`、`state`、`created_at`、`updated_at` 和可选 `error`、`result`。提交成功后按任务 `id` 轮询，`queued` 和 `running` 表示等待或执行中。收到 `succeeded` 或 `error` 后独立核对运行状态。同一应用已有执行中的任务时，重复提交返回 409。网络中断后先查询原任务。平台更新的 `result.request_id` 对应独立更新收据，控制面重启后可重新登录确认结果。
 
 ## 弹幕
 
@@ -55,10 +55,12 @@
 | `POST /admin/api/social/messages/{id}/delete` | 经认证隐藏消息并广播删除 |
 | `PUT /admin/api/social/settings` | `{"enabled":false}` 暂停发布，布尔字段必填，上限 1 KiB |
 
+消息字段为 `id`、`content` 和 UTC 时间 `created_at`，历史按创建时间倒序返回。消息提交后广播，删除事件只携带 ID。暂停发布时提交返回 403。
+
 同一访客冷却 15 秒，一分钟内抑制相同内容。历史读取每个客户端每分钟 60 次，发送每分钟每客户端 5 次、全局 120 次。SSE 每客户端最多 6 条，全局最多 256 条。代理转发时，实际配额按网关看到的来源地址计算。
 
 ## 错误与内部调用
 
 400 表示输入无效，401 表示缺少凭据或需重新验证，403 表示来源或权限被拒，404 表示目标不存在或不可见，409 表示冲突或计划不可用，415 表示弹幕媒体类型不符，429 表示限流并附 `Retry-After`，503 表示服务暂不可用。任务已被接受后的失败记录在任务对象中。
 
-Runner 只在受限 Unix Socket 上提供 `GET /status/{id}`、`GET /managed/plan/{id}`、`GET /managed/self/{id}`、`GET /managed/operations` 和 `POST /execute`。执行请求仅限结构化计划，运维层复核登记与审批。详见[安全边界](SECURITY.md)。
+Runner 只在受限 Unix Socket 上提供 `GET /status/{id}`、`GET /managed/plan/{id}`、`GET /managed/self/{id}`、`GET /managed/operations` 和 `POST /execute`。执行请求仅限结构化计划，运维层复核登记与审批。Manager 限制 Runner 响应为 1 MiB，并校验 UTF-8、完整 JSON、状态及执行结果。无效响应不会将任务标记为成功。详见[安全边界](SECURITY.md)。

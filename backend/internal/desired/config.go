@@ -176,7 +176,7 @@ func decode(data []byte, document *yaml.Node) (Config, error) {
 	if c.Platform.Branch == "" {
 		c.Platform.Branch = c.Update.DefaultBranch
 	}
-	// 旧版空切片快照可能写成 null，读取后统一为数组以便再次保存和计算计划摘要。
+	// 将快照中的 apps: null 规范化为空数组，保证保存与计划摘要使用相同表示。
 	if c.Apps == nil {
 		c.Apps = []App{}
 	}

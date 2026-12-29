@@ -11,6 +11,8 @@
 | `pagehub-social.service` | 本地文件系统就绪后启动，独立维护弹幕数据库和套接字 |
 | `pagehub.service` | 等待网络、Docker 和上述服务的启动任务，执行一次 `restart.sh --boot` |
 
+Social 停止时保留 `/run/pagehub-social` 目录，重启后在原目录中创建 Socket。网关只读挂载该目录，服务重启后可以重新连接。
+
 恢复脚本检查 `pagehub-ingress` 和当前版本 `runtime.env` 固定的镜像，用 `compose up -d --no-build --pull never` 恢复门户和网关，再按登记逐项处理应用。单个应用失败会累计报告，其他应用继续处理。
 
 - 已启用的 `always` 容器按策略恢复，静态应用由网关直接服务。

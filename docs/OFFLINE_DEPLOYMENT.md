@@ -2,7 +2,7 @@
 
 ## 选择发布包
 
-[标签发布流程](../.github/workflows/release.yml)为 amd64 和 arm64 分别生成 `pagehub-版本-offline-架构.tar.gz`，并附上同名 `.sha256` 文件。离线包内有对应架构的三个 Go 程序、前端产物、网关与门户镜像、镜像映射和 `SHA256SUMS`。另有源码附件，安装时需要联网构建。
+[标签发布流程](../.github/workflows/release.yml)为 amd64 和 arm64 分别生成 `pagehub-版本-offline-架构.tar.gz`，并附上同名 `.sha256` 文件。离线包内有对应架构的三个 Go 程序、前端产物、网关与门户镜像、镜像映射和 `SHA256SUMS`。源码附件名为 `pagehub-版本-source-amd64.tar.gz`，安装时在目标主机联网构建。
 
 默认发布流程使用空应用登记表。私有应用、运行数据、持久卷、凭据和 Git 仓库缓存需要单独准备。声明式应用的首次源码获取、分支检查和更新仍依赖相应网络服务。
 
@@ -33,8 +33,8 @@ sudo bash scripts/build.sh
 sudo bash scripts/package-release.sh offline
 ```
 
-打包时会对比门户镜像内静态文件和本次前端构建产物，拒绝同一引用映射到不同版本。压缩包与摘要输出到 `dist/`。源码包和实际部署目录共用文件清单，排除本机 `.env`、根目录 `pagehub.yaml`、旧镜像归档及运行配置。构建输出仅按需单独加入。
+打包时核对门户镜像内的静态文件与待分发的前端产物，拒绝将同一镜像引用映射到不同版本。压缩包与摘要在临时目录生成后移入 `dist/`。源码包和实际部署目录共用[文件清单](../scripts/lib/release.sh)，排除本机 `.env`、根目录 `pagehub.yaml`、密钥文件、镜像归档及运行配置。分发前还应检查内置应用包和构建产物中的敏感内容。
 
 ## 验收范围
 
-发布流程先上传草稿，随后从实际附件校验摘要、安装、执行 `restart.sh --check`、核对 HTTP 入口和门户首页内容，再执行 `pagehub doctor`。全部通过后公开发布。首次完全断网安装、应用数据迁移和整机重启仍需在目标环境验收，参见[开机恢复](STARTUP_AND_REBOOT.md)。
+发布流程先上传草稿，随后从实际附件校验摘要、安装、执行 `restart.sh --check`、核对 HTTP 入口和门户首页内容，再执行 `pagehub doctor`。全部通过后公开发布。在目标环境另行验证断网安装、应用数据迁移和[整机重启](STARTUP_AND_REBOOT.md#整机验收)。

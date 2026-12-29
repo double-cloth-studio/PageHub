@@ -73,7 +73,7 @@ type selfReceipt struct {
 func (s Service) selfReceipt(id string) (selfReceipt, error) {
 	var result selfReceipt
 	b, err := os.ReadFile(s.Legacy.Store.Path("state", "self-results", id+".json"))
-	// 旧版 updater 只保存最后一份收据，必须匹配请求 ID 才可复用。
+	// 兼容路径仅保留最后一份收据，必须核对请求 ID，避免串用其他任务的结果。
 	legacy := os.IsNotExist(err)
 	if legacy {
 		b, err = os.ReadFile(s.Legacy.Store.Path("state", "self-result.json"))

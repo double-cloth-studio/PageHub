@@ -1,13 +1,13 @@
 # 恢复演练与正式恢复
 
-本页介绍静态应用、传统应用包的具名卷和门户恢复。托管日记使用[原生备份与恢复](UNIFIED_DEPLOYMENT.md)，外部接入由原部署工具处理。各类备份及更新授权见[备份与维护收据](BACKUP_AND_RECOVERY.md)。
+本页介绍静态应用、应用包的具名卷和门户恢复。托管日记使用[原生备份与恢复](UNIFIED_DEPLOYMENT.md)，外部接入由原部署工具处理。各类备份及更新授权见[备份与维护收据](BACKUP_AND_RECOVERY.md)。
 
 ## 应用恢复演练
 
-使用受信任、可写的备份目录，将示例路径改为备份命令输出的目录。以下两条命令执行相同的隔离演练，任选一条。
+使用受信任、可写的备份目录，用备份命令输出的目录替换示例路径。以下两条命令执行相同的隔离演练，任选一条。
 
 ```bash
-backup_dir=/srv/pagehub/backups/my-app/20261212T090000.000000000Z
+backup_dir=/srv/pagehub/backups/my-app/待验证的备份目录
 sudo pagehub backup verify my-app "$backup_dir"
 sudo pagehub restore my-app "$backup_dir" --dry-run
 ```
@@ -23,14 +23,14 @@ sudo pagehub app stop my-app
 sudo pagehub restore my-app "$backup_dir"
 ```
 
-程序重新演练并自动备份当前数据。覆盖前再次核对归档、卷集合和服务状态。恢复时逐卷对照本次演练得到的文件摘要，完成后保持停止。检查数据库及业务一致性，确认后再启动。
+程序重新演练并自动备份当前数据。覆盖前再次核对归档、卷集合和服务状态。恢复时逐卷对照演练得到的文件摘要，清理、解包或计算摘要失败均中止恢复。完成后服务保持停止。检查数据库及业务一致性，确认后再启动。
 
 ```bash
 sudo pagehub app start my-app
 sudo pagehub status
 ```
 
-**静态应用**直接执行 `sudo pagehub restore my-app "$backup_dir"`。文件解包到 `apps/<id>/restores/restore-<编号>/`，校验通过后切换网关并保存 `static_restore`。原发行目录和版本摘要保持不变。网关提交或登记保存失败时尝试恢复原登记和路由，失败目录保留供诊断。
+**静态应用**直接执行 `sudo pagehub restore my-app "$backup_dir"`。切换前先演练当前内容的安全备份。目标文件解包到 `apps/<id>/restores/restore-<编号>/`，校验通过后切换网关并保存 `static_restore`。原发行目录和版本摘要保持不变。重新应用相同摘要的托管静态版本时保留已恢复的内容。网关提交或登记保存失败时尝试恢复原登记和路由，失败目录保留供诊断。
 
 ## 应用恢复失败
 
@@ -41,7 +41,13 @@ sudo pagehub status
 门户备份独立于应用卷。将以下目录替换为 `sudo pagehub backup portal` 输出的实际快照目录。
 
 ```bash
-sudo pagehub restore portal /srv/pagehub/backups/portal-20261212T090000-1234
+snapshot=/srv/pagehub/backups/portal-待恢复的快照目录
+sudo pagehub restore portal "$snapshot"
 ```
 
-恢复前重新枚举文件并核对 `SHA256SUMS`，检查弹幕数据库和展示配置。校验通过后短暂停止 Social 与 Manager，备份并验证当前状态，再恢复数据库及快照中已有的展示配置。退出时尝试重新启动原先运行的服务。离线审核记录需与当前登记版本重新核对，不自动覆盖。安全备份位于 `$PAGEHUB_ROOT/backups/portal-before-restore-*`，可通过同一入口恢复。
+1. 恢复前重新枚举文件并核对 `SHA256SUMS`，检查数据库和展示配置。缺失文件、额外文件、链接及特殊文件都会导致校验失败。
+2. 停止 Social 与 Manager，备份并验证当前状态。安全备份位于 `$PAGEHUB_ROOT/backups/portal-before-restore-*`，可通过同一入口恢复。
+3. 复核快照和待替换文件，再切换数据库及快照中已有的展示配置。快照没有展示配置时保留现有配置。离线审核记录不自动覆盖，须与当前登记版本重新核对。
+4. 正常完成后只启动原先运行的服务。检查弹幕历史、发布开关和展示内容，管理会话需重新登录。
+
+若切换失败，脚本尝试放回原数据库及其 WAL、SHM 文件。**数据库回退失败时保持停服。** 保留报错中的暂存目录和安全备份，按[排障指南](TROUBLESHOOTING.md#失败恢复)检查后再操作。

@@ -21,10 +21,16 @@ curl -fsS --max-time 5 http://127.0.0.1:8091/_pagehub/api/health
 | 主页可见，应用返回 503 | 检查应用是否主动停止、是否采用手动启动策略，再核对 `sudo pagehub logs my-app`、容器端口、入口路径与共享网络 |
 | 应用或管理入口返回 403 | 私有应用及管理路径在公开网关受限。管理端请通过 SSH 隧道访问，外部应用检查原部署访问策略 |
 | 目录状态未知，管理台不可用 | 主页可读取静态快照。分别检查 `sudo pagehub logs manager`、`sudo pagehub logs runner` 以及 `/run/pagehub-public` 和 `/run/pagehub` 套接字权限 |
+| 管理台提示会话过期 | 通过本机或 SSH 转发重新登录。维护操作返回 401 时核对二次确认密码，提交后断线先查询任务记录 |
+| 保存展示配置返回 409 | 保留草稿，核对其他管理员的修改。确认放弃草稿后重新加载，再合并需要的内容 |
 | 仅弹幕异常 | 检查 `sudo pagehub logs social`、`/run/pagehub-social/public.sock` 和 `state/social` 所属用户及可用空间 |
-| 平台自更新未完成 | 检查 `sudo pagehub logs updater`、`state/self-result.json` 和对应的 `state/self-results/<任务ID>.json`。核对请求 ID 与结果状态后再决定是否重试 |
+| 平台自更新未完成 | 检查 `sudo pagehub logs updater`。使用任务的 `result.request_id` 查找 `state/self-results/<请求ID>.json`。Manager 任务 ID 用于查询任务，不能代替更新请求 ID |
 
 ## 失败恢复
+
+**门户快照校验失败。** 从可信副本重新获取整个快照，核对 `messages.db`、`SHA256SUMS` 和展示配置。不要通过重写校验清单跳过错误。源数据库缺失或为空时先核实安装目录与服务权限。
+
+**门户恢复中断。** 核对 `state/social/.restore-*`、主库和对应的 WAL、SHM 文件，以及 `backups/portal-before-restore-*`。若数据库回退失败，保持 Social 和 Manager 停止，先完整保留现场。确认原库及日志成套可用后，再按[门户恢复步骤](RESTORE.md#门户状态)处理。
 
 **固定镜像缺失。** 对照 `current/runtime.env` 和应用发行目录的 `pagehub.runtime.json` 检查实际镜像 ID。从已校验的同架构归档加载缺失镜像，再按[开机恢复](STARTUP_AND_REBOOT.md)复查。恢复脚本不会自行拉取替代镜像。
 

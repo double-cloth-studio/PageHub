@@ -1,6 +1,6 @@
 # 单配置部署与统一运维
 
-本指南适用于由 PageHub 管理 Git 源码和发行版本的应用。已有 ZIP 包、外部服务和原有 Compose 工程仍可按[应用规范](APP_SPEC.md)和[外部接入说明](EXTERNAL_APPS.md)运维。
+本指南适用于由 PageHub 管理 Git 源码和发行版本的应用。应用包、外部服务和既有 Compose 工程按[应用规范](APP_SPEC.md)和[外部接入说明](EXTERNAL_APPS.md)运维。
 
 ## 首次安装
 
@@ -31,7 +31,7 @@ sudo pagehub doctor
 | `managed-compose` | 仅支持 Travel Diary。按示例顺序分别列出三份 Compose 文件。保留固定项目名、`runtime` 卷和原生备份驱动。启动策略可选 `manual`。 |
 | `settings` | 仅填写授权的字符串，布尔类值加引号。密码、Token 和隧道凭据单独管理。远程写入需通过公开 HTTPS 证书和网关健康检查。 |
 
-已有配置可保留与派生值一致的 `TRAVEL_DEPLOYMENT_MODE`、`TRAVEL_BASE_PATH`、`TRAVEL_PORTAL_NETWORK` 和 `TRAVEL_PORTAL_ALIAS`。新示例省略这四项。网关剥离一次应用前缀，日记基路径去掉末尾斜杠。旧快照中的 `apps: null` 和 `settings: null` 仍可读取，后续快照会保存空应用数组并省略空设置。
+`TRAVEL_DEPLOYMENT_MODE`、`TRAVEL_BASE_PATH`、`TRAVEL_PORTAL_NETWORK` 和 `TRAVEL_PORTAL_ALIAS` 由 Runner 派生。显式填写时必须与派生值一致。网关剥离一次应用前缀，日记基路径去掉末尾斜杠。读取快照时兼容 `apps: null` 和 `settings: null`，写入时使用空应用数组并省略空设置。
 
 ## 审批与执行
 
@@ -54,7 +54,7 @@ sudo pagehub apply --approved-plan "$APPROVED_SHA256"
 
 单目标更新仍校验全局配置和登记冲突，其他应用标为 `noop`，不解析它们的远程分支或检查未登记容器。单目标不能与 `--all` 混用。命令行审批摘要涵盖平台版本和应用计划，Web API 使用接口返回的计划摘要。计划内容变化时应重新审核。
 
-执行前再次核对配置、登记指纹和接管容器摘要。按静态应用、Compose 应用的顺序逐项提交，失败时停止后续操作，保留已完成组件。修改已登记应用的 ID、驱动、仓库、Compose 项目名或已安装平台的 root、Origin、监听端口需要单独迁移。停用已托管应用时保留条目并设置 `enabled: false`。
+执行前再次核对配置、登记指纹和接管容器摘要。按静态应用、Compose 应用的顺序逐项提交，失败时停止后续操作，保留已完成组件。修改已登记应用的 ID、驱动、仓库、Compose 项目名或已安装平台的 root、Origin、监听端口需要单独迁移。停用已托管应用时保留条目并设置 `enabled: false`。停用的日记切换版本时，Runner 创建或更新停止状态的容器，核对固定镜像与原数据卷，保持应用停用。
 
 安装根目录中，`config/pagehub.env` 保存派生环境，`config/pagehub.yaml` 保存配置快照，`state/desired-config.sha256` 保存快照摘要。实际版本和状态以登记、`pagehub status` 及运维记录为准。
 
@@ -73,9 +73,9 @@ sudo pagehub logs updater
 
 `status` 输出应用的 commit、镜像或资产摘要、容器、HTTP 健康和路由状态。平台运行状态要求 Manager、Runner 和 Social 三个 systemd 单元均处于 `active`，平台健康还需网关和门户 HTTP 检查成功。
 
-`update --all` 和 `update self` 通过独立的 `pagehub-updater.service` 切换平台，控制面重启期间事务继续。审批绑定当前平台的 commit、工作区修改标记、目标 commit 和配置摘要。提交请求及最终切换前会持平台锁再次核对。若版本或配置变化，保留已完成的应用更新，重新生成计划后再更新平台。旧版未完成的请求缺少当前版本摘要，也需要重新审批。
+`update --all` 和 `update self` 通过独立的 `pagehub-updater.service` 切换平台，控制面重启期间事务继续。审批绑定当前平台的 commit、工作区修改标记、目标 commit 和配置摘要。提交请求及最终切换前会持平台锁再次核对。若版本或配置变化，保留已完成的应用更新，重新生成计划后再更新平台。请求缺少当前版本摘要时需要重新审批。
 
-CLI 和管理台优先按请求 ID 读取 `state/self-results/<id>.json`，旧版收据 `state/self-result.json` 仅在 ID 匹配时使用。可在 `state/operations/` 或管理台“任务与审计”核对提交进度、版本和备份路径。中断后先查看 `status` 和 `plan`。
+CLI 和管理台按更新请求的 `request_id` 读取 `state/self-results/<request_id>.json`。兼容收据 `state/self-result.json` 仅在请求 ID 匹配时使用。可在 `state/operations/` 或管理台“任务与审计”核对提交进度、版本和备份路径。中断后先查看 `status` 和 `plan`。
 
 ## 备份、恢复与回滚
 
@@ -89,7 +89,7 @@ sudo pagehub rollback travel-diary
 sudo pagehub rollback self
 ```
 
-日记原生备份包含业务数据、密码和回收站。收据保存卷名、镜像、SHA 和校验结果。容器状态无法确认时不会开始停写。独立备份完成后恢复原运行状态。升级时使用旧镜像备份和校验，成功后保持停写直至切换。备份失败或切换前路由检查失败时尝试恢复原服务。切换后若健康检查失败，尝试恢复原镜像和数据。自动数据恢复失败时应保持维护状态并核对备份。
+日记原生备份包含业务数据、密码和回收站。收据保存卷名、镜像、SHA 和校验结果。容器状态无法确认时不会开始停写。独立备份完成后恢复原运行状态。升级时使用旧镜像备份和校验，成功后保持停写直至切换。停写、备份或切换前路由检查失败时，按原运行状态尝试恢复服务。切换后若健康检查失败，尝试恢复原镜像和数据。自动数据恢复失败时应保持维护状态并核对备份。
 
 日记的 `restore --dry-run` 执行完整性验证。实际恢复需输入应用 ID 和 `RESTORE`，替换前会再次备份。日记回滚先备份当前数据，再切换前一发行版本。涉及数据格式变化时须核对备份和恢复记录。当前版本与回滚引用不参与历史版本清理。静态应用备份和恢复详见[备份与恢复](BACKUP_AND_RECOVERY.md)。
 
@@ -124,4 +124,4 @@ ssh -N -L 8091:127.0.0.1:8091 user@server
 
 访问 `http://127.0.0.1:8091/admin/`。应用的“打开”按钮前往公开 Origin 和应用路径。维护操作要求管理员密码与目标 ID，更新平台使用 `self`。应用条目支持 `description` 和 `icon_path`，图标使用门户 `/assets/` 下的同源图片。已保存展示布局时，可在“编辑展示”中添加新应用或覆盖展示字段。操作接口和任务查询见 [API](API.md)。
 
-按[开发指南](DEVELOPMENT.md)准备隔离 Docker Engine。运行 `tests/integration/run.sh --managed-only` 可单独验证托管流程。`PAGEHUB_TEST_DIARY_IMAGE` 指定日记镜像，`PAGEHUB_TEST_DIARY_SOURCE` 指向容器内同版本的只读源码目录。自动化覆盖范围和仍需实机验收的项目见[测试说明](TESTING.md)。
+按[容器集成步骤](TESTING.md#容器集成)准备独立 Docker Engine 和测试容器。在容器内运行 `/workspace/tests/integration/run.sh --managed-only` 可单独验证托管流程。`PAGEHUB_TEST_DIARY_IMAGE` 指定日记镜像，`PAGEHUB_TEST_DIARY_SOURCE` 指向容器内同版本的只读源码目录。实机验证项目见[发布验收](TESTING.md#发布验收)。

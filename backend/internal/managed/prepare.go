@@ -156,7 +156,7 @@ func (s Service) prepareCompose(ctx context.Context, a *registry.Record, stage, 
 		return err
 	}
 	buildFile := filepath.Join(stage, "build.json")
-	// 给本次构建设置 SHA 标签，随后只使用真实镜像 ID。
+	// 构建使用提交摘要作为标签，部署固定到实际镜像 ID。
 	web["image"] = tag
 	if err = registry.WriteJSON(buildFile, config, 0600); err != nil {
 		return err

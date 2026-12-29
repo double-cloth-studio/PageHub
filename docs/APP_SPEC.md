@@ -1,10 +1,10 @@
 # 应用包与清单
 
-`add-app`、`adopt-app` 和带包路径的 `update` 使用本文格式。Git 托管应用改用 [统一部署配置](UNIFIED_DEPLOYMENT.md)。从 [应用模板](../apps/_template/app.yaml) 开始，按 [JSON Schema](../config/schema/app.schema.json) 检查字段。Runner 的 [Go 清单校验](../backend/internal/manifests/manifest.go) 还会检查路径、种类和权限之间的约束。
+`add-app`、`adopt-app` 和带包路径的 `update` 使用本文格式。Git 托管应用使用[统一部署配置](UNIFIED_DEPLOYMENT.md)。从[应用模板](../apps/_template/README.md)开始，按 [JSON Schema](../config/schema/app.schema.json) 检查字段。Runner 的 [Go 清单校验](../backend/internal/manifests/manifest.go) 还会检查路径、种类和权限之间的约束。
 
 ## 归档与公共字段
 
-- 上传 `.zip` 或 `.tar.gz`，根目录放一份单文档 `app.yaml`。包内不能包含其他 `app.yaml`、生产 `.env`、密钥、Git 元数据或 `pagehub.*` 生成文件。可提供 `.env.example`。文件数、大小和路径限制见[导入事务](APP_ADAPTER.md)。
+- 使用 `.zip` 或 `.tar.gz`，根目录必须有且仅有一份名为 `app.yaml` 的普通文件，大小写须完全一致，内容为单个 YAML 文档。包内其他位置不得使用该名称。所有路径分量都要避开 `.git`、`.env`、`.env.*`、`*.pem`、`*.key`、`id_rsa` 和 `pagehub.*`，允许提供 `.env.example`。文件数、大小和路径限制见[导入事务](APP_ADAPTER.md)。
 - 模板应提供 `schema_version: 1`、`id`、`name`、`version`、`kind`、`path`、`startup`、`visibility`、`route_mode`、`source`、`lifecycle.allow` 和 `backup.mode`。没有容器操作时写 `allow: []`。可选的 `icon_path` 指向门户 `/assets/` 下的同源图片。
 - ID 为 2 到 48 位，以小写字母开头，后续允许小写字母、数字和连字符。默认容器项目名是 `pagehub-<id>`，平台保留 `pagehub-portal`、`pagehub-gateway`。
 - 应用路径形如 `/demo/`，不能重复或互相嵌套。避开 `/_pagehub/`、`/admin/` 及 `/healthz/`。公开入口共享同一 Origin，私有应用在网关返回 403。容器应用按需配置 `strip_prefix` 或 `preserve_prefix`，并自行适配资源、Cookie 和跳转路径。

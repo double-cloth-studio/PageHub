@@ -1,6 +1,6 @@
 # 测试、性能与发布验收
 
-## 日常检查
+## 环境与日常检查
 
 在仓库根目录执行。环境要求见[开发指南](DEVELOPMENT.md)。首次拉取工具链、依赖和漏洞库需要网络。竞态检测需要 CGO 及 C 编译器。
 
@@ -17,14 +17,30 @@ npm --prefix frontend test
 npm --prefix frontend run build
 npm --prefix frontend audit
 git ls-files -z '*.sh' | xargs -0 -n 1 bash -n
+git ls-files -z '*.py' | PYTHONPYCACHEPREFIX="$PWD/tmp/pycache" xargs -0 python3 -m py_compile
 bash tests/integration/platform.sh
+git diff --check
 ```
 
 - [平台脚本测试](../tests/integration/platform.sh)在临时目录内执行真实打包、升级、回滚、健康检查和门户备份恢复。用命令桩替换 systemd、容器及权限操作，使用真实 SQLite 校验不完整快照与恢复前的安全备份。测试包含预期失败日志，请核对退出码。
 - [任务并发回归](../backend/internal/control/control_test.go)覆盖提交快照、重复操作、查询与终态。定位时可单独运行 `go -C backend test -race ./internal/control -run '^TestJobSnapshotAndConcurrentSubmission$' -count=100`。
 - 允许访问 GitHub 时，在 Bash 单独执行 `PAGEHUB_TEST_GIT_NETWORK=true go -C backend test -count=1 -v ./internal/managed -run '^TestGitSourceFreeze$'`。该用例只向临时目录导出冻结版本的 Whalgebra 静态文件。
-- 前端测试包括传输错误、会话隔离、并发上限、取消轮询、搜索、布局和游戏逻辑。生产构建先执行 `vue-tsc --noEmit`。浏览器检查按[本地联调](DEVELOPMENT.md)启动演示环境，使用模拟凭据。
 - 配置变更时用支持 JSON Schema 2020-12 的工具核对[部署示例](../config/pagehub.yaml.example)、[模板](../apps/_template/app.yaml)和三个应用示例，并运行 Go 校验。运行时还检查权限、文件和已登记的资源。
+
+## 前端与浏览器
+
+`npm --prefix frontend test` 覆盖请求取消、会话隔离、并发限制、弹幕顺序、演示路由、项目布局和游戏逻辑。生产构建先运行 `vue-tsc --noEmit`。按[本地联调](DEVELOPMENT.md#前端)启动演示服务，使用模拟凭据。至少检查桌面、窄屏触控、键盘和减少动态效果四种使用条件。
+
+| 场景 | 验收标准 |
+| --- | --- |
+| 首页与项目 | 页面有内容且无横向溢出。搜索、无结果、清空、缩放、拖动和返回均可操作，返回后焦点可见 |
+| 游戏 | 方向键接管、暂停、继续、死亡与重开正常。切到后台或暂停时停止持续绘制，调整视口后保留游戏状态 |
+| 登录与任务 | 未登录时不请求管理目录。检查启停、任务轮询和审计，退出时取消请求，旧响应不能写回新会话。浏览器存储中无管理凭据 |
+| 目录故障 | 让公开目录返回 503，快照可用时只展示未知状态，不发起逐项探测。管理目录失败时提示重试，不使用快照 |
+| 展示配置 | 保存成功后刷新核对。让保存返回 409，确认草稿保留且可重新加载。让管理读取返回 401，确认回到登录入口 |
+| 弹幕 | 验证发送、冷却、暂停、恢复和删除。切断 SSE 后恢复连接，延迟历史响应并穿插删除、设置事件，确认消息不重复、状态不回退 |
+
+可用浏览器网络拦截模拟失败与延迟。正常流程检查控制台、未处理异常、网络请求和页面遮挡。故障用例只应出现预期的失败。真实 Cookie、来源校验和跨进程行为使用下列服务测试验证。
 
 ## Linux 三进程联调
 
@@ -47,38 +63,26 @@ go -C backend test ./internal/manifests -run '^$' -bench BenchmarkValidateStatic
 go -C backend test ./internal/importer -run '^$' -bench BenchmarkExtractSiblings -benchmem -benchtime=5x -count=5
 ```
 
-2026-12-12，Windows amd64，Intel Core Ultra 9 275HX。以 `ee54216` 为改造前代码，前后使用相同测试负载，表中为五次中位数。展示与配置使用 Go 1.27.1，清单与归档使用 Go 1.27.5。旧代码没有这些基准，比较时需带入相同的基准函数，配置中保留相同的显式设置。字节为每次操作的累计分配量。
+在相同工具链、架构、CPU 配额、磁盘和输入规模下重复采样。保留各次输出，按基准名称分别比较 `ns/op`、`B/op` 与 `allocs/op` 的中位数和波动范围。归档测试包含磁盘读写，累计分配量无法反映峰值内存或部署延迟。
 
-| 负载 | 改造前 | 改造后 | 主要变化 |
-| --- | ---: | ---: | --- |
-| 100 个托管项目，展示校验 | 54.464 ms / 33,890,625 B | 0.561 ms / 360,468 B | 一次读取并按 ID 索引 |
-| 100 个项目，默认公开展示 | 1.151 ms / 467 次分配 | 0.624 ms / 232 次分配 | 复用准入计算和清单 |
-| 512 个应用，单核配置校验 | 7.630 ms / 5,225,416 B | 1.302 ms / 118,919 B | 排序判重、复用正则 |
-| 单份静态清单校验 | 8.204 µs / 69 次分配 | 0.903 µs / 1 次分配 | 复用已编译正则 |
-| 解压同目录 128 个图标 | 580,168 B / 12,375 次分配 | 298,216 B / 5,132 次分配 | 复用已创建目录，磁盘耗时波动大 |
+浏览器测试固定浏览器版本、视口、项目数量和缓存状态。分别测量首屏与登录后加载的 JS、首轮目录和状态请求数。SSE 连接单独计数，排除下一轮定时刷新。使用性能面板观察暂停前后和页面隐藏时的绘制、反复进出项目空间后的事件监听及内存占用。
 
-浏览器演示使用 Node.js 26.13.0、Vite 7.3.8 和 8 个项目。统计从打开页面到首轮状态结束的 `/_pagehub/` 与 `/admin/api/` 请求，含 SSE，不计静态资源与下一轮定时刷新。
+## 容器集成
 
-| 指标 | 改造前 | 改造后 |
-| --- | ---: | ---: |
-| 公开首页请求 | 13 | 12 |
-| 管理页打开并登录 | 24，其中状态探测 16 | 13，其中状态探测 8 |
-| 首载 JS，Vite 报告原始 / gzip | 251.87 / 94.14 kB | 245.01 / 92.64 kB |
-| 登录后按需加载的管理 JS | 已并入首载 | 16.01 / 6.52 kB |
+只在空白、独立的 Linux Docker Engine 上运行。[集成入口](../tests/integration/run.sh)需要宿主网络、Docker Socket 和共享运行目录，会创建和清理容器、网络及测试数据。禁止在业务主机或共享 Docker 环境运行。
 
-全部 JS 的 gzip 大小合计由 94.14 增至 99.16 kB，公开页面免载管理模块。健康检查另用 Git Bash、四个各等待 300 ms 的 curl 命令桩及空 Runner，五次中位数从 1,635 ms 降到 623 ms。以上数据反映特定负载，不能用于推断生产网络延迟或发布耗时。
+1. 按 [CI 工作流](../.github/workflows/ci.yml)构建三个 Linux 程序和门户，获取工作流锁定的日记源码，以相同 commit 构建日记镜像。
+2. 生成源码包并解压到空目录，放入 `bin/` 与 `frontend/dist/`。依照工作流构建测试镜像、创建专用卷并传入挂载和环境变量。测试根目录必须包含 `pagehub-test`。
+3. 在测试容器中执行 `/workspace/tests/integration/run.sh`，核对[导入与网关](../tests/integration/verify.py)、[门户与弹幕](../tests/integration/ui_verify.py)和[托管应用](../tests/integration/managed_verify.py)。`--managed-only` 只验证托管流程。检查退出状态，测试结束后核对隔离环境中的残留资源。
 
-## 本轮验证范围
+## 发布验收
 
-- Windows 普通测试和竞态测试各通过 148 项，默认跳过 9 项。Linux amd64 在 WSL 执行 14 个包的测试二进制，通过 174 项，默认仅跳过联网用例，覆盖 Windows 未执行的文件锁、进程和脚本场景。计数含子测试。单独在 Windows 启用 GitHub 用例，成功冻结并导出 Whalgebra `693ca422c6d3fc6fcd4ea20559c77fded15bd1f6`。
-- 任务并发用例另跑 150 次普通测试和 100 次竞态测试。Go 静态检查、模块校验、三个程序的本机构建、Linux amd64 与 arm64 交叉编译通过。三进程联调和平台脚本测试在 WSL 通过。
-- 前端测试 18 项通过，TypeScript 与生产构建通过。`govulncheck` 和 `npm audit` 本次均无发现。扫描结果只针对当次使用的版本和公告库。
-- Playwright 驱动 Edge 检查 1440×900 和 390×844 的首页、项目搜索、无结果与清空、返回、弹幕发送、管理登录、保存、暂停与恢复、启动、审计和退出。正常流程无浏览器警告、脚本错误或页面横向溢出。故障注入覆盖首次 SSE 断开重连、清单 503 后展示静态快照且不探测、保存 409 保留草稿和注销中断轮询。
+| 范围 | 验收标准 |
+| --- | --- |
+| 附件 | [标签发布工作流](../.github/workflows/release.yml)按 `VERSION` 核对标签。下载草稿中的源码包和两种架构的离线包，分别验证外部摘要和适用的内部清单，检查分发范围及敏感文件 |
+| 安装 | 在对应架构的独立主机安装实际附件，核对 `restart.sh --check`、`/healthz`、门户首页内容与 `pagehub doctor`。重复安装保留凭据、工程名和数据卷 |
+| 升级与恢复 | 在专用测试机演练平台更新、回滚、应用停写备份与[恢复](RESTORE.md)，核对失败后的原服务、登记、路由、消息和数据摘要 |
+| 断网与重启 | 按[离线部署](OFFLINE_DEPLOYMENT.md)验证断网安装和服务恢复。分别验证 Docker 与[整机重启](STARTUP_AND_REBOOT.md#整机验收)，比较启动标识、应用状态、卷名和数据摘要 |
+| 对外访问 | 在实际 TLS 代理或隧道后核对公开路径、应用跳转、浏览器写入及弹幕。管理路径只通过本机或 SSH 转发访问 |
 
-## 真实部署验收
-
-[CI](../.github/workflows/ci.yml) 构建镜像、解压源码发布包并执行[容器集成](../tests/integration/run.sh)，覆盖[应用导入与网关](../tests/integration/verify.py)、[门户与弹幕](../tests/integration/ui_verify.py)和[托管应用](../tests/integration/managed_verify.py)。只在独立的空白 Docker Engine 执行，测试会使用宿主网络、共享 Socket 并创建和清理资源。
-
-本轮 Docker Desktop 的 Linux Engine 未运行，WSL 用户没有访问 Docker Socket 的权限。真实容器链路及远程 CI 未执行。发布前还需在专用 Linux VM 验证安装、重复安装、平台切换与回滚、断网安装、Docker 重启及整机重启，按[重启脚本](../tests/reboot/verify.sh)核对 boot_id、卷名和数据摘要。真实 TLS 隧道及 arm64 实机另行验收。
-
-历史记录中，2026-11-16 曾覆盖真实容器导入、离线包和静态恢复，2026-12-01 使用 Travel Diary `ddd2fed` 验证接管、备份恢复与模拟 HTTPS 写入。历史结果仅供定位差异，当前版本需重新验收。
+发布工作流在各架构运行后端和前端检查，并从草稿下载附件进行安装和健康验收。目标环境的重启、故障恢复和断网试验须在授权的隔离主机上独立完成。

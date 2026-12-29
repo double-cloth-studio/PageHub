@@ -1,13 +1,15 @@
 # 架构与运行边界
 
-[系统总体图](../README.md#系统架构)展示网络入口与数据流。三个 Go 进程分别由 `backend/cmd/manager`、`cmd/runner` 和 `cmd/social` 组装。部署环境还包括两个 Caddy 容器和一个按需执行的平台更新服务。
+[系统总体图](../README.md#系统架构)展示网络入口与数据流。三个 Go 进程分别由 [Manager](../backend/cmd/manager)、[Runner](../backend/cmd/runner) 和 [Social](../backend/cmd/social) 组装。部署环境还包括两个 Caddy 容器和一个按需执行的平台更新服务。
 
 ## 进程与模块
+
+下表的 Go 包位于 [backend/internal](../backend/internal)。
 
 | 模块 | 职责与调用边界 |
 | --- | --- |
 | `frontend/src` | `App.vue` 负责首页、项目空间、登录及公开清单。`AdminDashboard.vue` 在登录后加载并管理任务和审计。HTTP 统一经 `api/client.ts`，实时事件由弹幕组件消费。 |
-| `internal/httpapi` | 有大小限制的单对象 JSON 解码、统一响应头、Unix Socket 监听与 HTTP 连接池。无运维依赖。 |
+| `httpapi` | 有大小限制的单对象 JSON 解码、统一响应头、Unix Socket 监听与 HTTP 连接池。无运维依赖。 |
 | `control`、`auth` | Manager 分离公开只读、登录、管理和社交代理路由。任务状态由 `jobs.go` 维护，`runner.go` 定义命令边界。密码验证与会话读写分别加锁。 |
 | `presentation`、`registry` | 前者根据登记、离线审核和展示配置生成目录。后者读取登记、检查指纹和冲突，提供原子文件写入与跨进程锁。 |
 | `desired`、`managed` | 解析期望配置，冻结远端提交，生成审批计划，执行托管应用变更并协调平台更新。 |
@@ -17,8 +19,8 @@
 
 ## 三条主路径
 
-1. **公开访问。** 共享网关通过 `pagehub-ingress` 连接 Portal 和应用 Web 服务，静态站点直接读取只读挂载。Manager 接受公开清单与状态请求，向 Runner 查询实际状态。Manager 不可用时，门户回退到网关静态清单并显示状态未知。弹幕使用独立连接。
-2. **管理操作。** 浏览器经 SSH 转发访问 Manager。通过会话或 Token 鉴权后，Manager 持久化排队记录，向 Runner 提交含应用指纹的执行计划。Runner 复核登记与授权。CLI 直接调用同一 Runner 二进制。Manager 重启时标记中断任务，有独立请求 ID 的平台更新继续查询收据。
+1. **公开访问。** 共享网关通过 `pagehub-ingress` 连接 Portal 和应用 Web 服务，静态站点直接读取只读挂载。Manager 接受公开清单与状态请求，向 Runner 查询实际状态。公开清单请求失败时，门户读取网关静态清单，显示状态未知并暂停逐项探测。管理清单只从已鉴权的 Manager 获取。弹幕使用独立连接。
+2. **管理操作。** 浏览器经 SSH 转发访问 Manager。通过会话或 Token 鉴权后，Manager 持久化排队记录，向 Runner 提交含应用指纹的执行计划。Runner 复核登记与授权。CLI 直接调用同一 Runner 二进制。Manager 原子保存任务快照。重启时标记中断任务，有独立请求 ID 的平台更新通过收据确认终态。
 3. **版本切换。** 按需依次获取平台锁、应用锁、路由锁。路由锁内重新加载登记，复核版本、项目名和路径。候选路由通过验证后发布，失败时尝试恢复原配置与快照。多个应用逐项提交，已完成项保留。操作中断后的实际状态由 `pagehub status`、`doctor` 和收据确认。
 
 ## 默认文件布局
@@ -35,4 +37,4 @@
 | `state/portal`、`state/offline`、`state/social/messages.db` | 展示配置、版本审核与弹幕 |
 | `secrets/`、`backups/` | 受限凭据和备份，独立于代码发行目录 |
 
-受控进程之间使用本机 Unix Socket。具体地址、权限和公开范围见[安全说明](SECURITY.md)。应用备份、门户备份和平台切版保护的对象不同，恢复前先核对[备份范围](BACKUP_AND_RECOVERY.md)。
+Manager 通过 Unix Socket 调用 Runner。Social 分别监听公开和管理 Socket。具体地址、权限和公开范围见[安全说明](SECURITY.md)。应用备份、门户备份和平台切版保护的对象不同，恢复前先核对[备份范围](BACKUP_AND_RECOVERY.md)。
