@@ -1,10 +1,14 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref } from "vue";
+import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { ApiError, request, sessionExpired } from "../../api/client";
+import Modal from "../../ui/Modal.vue";
 import Icon from "../../ui/Icon.vue";
 import { insertMessage, mergeHistory, type Message } from "./messages";
 const props = defineProps<{ open: boolean; token: string }>();
 const emit = defineEmits<{ close: []; expired: []; message: [message: Message] }>();
+const flying = defineModel<boolean>("flying", { default: false });
+const reconnecting = ref(false);
+const deleting = ref("");
 const messages = ref<Message[]>([]);
 const content = ref("");
 const error = ref("");
@@ -13,6 +17,23 @@ const sending = ref(false);
 const cooldown = ref(0);
 const enabled = ref(true);
 const length = computed(() => Array.from(content.value.trim()).length);
+const connection = computed(() => {
+  if (reconnecting.value) return "实时连接中断，正在重连…";
+  if (!available.value) return error.value ? "暂时无法加载历史消息" : "正在连接…";
+  if (!enabled.value) return "已暂停发布，仍可阅读历史消息。";
+  return props.token ? "允许访客发布弹幕" : "写一句话，和路过的人打个招呼。";
+});
+let sentId = "";
+watch(
+  () => props.open,
+  (open) => {
+    if (open || !sentId) return;
+    const message = messages.value.find((item) => item.id === sentId);
+    if (message && flying.value) emit("message", message);
+    sentId = "";
+  },
+  { flush: "post" },
+);
 const changing = ref(false);
 const controller = new AbortController();
 const { signal } = controller;
@@ -54,7 +75,10 @@ async function load() {
   pending = updates;
   try {
     const data = await request<{ messages: Message[]; enabled: boolean }>(
-      "/_pagehub/social/messages", "", "GET", requestSignal,
+      "/_pagehub/social/messages",
+      "",
+      "GET",
+      requestSignal,
     );
     if (requestSignal.aborted) return;
     messages.value = mergeHistory(data.messages, updates);
@@ -83,21 +107,17 @@ async function send() {
   sending.value = true;
   error.value = "";
   try {
-    const message = await request<Message>(
-      "/_pagehub/social/messages",
-      "",
-      "POST",
-      signal,
-      { content: sent.trim() },
-    );
+    const message = await request<Message>("/_pagehub/social/messages", "", "POST", signal, {
+      content: sent.trim(),
+    });
     if (signal.aborted) return;
     receive(message);
+    if (props.open && !props.token && flying.value) sentId = message.id;
     if (content.value === sent) content.value = "";
     cooldown.value = 15;
   } catch (cause) {
     if (signal.aborted) return;
-    if (cause instanceof ApiError && cause.status === 429)
-      cooldown.value = cause.retryAfter || 15;
+    if (cause instanceof ApiError && cause.status === 429) cooldown.value = cause.retryAfter || 15;
     error.value = cause instanceof Error ? cause.message : "发送失败";
   } finally {
     deletedWhileSending.clear();
@@ -105,17 +125,23 @@ async function send() {
   }
 }
 async function remove(message: Message) {
+  if (deleting.value || !confirm("删除这条弹幕？访客将无法再看到它。")) return;
+  deleting.value = message.id;
+  error.value = "";
   try {
     await request(
       `/admin/api/social/messages/${encodeURIComponent(message.id)}/delete`,
       props.token,
-      "POST", signal,
+      "POST",
+      signal,
     );
     if (!signal.aborted) discard(message.id);
   } catch (cause) {
     if (signal.aborted) return;
     if (sessionExpired(cause)) return emit("expired");
     error.value = cause instanceof Error ? cause.message : "删除失败";
+  } finally {
+    deleting.value = "";
   }
 }
 async function toggle() {
@@ -125,7 +151,10 @@ async function toggle() {
   const version = settingsVersion;
   try {
     const result = await request<{ enabled: boolean }>(
-      "/admin/api/social/settings", props.token, "PUT", signal,
+      "/admin/api/social/settings",
+      props.token,
+      "PUT",
+      signal,
       { enabled: !enabled.value },
     );
     // 同一修改也会通过 SSE 到达，不能再把已经更新的值反转一次。
@@ -146,8 +175,12 @@ function connect() {
     if (stream !== source) return;
     try {
       const message = JSON.parse(event.data);
-      if (typeof message?.id !== "string" || typeof message.content !== "string" ||
-          typeof message.created_at !== "string") return;
+      if (
+        typeof message?.id !== "string" ||
+        typeof message.content !== "string" ||
+        typeof message.created_at !== "string"
+      )
+        return;
       receive(message);
       available.value = true;
     } catch {
@@ -170,17 +203,16 @@ function connect() {
     if (stream !== source) return;
     clearTimeout(initialLoad);
     retry = 0;
+    reconnecting.value = false;
     void load();
   };
   stream.onerror = () => {
     if (stream !== source || signal.aborted) return;
+    reconnecting.value = true;
     stream.close();
     source = undefined;
     clearTimeout(reconnect);
-    reconnect = setTimeout(
-      connect,
-      Math.min(60000, 1000 * 2 ** Math.min(retry++, 6)),
-    );
+    reconnect = setTimeout(connect, Math.min(60000, 1000 * 2 ** Math.min(retry++, 6)));
   };
 }
 onMounted(() => {
@@ -189,11 +221,14 @@ onMounted(() => {
   clock = setInterval(() => {
     if (cooldown.value > 0) cooldown.value--;
     replay++;
-    if (replay % 18 === 3 && messages.value.length && !document.hidden)
-      emit(
-        "message",
-        messages.value[Math.floor(replay / 18) % messages.value.length]!,
-      );
+    if (
+      flying.value &&
+      !props.token &&
+      replay % 18 === 3 &&
+      messages.value.length &&
+      !document.hidden
+    )
+      emit("message", messages.value[Math.floor(replay / 18) % messages.value.length]!);
   }, 1000);
 });
 onBeforeUnmount(() => {
@@ -207,71 +242,148 @@ onBeforeUnmount(() => {
 });
 </script>
 <template>
-  <aside v-if="open" class="side-panel social-panel" aria-label="弹幕面板">
+  <component
+    :is="token ? 'section' : Modal"
+    v-if="open"
+    label="弹幕面板"
+    :class="token ? 'social-management' : 'side-panel social-panel'"
+    dismissible
+    @close="emit('close')"
+  >
     <div class="panel-heading">
       <div>
-        <h2>留下一个想法</h2>
-        <p>在这个小小的数字空间里相遇。</p>
+        <h2>{{ token ? "发布设置" : "弹幕" }}</h2>
+        <p role="status">{{ connection }}</p>
       </div>
-      <button class="icon-button" aria-label="关闭弹幕" @click="emit('close')">
+      <button v-if="!token" class="icon-button" aria-label="关闭弹幕" @click="emit('close')">
         <Icon name="close" />
+      </button>
+      <button v-else class="button" :disabled="changing || !available" @click="toggle">
+        {{ changing ? "处理中…" : enabled ? "暂停发布" : "恢复发布" }}
       </button>
     </div>
     <form @submit.prevent="send">
-      <label for="danmaku-input">你的弹幕</label
-      ><textarea
+      <textarea
         id="danmaku-input"
         v-model="content"
-        placeholder="Say something…"
+        aria-label="你的弹幕"
+        placeholder="想说点什么？"
         rows="3"
         :disabled="!available || !enabled"
+        @keydown.ctrl.enter.prevent="send"
+        @keydown.meta.enter.prevent="send"
       />
       <div class="composer-bottom">
-        <span class="mono" :class="{ invalid: length > 100 }"
-          >{{ length }} / 100</span
-        ><button
+        <button
+          v-if="!token"
+          type="button"
+          class="text-button"
+          :aria-pressed="flying"
+          @click="flying = !flying"
+        >
+          <Icon :name="flying ? 'pause' : 'play'" :size="16" />{{
+            flying ? "隐藏飘屏" : "开启飘屏"
+          }}
+        </button>
+        <span class="mono" :class="{ invalid: length > 100 }">{{ length }}/100</span>
+        <button
           class="button primary"
           :disabled="
-            sending ||
-            cooldown > 0 ||
-            !available ||
-            !enabled ||
-            length < 1 ||
-            length > 100
+            sending || cooldown > 0 || !available || !enabled || length < 1 || length > 100
           "
         >
-          {{
-            cooldown ? `${cooldown}s 后发送` : sending ? "发送中…" : "发送弹幕"
-          }}<Icon name="arrow" :size="16" />
+          {{ cooldown ? cooldown + " 秒" : sending ? "发送中…" : "发送"
+          }}<Icon v-if="!cooldown" name="arrow" :size="16" />
         </button>
       </div>
     </form>
-    <p v-if="!enabled" class="message">管理员已暂停发布弹幕。</p>
     <p v-if="error" class="message error" role="alert">
-      {{ error }} <button class="text-button" @click="load">重试</button>
+      {{ error }}<button v-if="!available" class="text-button" @click="load">重试</button>
     </p>
-    <div class="history-heading">
-      <span>最近的声音</span><span class="mono">{{ messages.length }}</span
-      ><button v-if="token" class="text-button" :disabled="changing" @click="toggle">
-        {{ enabled ? "暂停发布" : "恢复发布" }}
-      </button>
-    </div>
+    <h3 class="history-heading">
+      最近弹幕 <span class="mono muted">{{ messages.length }}</span>
+    </h3>
     <ol class="message-history">
       <li v-for="message in messages" :key="message.id">
-        <p>{{ message.content }}</p>
-        <time>{{
-          new Date(message.created_at).toLocaleString("zh-CN")
-        }}</time><button
+        <div>
+          <p>{{ message.content }}</p>
+          <time :datetime="message.created_at">{{
+            new Date(message.created_at).toLocaleString("zh-CN")
+          }}</time>
+        </div>
+        <button
           v-if="token"
-          class="text-button"
+          class="text-button danger"
+          :disabled="!!deleting"
           @click="remove(message)"
         >
-          删除
+          {{ deleting === message.id ? "删除中…" : "删除" }}
         </button>
       </li>
     </ol>
-    <p v-if="!messages.length && available" class="empty-copy">
-      还没有弹幕，写下第一条吧。
-    </p>
-  </aside>
+    <p v-if="!messages.length && available" class="empty-copy">还没有人留言。</p>
+  </component>
 </template>
+<style scoped>
+textarea {
+  min-height: 84px;
+  max-height: 180px;
+  display: block;
+}
+.composer-bottom,
+.message-history li {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  justify-content: space-between;
+  padding: 12px 0;
+}
+.composer-bottom {
+  flex-wrap: wrap;
+}
+.composer-bottom .mono {
+  margin-left: auto;
+}
+.composer-bottom .text-button {
+  padding: 6px;
+  gap: 4px;
+  font-size: 13px;
+}
+.history-heading {
+  padding-top: 20px;
+  margin-top: 8px;
+  border-top: 1px solid var(--line);
+}
+.history-heading span {
+  margin-left: 8px;
+}
+.message-history time {
+  font-size: 12px;
+  color: var(--muted);
+}
+.message-history li > div {
+  min-width: 0;
+}
+.message-history button,
+.panel-heading .button {
+  flex: none;
+}
+.message-history p {
+  margin-bottom: 4px;
+  font-size: 15px;
+}
+.social-management {
+  max-width: 800px;
+}
+@media (max-width: 359px) {
+  .composer-bottom {
+    gap: 4px;
+  }
+  .composer-bottom .button {
+    padding-inline: 10px;
+  }
+  .composer-bottom .mono {
+    font-size: 12px;
+  }
+}
+</style>

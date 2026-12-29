@@ -1,8 +1,9 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, onUnmounted, ref, toRaw } from "vue";
+import { computed, onBeforeUnmount, onMounted, ref, toRaw } from "vue";
 import type { AppEntry } from "../../models/app";
 import type { DisplayProject, Presentation } from "../../models/presentation";
 import { ApiError, request, sessionExpired } from "../../api/client";
+import ProjectIcon from "../../ui/ProjectIcon.vue";
 import Icon from "../../ui/Icon.vue";
 const props = defineProps<{
   settings: Presentation;
@@ -12,7 +13,6 @@ const props = defineProps<{
 const emit = defineEmits<{
   saved: [settings: Presentation];
   reload: [settings: Presentation];
-  close: [];
   expired: [];
 }>();
 const controller = new AbortController();
@@ -23,15 +23,37 @@ const conflict = ref(false);
 const saving = ref(false);
 const dirty = ref(false);
 const dragged = ref(-1);
-const panel = ref<HTMLElement>();
-const previousFocus = document.activeElement;
+const target = ref(-1);
+const expanded = ref("");
+const failedAvatar = ref("");
+function preview(path?: string) {
+  if (!path?.startsWith("/assets/")) return;
+  try {
+    const decoded = decodeURIComponent(path);
+    if (!decoded.includes("..") && !decoded.includes("\\") && /\.[a-z0-9]+$/i.test(decoded))
+      return path;
+  } catch {
+    return;
+  }
+}
+function endDrag() {
+  dragged.value = -1;
+  target.value = -1;
+}
 const byId = computed(() => new Map(props.apps.map((app) => [app.id, app])));
 const unlisted = computed(() => {
   const ids = new Set(draft.value.projects.map((project) => project.appId));
   return props.apps.filter((app) => !ids.has(app.id));
 });
 function move(from: number, to: number) {
-  if (from < 0 || from >= draft.value.projects.length || from === to || to < 0 || to >= draft.value.projects.length) return;
+  if (
+    from < 0 ||
+    from >= draft.value.projects.length ||
+    from === to ||
+    to < 0 ||
+    to >= draft.value.projects.length
+  )
+    return;
   const project = draft.value.projects.splice(from, 1)[0]!;
   draft.value.projects.splice(to, 0, project);
   dirty.value = true;
@@ -49,10 +71,8 @@ function add(app: AppEntry) {
   dirty.value = true;
 }
 function remove(project: DisplayProject) {
-  if (!confirm("确认移除此主页展示项？应用数据将保留。")) return;
-  draft.value.projects = draft.value.projects.filter(
-    (item) => item.id !== project.id,
-  );
+  if (!confirm("从主页移除此展示项？应用数据将保留。")) return;
+  draft.value.projects = draft.value.projects.filter((item) => item.id !== project.id);
   dirty.value = true;
 }
 async function save() {
@@ -72,6 +92,8 @@ async function save() {
     );
     if (signal.aborted) return;
     dirty.value = false;
+    draft.value = structuredClone(result);
+    conflict.value = false;
     emit("saved", result);
   } catch (cause) {
     if (signal.aborted) return;
@@ -87,12 +109,7 @@ async function reload() {
   if (dirty.value && !confirm("重新加载会放弃当前修改，确认继续？")) return;
   saving.value = true;
   try {
-    const latest = await request<Presentation>(
-      "/admin/api/portal",
-      props.token,
-      "GET",
-      signal,
-    );
+    const latest = await request<Presentation>("/admin/api/portal", props.token, "GET", signal);
     if (signal.aborted) return;
     draft.value = structuredClone(latest);
     dirty.value = false;
@@ -107,10 +124,10 @@ async function reload() {
     saving.value = false;
   }
 }
-function close() {
-  if (saving.value) return;
-  if (!dirty.value || confirm("有尚未保存的修改，确认放弃？")) emit("close");
+function canLeave() {
+  return !saving.value && (!dirty.value || confirm("退出将放弃未保存的展示修改，确认继续？"));
 }
+defineExpose({ canLeave });
 function keywords(project: DisplayProject, event: Event) {
   project.keywords = (event.target as HTMLInputElement).value
     .split(/[,，]/)
@@ -130,131 +147,165 @@ function preventLeave(event: BeforeUnloadEvent) {
 
 onMounted(() => {
   window.addEventListener("beforeunload", preventLeave);
-  panel.value?.focus();
 });
 onBeforeUnmount(() => {
   controller.abort();
   window.removeEventListener("beforeunload", preventLeave);
 });
-onUnmounted(() => {
-  if (previousFocus instanceof HTMLElement && previousFocus.isConnected) previousFocus.focus();
-});
 </script>
 <template>
-  <section ref="panel" class="manager-panel" role="dialog" aria-modal="true" tabindex="-1" aria-label="展示管理" :aria-busy="saving" @keydown.esc.stop="close" @input="dirty = true">
-    <header class="panel-heading">
-      <div>
-        <h2>展示管理</h2>
-        <p>排序靠前的项目优先展示，首屏数量随窗口大小变化。</p>
-      </div>
-      <button class="icon-button" aria-label="关闭展示管理" :disabled="saving" @click="close">
-        <Icon name="close" />
-      </button>
-    </header>
-    <div :inert="saving">
+  <section class="manager-panel" aria-label="展示配置" :aria-busy="saving">
+    <div :inert="saving" @input="dirty = true">
+      <h2>个人资料</h2>
       <div class="profile-fields">
-        <label
-          >显示名称<input v-model="draft.profile.name" maxlength="60" /></label
-        ><label
-          >签名<input v-model="draft.profile.signature" maxlength="140" /></label
-        ><label>本地头像路径<input v-model="draft.profile.avatarPath" /></label>
+        <img
+          v-if="preview(draft.profile.avatarPath) && draft.profile.avatarPath !== failedAvatar"
+          :src="preview(draft.profile.avatarPath)"
+          alt="头像预览"
+          width="88"
+          height="88"
+          @error="failedAvatar = draft.profile.avatarPath"
+        />
+        <span v-else class="muted">暂无预览</span>
+        <label>显示名称<input v-model="draft.profile.name" maxlength="60" /></label>
+        <label>签名<input v-model="draft.profile.signature" maxlength="140" /></label>
+        <label>本地头像路径<input v-model="draft.profile.avatarPath" spellcheck="false" /></label>
       </div>
+      <h2>项目排序</h2>
+      <p class="muted">拖动或用上下按钮调整顺序。排在前面的项目优先出现在首屏。</p>
       <ol class="editor-list">
         <li
           v-for="(project, index) in draft.projects"
           :key="project.id"
-          @dragover.prevent
-          @drop.prevent="move(dragged, index)"
+          :class="{
+            dragging: dragged === index,
+            before: target === index && dragged > index,
+            after: target === index && dragged < index,
+          }"
+          @dragover.prevent="target = index"
+          @drop.prevent="
+            move(dragged, index);
+            endDrag();
+          "
         >
-          <button
-            class="drag-handle"
-            draggable="true"
-            aria-label="拖动排序"
-            @dragstart="dragged = index"
-            @dragend="dragged = -1"
-          >
-            <Icon name="grid" :size="16" />
-          </button>
-          <div class="editor-name">
-            <input
-              v-model="project.titleOverride"
-              :aria-label="`${project.appId} 展示标题`"
-              :placeholder="
-                byId.get(project.appId)?.name ||
-                project.appId
+          <div class="edit-row">
+            <span
+              class="drag-handle"
+              draggable="true"
+              title="拖动排序"
+              @dragstart="
+                dragged = index;
+                $event.dataTransfer?.setData('text/plain', project.id);
               "
-              maxlength="80"
-            /><span>{{ project.appId }}</span>
-            <details class="project-attributes">
-              <summary>图标、描述与关键词</summary>
-              <label
-                >本地图标路径<input
-                  v-model="project.iconPath"
-                  placeholder="/assets/projects/icon.webp" /></label
-              ><label
-                >项目描述<input
-                  v-model="project.descriptionOverride"
-                  maxlength="200" /></label
-              ><label
-                >关键词，以逗号分隔<input
-                  :value="(project.keywords || []).join(', ')"
-                  @change="keywords(project, $event)"
-              /></label>
-            </details>
+              @dragend="endDrag"
+            >
+              <Icon name="grip" :size="17" />
+            </span>
+            <ProjectIcon
+              :src="preview(project.iconPath || byId.get(project.appId)?.iconPath)"
+              :id="project.appId"
+              :name="project.titleOverride || byId.get(project.appId)?.name || project.appId"
+            />
+            <button
+              class="editor-name"
+              :aria-expanded="expanded === project.id"
+              @click="expanded = expanded === project.id ? '' : project.id"
+            >
+              <span
+                >{{ project.titleOverride || byId.get(project.appId)?.name || project.appId
+                }}<code>{{ project.appId }}</code></span
+              >
+              <Icon :name="expanded === project.id ? 'up' : 'down'" :size="17" />
+            </button>
+            <div class="edit-controls">
+              <label class="checkbox-label">
+                <input
+                  v-model="project.displayEnabled"
+                  type="checkbox"
+                  @change="dirty = true"
+                />
+                <Icon name="check" :size="16" />
+                显示
+              </label>
+              <button
+                class="icon-button"
+                :disabled="index === 0"
+                aria-label="上移"
+                @click="move(index, index - 1)"
+              >
+                <Icon name="arrowUp" :size="17" />
+              </button>
+              <button
+                class="icon-button"
+                :disabled="index === draft.projects.length - 1"
+                aria-label="下移"
+                @click="move(index, index + 1)"
+              >
+                <Icon name="arrowDown" :size="17" />
+              </button>
+              <button class="text-button danger" @click="remove(project)">移除</button>
+            </div>
           </div>
-          <label class="checkbox-label"
-            ><input
-              v-model="project.displayEnabled"
-              type="checkbox"
-              @change="dirty = true"
-            />显示</label
-          >
-          <button
-            class="icon-button"
-            :disabled="index === 0"
-            aria-label="上移"
-            @click="move(index, index - 1)"
-          >
-            <Icon name="up" :size="16" /></button
-          ><button
-            class="icon-button"
-            :disabled="index === draft.projects.length - 1"
-            aria-label="下移"
-            @click="move(index, index + 1)"
-          >
-            <Icon name="down" :size="16" /></button
-          ><button class="text-button" @click="remove(project)">移除</button>
+          <div v-if="expanded === project.id" class="project-attributes">
+            <label
+              >展示标题<input
+                v-model="project.titleOverride"
+                :placeholder="byId.get(project.appId)?.name || project.appId"
+                maxlength="80"
+            /></label>
+            <label
+              >本地图标路径<input
+                v-model="project.iconPath"
+                placeholder="/assets/projects/icon.webp"
+                spellcheck="false"
+            /></label>
+            <label
+              >项目描述<textarea
+                v-model="project.descriptionOverride"
+                :placeholder="byId.get(project.appId)?.description"
+                maxlength="200"
+                rows="2"
+              />
+            </label>
+            <label
+              >关键词，以逗号分隔<input
+                :value="(project.keywords || []).join(', ')"
+                @change="keywords(project, $event)"
+            /></label>
+          </div>
         </li>
       </ol>
-      <div class="add-projects">
+      <div v-if="unlisted.length" class="add-projects">
         <h3>添加已登记项目</h3>
-        <button v-for="app in unlisted" :key="app.id"
-            class="button"
-            :disabled="!(app.displayReady ?? app.offlineReady)"
-            @click="add(app)"
-          >
-            {{ app.name
-            }}<span>{{
-              (app.displayReady ?? app.offlineReady) ? "添加" : "暂不可展示"
-            }}</span>
-          </button>
-        <p>可添加已启用的公开托管应用，其他应用须先通过当前版本的离线审核。</p>
+        <p class="muted">可添加已启用的公开托管应用，其他应用须先通过当前版本的离线审核。</p>
+        <button
+          v-for="app in unlisted"
+          :key="app.id"
+          class="button"
+          :disabled="!(app.displayReady ?? app.offlineReady)"
+          @click="add(app)"
+        >
+          {{ app.name }}
+          <span>{{ (app.displayReady ?? app.offlineReady) ? "添加" : "暂不可展示" }}</span>
+        </button>
       </div>
+    </div>
+    <footer class="editor-footer">
       <p v-if="error" class="message error" role="alert">
         {{ error
-        }}<button v-if="conflict" class="text-button" @click="reload">
+        }}<button v-if="conflict" class="text-button" :disabled="saving" @click="reload">
           重新加载最新版本
         </button>
       </p>
-    </div>
-    <footer class="editor-footer">
-      <span class="mono"
-        >REV {{ draft.revision }}{{ dirty ? " · 未保存" : "" }}</span
-      ><button class="text-button" :disabled="saving || !dirty" @click="undo">
-        撤销修改</button
-      ><button class="button primary" :disabled="saving" @click="save">
-        {{ saving ? "保存中…" : "保存修改" }}<Icon name="check" :size="16" />
-      </button>
+      <div>
+        <span role="status" :class="dirty ? 'unsaved' : 'muted'"
+          >版本 {{ draft.revision }} · {{ dirty ? "未保存" : "已同步" }}</span
+        >
+        <button class="text-button" :disabled="saving || !dirty" @click="undo">撤销修改</button>
+        <button class="button primary" :disabled="saving || !dirty || conflict" @click="save">
+          {{ saving ? "处理中…" : "保存修改" }}<Icon name="check" :size="16" />
+        </button>
+      </div>
     </footer>
   </section>
 </template>

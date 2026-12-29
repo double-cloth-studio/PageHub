@@ -1,0 +1,548 @@
+.admin-dashboard {
+  height: 100%;
+  display: grid;
+  grid-template-columns: clamp(204px, 16vw, 248px) minmax(0, 1fr);
+}
+.admin-dashboard nav {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 28px 12px 16px;
+  overflow: auto;
+  background: var(--surface);
+  border-right: 1px solid var(--line);
+}
+.admin-brand {
+  padding: 0 16px 28px;
+}
+.admin-dashboard nav button {
+  display: flex;
+  gap: 14px;
+  align-items: center;
+  text-align: left;
+  padding: 12px 16px;
+  color: var(--muted);
+  border-radius: var(--radius);
+  font-size: 15px;
+}
+.admin-dashboard nav button:hover {
+  background: var(--raised);
+  color: var(--fg);
+}
+.admin-dashboard nav button[aria-current] {
+  background: var(--hover);
+  color: var(--fg);
+  font-weight: 600;
+}
+.admin-dashboard nav .select-field {
+  display: none;
+}
+.logout {
+  margin-top: auto;
+}
+.workspace {
+  height: 100%;
+  overflow-y: auto;
+  scroll-padding-block: 72px 100px;
+}
+.admin-inner {
+  padding: 32px var(--pad) 0;
+  margin: auto;
+  max-width: 1560px;
+}
+.admin-heading,
+.toolbar,
+.editor-footer > div,
+.edit-controls,
+.app-info,
+.app-actions,
+.app-maintenance,
+.app-maintenance > div {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.admin-heading {
+  justify-content: space-between;
+  margin-bottom: 24px;
+}
+.toolbar {
+  margin-bottom: 24px;
+  max-width: 680px;
+  gap: 16px;
+}
+.toolbar .select-field {
+  width: 200px;
+}
+.feedback {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  display: grid;
+  gap: 8px;
+  max-height: 30dvh;
+  overflow: auto;
+}
+.feedback:not(:empty) {
+  padding-bottom: 16px;
+  background: var(--page);
+}
+.admin-content {
+  padding-bottom: 32px;
+}
+.app-row,
+.app-columns {
+  display: grid;
+  grid-template-columns: minmax(0, 1.6fr) minmax(155px, 1fr) minmax(96px, 0.6fr) minmax(
+      325px,
+      1.5fr
+    );
+  gap: 16px;
+  align-items: center;
+  padding: 16px;
+}
+.app-columns {
+  color: var(--muted);
+  background: var(--surface);
+  border-block: 1px solid var(--line);
+  padding-block: 10px;
+}
+.app-list > li,
+.editor-list > li,
+.audit-panel details {
+  border-bottom: 1px solid var(--line);
+}
+.app-list > li:hover,
+.editor-list > li:hover,
+.audit-panel summary:hover {
+  background: var(--surface);
+}
+.app-info {
+  gap: 16px;
+  --icon-size: 36px;
+}
+.app-info > div {
+  min-width: 0;
+}
+.app-info h2 {
+  font-size: 16px;
+  margin-bottom: 4px;
+}
+.app-info h2 a:hover {
+  text-decoration: underline;
+}
+.app-info p,
+.app-path code,
+.app-maintenance code,
+.editor-name code {
+  color: var(--muted);
+  font-size: 13px;
+}
+.app-path {
+  font-size: 13px;
+}
+.app-actions {
+  gap: 2px;
+  flex-wrap: wrap;
+}
+.app-actions .text-button {
+  padding: 6px 8px;
+  gap: 5px;
+  font-size: 13px;
+}
+.app-actions [aria-expanded="true"] {
+  background: var(--hover);
+}
+.app-maintenance {
+  background: var(--surface);
+  padding: 16px;
+  flex-wrap: wrap;
+}
+.app-maintenance p {
+  flex: 1 0 100%;
+}
+.app-maintenance .risk-actions {
+  margin-left: auto;
+  gap: 4px;
+}
+.maintenance-intro {
+  max-width: 640px;
+}
+.maintenance-intro p {
+  font-size: 15px;
+  color: var(--muted);
+  margin: 16px 0 24px;
+}
+.maintenance-panel {
+  width: min(560px, 100% - 32px);
+}
+.maintenance-panel .panel-heading {
+  align-items: center;
+  margin-bottom: 12px;
+}
+.maintenance-panel .panel-heading button {
+  flex: none;
+}
+.maintenance-panel p {
+  margin: 12px 0;
+  color: var(--warning);
+}
+.maintenance-panel form {
+  display: grid;
+  gap: 16px;
+  margin-top: 20px;
+}
+.maintenance-panel label,
+.profile-fields label,
+.project-attributes label {
+  display: grid;
+  gap: 6px;
+  min-width: 0;
+}
+.facts {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 8px 16px;
+  padding: 16px 0;
+  border-block: 1px solid var(--line);
+}
+.facts dt,
+.audit-panel time {
+  color: var(--muted);
+}
+.audit-panel summary {
+  display: grid;
+  grid-template-columns: 16px minmax(0, 2fr) minmax(0, 1.25fr) 112px 168px;
+  gap: 16px;
+  align-items: center;
+  padding: 16px 8px;
+  overflow-wrap: anywhere;
+}
+.audit-panel summary::-webkit-details-marker {
+  display: none;
+}
+.audit-panel details[open] summary > svg {
+  transform: rotate(180deg);
+}
+.audit-panel .facts {
+  padding: 16px 32px;
+  border: 0;
+  background: var(--surface);
+}
+.manager-panel h2 {
+  margin-bottom: 8px;
+}
+.profile-fields {
+  display: grid;
+  grid-template-columns: 96px 1fr 1.4fr;
+  align-items: center;
+  gap: 16px 24px;
+  margin: 20px 0 32px;
+  max-width: 960px;
+}
+.profile-fields img,
+.profile-fields > span {
+  grid-row: span 2;
+  border-radius: 14px;
+}
+.profile-fields label:last-child {
+  grid-column: 2/-1;
+}
+.editor-list {
+  margin-top: 16px;
+  border-top: 1px solid var(--line);
+}
+.editor-list li {
+  position: relative;
+}
+.editor-list .dragging {
+  opacity: 0.4;
+}
+.editor-list .before {
+  box-shadow: inset 0 2px var(--success);
+}
+.editor-list .after {
+  box-shadow: inset 0 -2px var(--success);
+}
+.edit-row {
+  display: grid;
+  grid-template-columns: 24px auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 12px;
+  padding: 12px 8px;
+  --icon-size: 32px;
+}
+.drag-handle {
+  cursor: grab;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  height: 40px;
+  color: var(--muted);
+}
+.editor-name {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  text-align: left;
+  font-size: 15px;
+}
+.editor-name code {
+  display: block;
+}
+.editor-name svg {
+  color: var(--muted);
+}
+.edit-controls {
+  gap: 4px;
+}
+.checkbox-label {
+  display: grid;
+  grid-template-columns: 18px auto;
+  align-items: center;
+  gap: 6px;
+  cursor: pointer;
+  min-height: 44px;
+  margin-right: 12px;
+}
+.checkbox-label :is(input, svg) {
+  grid-area: 1 / 1;
+  justify-self: center;
+  margin: 0;
+}
+.checkbox-label svg {
+  color: var(--page);
+  pointer-events: none;
+  stroke-width: 2.5;
+}
+.checkbox-label input:not(:checked) + svg {
+  visibility: hidden;
+}
+.project-attributes {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 16px;
+  align-items: start;
+  background: var(--surface);
+  padding: 16px;
+}
+.add-projects {
+  padding: 20px 0;
+}
+.add-projects p {
+  margin: 8px 0 12px;
+}
+.add-projects .button {
+  margin: 4px 8px 4px 0;
+}
+.editor-footer {
+  position: sticky;
+  bottom: 0;
+  background: var(--page);
+  border-top: 1px solid var(--edge);
+  padding: 16px 0 calc(16px + env(safe-area-inset-bottom));
+}
+.editor-footer .message {
+  margin-bottom: 12px;
+}
+.editor-footer > div {
+  justify-content: end;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.editor-footer span {
+  margin-right: auto;
+  font-size: 13px;
+}
+.unsaved {
+  color: var(--warning);
+}
+@media (max-width: 1160px) {
+  .app-row,
+  .app-columns {
+    grid-template-columns: minmax(0, 1.4fr) minmax(130px, 1fr) 90px 208px;
+    padding-inline: 8px;
+    gap: 12px;
+  }
+  .app-actions .text-button {
+    padding: 6px;
+    gap: 4px;
+  }
+  .app-actions .text-button svg {
+    display: none;
+  }
+}
+@media (max-width: 960px) {
+  .admin-dashboard {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: auto minmax(0, 1fr);
+  }
+  .admin-dashboard nav {
+    flex-direction: row;
+    padding: calc(8px + env(safe-area-inset-top)) var(--pad) 8px;
+    align-items: center;
+    gap: 12px;
+    border-right: 0;
+    border-bottom: 1px solid var(--line);
+  }
+  .admin-dashboard nav .nav-item,
+  .logout span {
+    display: none;
+  }
+  .admin-dashboard nav .select-field {
+    display: grid;
+    margin-left: auto;
+  }
+  .admin-brand {
+    padding: 0;
+    display: flex;
+  }
+  .admin-dashboard nav .logout {
+    width: 44px;
+    height: 44px;
+    justify-content: center;
+    padding: 0;
+  }
+  .admin-inner {
+    padding-top: 20px;
+  }
+}
+@media (max-width: 740px) {
+  .admin-dashboard nav {
+    gap: 6px;
+    padding-inline: 12px;
+  }
+  .admin-dashboard nav select {
+    font-size: 14px;
+    padding: 6px 30px 6px 10px;
+  }
+  .admin-heading,
+  .toolbar {
+    margin-bottom: 16px;
+    gap: 8px;
+  }
+  .admin-heading .button {
+    padding-inline: 10px;
+  }
+  .toolbar .select-field {
+    width: 156px;
+    flex: none;
+  }
+  .app-columns {
+    display: none;
+  }
+  .app-row {
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: 8px 12px;
+    padding: 16px 0;
+  }
+  .app-info {
+    gap: 12px;
+    --icon-size: 32px;
+  }
+  .app-path {
+    grid-column: 1/-1;
+    padding-left: 44px;
+    display: flex;
+    gap: 8px;
+    flex-wrap: wrap;
+  }
+  .app-row > .status {
+    grid-row: 1;
+    grid-column: 2;
+  }
+  .app-actions {
+    grid-column: 1/-1;
+    gap: 0;
+  }
+  .app-actions .text-button {
+    min-width: 48px;
+    padding: 8px;
+  }
+  .app-actions .text-button:first-child {
+    margin-right: auto;
+  }
+  .app-maintenance {
+    padding: 12px;
+  }
+  .app-maintenance .risk-actions {
+    margin: 0;
+    width: 100%;
+    border-top: 1px solid var(--edge);
+    padding-top: 8px;
+  }
+  .profile-fields {
+    grid-template-columns: 72px 1fr;
+    gap: 12px;
+  }
+  .profile-fields img,
+  .profile-fields > span {
+    width: 64px;
+    height: 64px;
+    grid-row: auto;
+  }
+  .profile-fields label:last-child,
+  .profile-fields label:nth-last-child(2) {
+    grid-column: 1/-1;
+  }
+  .edit-row {
+    grid-template-columns: 20px auto minmax(0, 1fr);
+    gap: 4px 12px;
+    padding: 12px 0 4px;
+  }
+  .edit-controls {
+    grid-column: 1/-1;
+    justify-content: flex-end;
+  }
+  .checkbox-label {
+    margin-right: auto;
+  }
+  .project-attributes {
+    grid-template-columns: 1fr;
+  }
+  .editor-footer {
+    padding-top: 8px;
+  }
+  .editor-footer button {
+    padding: 6px 10px;
+  }
+  .editor-footer .message {
+    flex-wrap: wrap;
+  }
+  .editor-footer .message button {
+    text-decoration: underline;
+  }
+  .audit-panel summary {
+    grid-template-columns: 16px 1fr auto;
+    gap: 8px;
+  }
+  .audit-panel summary span:not(.status) {
+    grid-column: 2;
+    grid-row: 2;
+  }
+  .audit-panel summary time {
+    grid-column: 2/-1;
+    font-size: 12px;
+  }
+  .audit-panel .facts {
+    padding: 12px;
+  }
+}
+@media (max-width: 370px) {
+  .admin-brand .brand {
+    font-size: 18px;
+    gap: 6px;
+  }
+  .editor-footer span {
+    flex-basis: 100%;
+  }
+  .admin-heading h1 {
+    font-size: 24px;
+  }
+  .toolbar {
+    flex-wrap: wrap;
+  }
+  .toolbar .select-field {
+    width: 100%;
+  }
+}

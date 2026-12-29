@@ -1,103 +1,110 @@
 <script setup lang="ts">
+import { ref } from "vue";
 import type { Action, AppEntry, MaintenanceAction } from "../../models/app";
-import { actionLabels, stateLabels } from "../../models/app";
+import { actionLabels, kindLabels } from "../../models/app";
 import ProjectIcon from "../../ui/ProjectIcon.vue";
-
-defineProps<{
-  apps: AppEntry[];
-  managed: boolean;
-  busy: Record<string, boolean>;
-}>();
+import AppStatus from "../../ui/AppStatus.vue";
+import Icon from "../../ui/Icon.vue";
+defineProps<{ apps: AppEntry[]; busy: Record<string, boolean> }>();
 defineEmits<{
   action: [app: AppEntry, action: Action];
   maintenance: [app: AppEntry, action: MaintenanceAction];
 }>();
+const expanded = ref("");
+const operations = ["start", "stop", "restart"] as const;
 </script>
-
 <template>
+  <div class="app-columns" aria-hidden="true">
+    <span>应用</span><span>类型与路径</span><span>运行状态</span><span>操作</span>
+  </div>
   <ul class="app-list" aria-label="应用列表">
-    <li
-      v-for="app in apps"
-      :key="app.id"
-      class="app-row"
-      :class="{ 'managed-app-row': managed && app.managed }"
-    >
-      <div class="app-symbol" aria-hidden="true">
-        <ProjectIcon :src="app.iconPath">
-          {{ app.name.slice(0, 1).toUpperCase() }}
-        </ProjectIcon>
-      </div>
-      <div class="app-info">
-        <h2>
-          <a :href="app.publicUrl || app.path" target="_blank" rel="noopener">{{ app.name }}</a>
-        </h2>
-        <p v-if="app.description">{{ app.description }}</p>
-        <span class="app-path"
-          >{{ app.path }}
-          <span
-            >· {{ app.kind }} ·
-            {{ app.startup === "always" ? "常驻应用" : "按需启动" }}</span
-          ></span
-        >
-      </div>
-      <span class="status" :data-state="app.state"
-        ><i aria-hidden="true"></i
-        >{{ stateLabels[app.state] || stateLabels.unknown }}</span
-      >
-      <div v-if="managed && app.actions?.length" class="app-actions">
-        <button
-          v-for="action in app.actions"
-          :key="action"
-          :disabled="busy[app.id]"
-          class="button small"
-          @click="$emit('action', app, action)"
-        >
-          {{ actionLabels[action] }}
-        </button>
-      </div>
-      <div v-if="managed && app.managed" class="app-maintenance">
-        <p class="mono">
-          {{ app.commit?.slice(0, 12) || "原版本 SHA 未知" }} · {{ app.driver }}
-        </p>
+    <li v-for="app in apps" :key="app.id" :aria-busy="busy[app.id]">
+      <div class="app-row">
+        <div class="app-info">
+          <ProjectIcon :src="app.iconPath" :name="app.name" :id="app.id" />
+          <div>
+            <h2>
+              <a :href="app.publicUrl || app.path" target="_blank" rel="noopener">{{ app.name }}</a>
+            </h2>
+            <p v-if="app.description">{{ app.description }}</p>
+          </div>
+        </div>
+        <div class="app-path">
+          <p>{{ kindLabels[app.kind] }} · {{ app.startup === "always" ? "常驻" : "按需" }}</p>
+          <code>{{ app.path }}</code>
+        </div>
+        <AppStatus :state="app.state" />
         <div class="app-actions">
+          <a
+            class="text-button"
+            :href="app.publicUrl || app.path"
+            target="_blank"
+            rel="noopener"
+            :aria-label="`访问 ${app.name}`"
+            ><Icon name="external" :size="15" />访问</a
+          >
           <button
-            v-for="operation in [
-              'update',
-              'backup',
-              'rollback',
-              'uninstall',
-            ] as const"
+            v-for="action in operations.filter((op) => app.actions?.includes(op))"
+            :key="action"
+            :disabled="busy[app.id]"
+            class="text-button"
+            @click="$emit('action', app, action)"
+          >
+            <Icon
+              :name="action === 'start' ? 'play' : action === 'stop' ? 'stop' : 'reset'"
+              :size="16"
+            />{{ actionLabels[action] }}
+          </button>
+          <button
+            v-if="app.managed"
+            class="text-button"
+            :aria-expanded="expanded === app.id"
+            @click="expanded = expanded === app.id ? '' : app.id"
+          >
+            <Icon name="more" :size="16" />更多
+          </button>
+        </div>
+      </div>
+      <div v-if="app.managed && expanded === app.id" class="app-maintenance">
+        <p>
+          托管版本 <code>{{ app.commit || "未知" }} · {{ app.driver }}</code>
+        </p>
+        <div>
+          <button
+            v-for="operation in ['update', 'backup'] as const"
             :key="operation"
-            class="button small"
+            class="button"
             :disabled="busy[app.id]"
             @click="$emit('maintenance', app, operation)"
           >
             {{ actionLabels[operation] }}
           </button>
+        </div>
+        <div class="risk-actions">
           <button
             v-if="app.kind === 'compose'"
-            class="button small"
+            class="text-button danger"
             :disabled="busy[app.id]"
             @click="$emit('maintenance', app, 'restore')"
           >
             恢复备份
           </button>
+          <button
+            class="text-button danger"
+            :disabled="busy[app.id]"
+            @click="$emit('maintenance', app, 'rollback')"
+          >
+            回滚
+          </button>
+          <button
+            class="text-button danger"
+            :disabled="busy[app.id]"
+            @click="$emit('maintenance', app, 'uninstall')"
+          >
+            卸载
+          </button>
         </div>
       </div>
-      <a class="visit" :href="app.publicUrl || app.path" target="_blank" rel="noopener" :aria-label="`访问 ${app.name}`">
-        <span>打开</span
-        ><svg
-          viewBox="0 0 24 24"
-          width="18"
-          height="18"
-          fill="none"
-          stroke="currentColor"
-          stroke-width="1.6"
-          aria-hidden="true"
-        >
-          <path d="M5 12h14M13 6l6 6-6 6" />
-        </svg>
-      </a>
     </li>
   </ul>
 </template>

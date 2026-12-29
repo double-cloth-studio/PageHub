@@ -1,0 +1,52 @@
+<script setup lang="ts">
+import Icon from "../../ui/Icon.vue";
+defineProps<{ mode: string; score: number; speed: number; desktop: boolean }>();
+const emit = defineEmits<{ close: []; pause: []; reset: [] }>();
+</script>
+<template>
+  <section class="game-interface" aria-label="桌面贪吃蛇">
+    <div class="game-hud">
+      <div>
+        得分 <strong class="mono">{{ String(score).padStart(3, "0") }}</strong>
+      </div>
+      <div>
+        速度 <strong class="mono">{{ speed }}</strong> 格/秒
+      </div>
+      <button
+        class="text-button"
+        :disabled="mode === 'GAME_DEAD' || mode === 'GAME_WON'"
+        @click="emit('pause')"
+      >
+        <Icon :name="mode === 'GAME_PAUSED' ? 'play' : 'pause'" :size="16" />{{
+          mode === "GAME_PAUSED" ? "继续" : "暂停"
+        }}
+      </button>
+      <button class="icon-button" aria-label="退出游戏" title="退出游戏" @click="emit('close')">
+        <Icon name="close" />
+      </button>
+    </div>
+    <div
+      v-if="mode !== 'GAME_RUNNING'"
+      class="game-result"
+      :class="{ collision: mode === 'GAME_DEAD' }"
+    >
+      <h2 aria-live="polite">
+        {{ mode === "GAME_DEAD" ? "游戏结束" : mode === "GAME_WON" ? "已通关" : "游戏暂停" }}
+      </h2>
+      <p>本局得分 {{ score }}</p>
+      <div>
+        <button v-if="mode === 'GAME_PAUSED'" class="button primary" @click="emit('pause')">
+          继续游戏<Icon name="play" :size="16" />
+        </button>
+        <button class="button" :class="{ primary: mode !== 'GAME_PAUSED' }" @click="emit('reset')">
+          重新开始
+        </button>
+        <button class="text-button" @click="emit('close')">返回首页</button>
+      </div>
+    </div>
+    <p v-if="desktop" class="game-help">
+      方向键转向　 Shift + <Icon name="arrowUp" :size="16" /> /
+      <Icon name="arrowDown" :size="16" /> 调速　 空格暂停　 Esc 退出
+    </p>
+  </section>
+</template>

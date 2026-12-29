@@ -23,12 +23,63 @@ let pulse = 0;
 let observer: ResizeObserver;
 let colorPhase = 0;
 const liftedCells = new Set<string>();
-const colors = { tile: "#171d22", snake: "#2b363f" };
+const trail = new Map<number, { x: number; y: number; start: number }>();
+let lastHover = -1;
+function ripple(event: PointerEvent) {
+  if (
+    !engine?.isAutomatic ||
+    !props.active ||
+    reducedMotion.matches ||
+    event.pointerType !== "mouse"
+  )
+    return;
+  const x = Math.floor(event.clientX / cellWidth);
+  const y = Math.floor(event.clientY / cellHeight);
+  const index = y * engine.columns + x;
+  if (index === lastHover) return;
+  lastHover = index;
+  const now = performance.now();
+  // 相邻格晚半拍亮起。同一格只记录最近一次经过，限制快速划动时的绘制量。
+  for (const [dx, dy] of [
+    [0, 0],
+    [-1, 0],
+    [1, 0],
+    [0, 1],
+    [0, -1],
+  ] as const) {
+    const key = (y + dy) * engine.columns + x + dx;
+    if (x + dx < 0 || x + dx >= engine.columns || y + dy < 0 || y + dy >= engine.rows) continue;
+    trail.delete(key);
+    trail.set(key, { x: x + dx, y: y + dy, start: now + (dx || dy ? 65 : 0) });
+    if (trail.size > 60) trail.delete(trail.keys().next().value!);
+  }
+}
+const colors = { tile: "", snake: "" };
+let palette: CSSStyleDeclaration;
+const tokens = new Map<string, string>();
+function color(name: string) {
+  if (!tokens.has(name)) tokens.set(name, palette.getPropertyValue("--" + name).trim());
+  return tokens.get(name)!;
+}
+let density = 1;
+function box(x: number, y: number) {
+  // 共用物理像素端点，Canvas 与项目卡片从相同的格子边界起步。
+  const snap = (value: number) => Math.round(value * density) / density;
+  const left = snap(x * cellWidth);
+  const top = snap(y * cellHeight);
+  const margin = snap(gap());
+  return {
+    x: left,
+    y: top,
+    width: snap((x + 1) * cellWidth) - left - margin,
+    height: snap((y + 1) * cellHeight) - top - margin,
+  };
+}
 const reducedMotion = matchMedia("(prefers-reduced-motion: reduce)");
 const coarsePointer = matchMedia("(pointer: coarse)");
 function gap() {
   const side = Math.min(cellWidth, cellHeight);
-  return Math.min(side / 3, Math.max(0.7, side * 0.085));
+  return Math.min(side / 3, Math.max(1, side * 0.045));
 }
 
 function report() {
@@ -44,10 +95,10 @@ function resize() {
     coarsePointer.matches &&
     boardWidth > 0 &&
     width !== boardWidth &&
-    landscape !== (boardWidth > boardHeight);
+    landscape !== boardWidth > boardHeight;
   let targetCell = Math.max(
-    width < 768 || coarsePointer.matches ? 18 : 12,
-    Math.sqrt((width * height) / 3200),
+    width < 768 || coarsePointer.matches ? 19 : 20,
+    Math.sqrt((width * height) / 2200),
   );
   if (engine) {
     const points = engine.food ? [...engine.cells, engine.food] : engine.cells;
@@ -58,11 +109,7 @@ function resize() {
     const horizontal = rotating ? spanY : spanX;
     const vertical = rotating ? spanX : spanY;
     // 缩窄窗口时等比缩小网格，确保整条蛇仍在合法棋盘内。
-    targetCell = Math.min(
-      targetCell,
-      width / (horizontal + (horizontal % 2)),
-      height / vertical,
-    );
+    targetCell = Math.min(targetCell, width / (horizontal + (horizontal % 2)), height / vertical);
   }
   const columns = Math.max(4, Math.floor(width / targetCell / 2) * 2);
   const rows = Math.max(4, Math.floor(height / targetCell));
@@ -76,14 +123,12 @@ function resize() {
   report();
   boardWidth = width;
   boardHeight = height;
-  const density = Math.min(devicePixelRatio, 2);
+  density = Math.min(devicePixelRatio, 3);
   for (const layer of [context, background]) {
     if (!layer) continue;
     layer.canvas.width = Math.round(width * density);
     layer.canvas.height = Math.round(height * density);
-    layer.setTransform(
-      layer.canvas.width / width, 0, 0, layer.canvas.height / height, 0, 0,
-    );
+    layer.setTransform(layer.canvas.width / width, 0, 0, layer.canvas.height / height, 0, 0);
   }
   drawGrid();
   draw();
@@ -91,64 +136,92 @@ function resize() {
 }
 
 function tileGlow(x: number, y: number) {
-  return pulse * (0.35 + 0.65 * ((x + 2 * y) % 7) / 6);
+  return pulse * (0.5 + 0.5 * Math.sin(x * 0.24 + y * 0.18));
+}
+function distance(x: number, y: number) {
+  const dx = (x + 0.5) / engine.columns - 0.5;
+  const dy = (y + 0.5) / engine.rows - 0.5;
+  return 6 * dx * dx + 3 * dy * dy;
+}
+const shades = new Map<number, string>();
+function tileColor(x: number, y: number) {
+  const glow = Math.round(tileGlow(x, y) * 64);
+  const quiet = engine.isAutomatic ? Math.round(Math.max(0, 1 - distance(x, y)) * 24) : 0;
+  const key = glow * 32 + quiet;
+  if (!shades.has(key)) {
+    const base = gsap.utils.interpolate(colors.tile, color("grid-wash"), glow / 64);
+    shades.set(key, gsap.utils.interpolate(base, color("page"), quiet / 25));
+  }
+  return shades.get(key)!;
 }
 
 function drawGrid() {
   if (!background || !engine) return;
+  shades.clear();
   background.clearRect(0, 0, boardWidth, boardHeight);
-  const spacing = gap();
-  const tileWidth = cellWidth - spacing;
-  const tileHeight = cellHeight - spacing;
-  background.fillStyle = colors.tile;
   for (let y = 0; y < engine.rows; y++) {
     for (let x = 0; x < engine.columns; x++) {
       if (liftedCells.size && liftedCells.has(`${x},${y}`)) continue;
-      background.fillRect(x * cellWidth, y * cellHeight, tileWidth, tileHeight);
+      const rect = box(x, y);
+      background.fillStyle = tileColor(x, y);
+      background.fillRect(rect.x, rect.y, rect.width, rect.height);
     }
   }
-  if (!pulse) return;
-  background.fillStyle = "#6b9b95";
-  for (let y = 0; y < engine.rows; y++) {
-    for (let x = 0; x < engine.columns; x++) {
-      if (liftedCells.size && liftedCells.has(`${x},${y}`)) continue;
-      background.globalAlpha = tileGlow(x, y);
-      background.fillRect(x * cellWidth, y * cellHeight, tileWidth, tileHeight);
-    }
-  }
-  background.globalAlpha = 1;
 }
 function draw() {
   if (!context || !background || !engine || !boardWidth) return;
-  context.clearRect(0, 0, boardWidth, boardHeight);
-  context.drawImage(background.canvas, 0, 0, boardWidth, boardHeight);
-  const spacing = gap();
-  const tileWidth = cellWidth - spacing;
-  const tileHeight = cellHeight - spacing;
-  context.fillStyle = colors.snake;
-  for (const point of engine.cells)
-    context.fillRect(
-      point.x * cellWidth,
-      point.y * cellHeight,
-      tileWidth,
-      tileHeight,
-    );
+  const ctx = context;
+  ctx.clearRect(0, 0, boardWidth, boardHeight);
+  ctx.drawImage(background.canvas, 0, 0, boardWidth, boardHeight);
+  const auto = engine.isAutomatic;
+  if (auto && trail.size) {
+    const now = performance.now();
+    ctx.fillStyle = color("nose");
+    for (const [key, cell] of trail) {
+      const t = (now - cell.start) / 600;
+      if (t >= 1) {
+        trail.delete(key);
+        continue;
+      }
+      if (t < 0) continue;
+      const rect = box(cell.x, cell.y);
+      ctx.globalAlpha = (key === lastHover ? 0.36 : 0.14) * Math.min(1, t * 8) * (1 - t) ** 2;
+      ctx.fillRect(rect.x, rect.y, rect.width, rect.height);
+    }
+  }
+  const headColor = color(auto ? "nose" : "manual-head");
+  const body = gsap.utils.interpolate(auto ? colors.snake : color("body"), headColor);
+  for (const [index, point] of engine.cells.entries()) {
+    const rect = box(point.x, point.y);
+    ctx.globalAlpha = auto ? Math.max(0.15, Math.min(1, distance(point.x, point.y) * 2)) : 1;
+    ctx.fillStyle = body((1 - index / engine.cells.length) ** 3);
+    if (index === 0 && engine.mode === "dead") ctx.fillStyle = color("error");
+    ctx.fillRect(rect.x, rect.y, rect.width, rect.height);
+  }
   const head = engine.cells[0]!;
-  if (tileWidth > 1 && tileHeight > 1) {
-    context.strokeStyle = "#6e7b83";
-    context.strokeRect(
-      head.x * cellWidth + 0.5,
-      head.y * cellHeight + 0.5,
-      tileWidth - 1,
-      tileHeight - 1,
+  ctx.globalAlpha = auto ? Math.max(0.15, Math.min(1, distance(head.x, head.y) * 2)) : 1;
+  const rect = box(head.x, head.y);
+  const horizontal = engine.direction === "left" || engine.direction === "right";
+  const front = engine.direction === "left" || engine.direction === "up" ? 0.28 : 0.72;
+  const side = Math.max(1, Math.round(0.16 * Math.min(rect.width, rect.height)));
+  ctx.fillStyle = color("page");
+  for (const eye of [0.3, 0.7]) {
+    ctx.fillRect(
+      Math.round(rect.x + rect.width * (horizontal ? front : eye) - side / 2),
+      Math.round(rect.y + rect.height * (horizontal ? eye : front) - side / 2),
+      side,
+      side,
     );
   }
   if (engine.food) {
-    context.fillStyle = "#f04444";
-    context.fillRect(
-      engine.food.x * cellWidth, engine.food.y * cellHeight, tileWidth, tileHeight,
-    );
+    const food = box(engine.food.x, engine.food.y);
+    ctx.fillStyle = color("brand");
+    ctx.globalAlpha =
+      (1 - pulse) *
+      (auto ? Math.max(0.18, Math.min(1, distance(engine.food.x, engine.food.y) * 2)) : 1);
+    ctx.fillRect(food.x, food.y, food.width, food.height);
   }
+  ctx.globalAlpha = 1;
 }
 function clock() {
   const now = performance.now();
@@ -159,21 +232,24 @@ function clock() {
   }
   accumulator += elapsed;
   const interval = 1000 / (engine.isAutomatic ? 12 : engine.speed);
-  if (accumulator < interval) return;
+  if (accumulator < interval) {
+    if (trail.size) draw();
+    return;
+  }
   accumulator %= interval;
   const previousMode = engine.mode;
   const previousScore = engine.score;
   engine.tick();
-  const glow = reducedMotion.matches ? 0 : 0.05 * (1 - Math.cos(now / 1700));
-  if (Math.abs(glow - pulse) >= 0.002 || (glow === 0 && pulse !== 0)) {
+  const glow = reducedMotion.matches ? 0 : 0.04 * (1 - Math.cos(now / 2800));
+  if (Math.abs(glow - pulse) >= 0.012 || (glow === 0 && pulse !== 0)) {
     pulse = glow;
     drawGrid();
   }
   if (engine.colorPhase !== colorPhase) {
     colorPhase = engine.colorPhase;
     gsap.to(colors, {
-      tile: colorPhase ? "#2b363f" : "#171d22",
-      snake: colorPhase ? "#171d22" : "#2b363f",
+      tile: color(colorPhase ? "tail" : "grid"),
+      snake: color(colorPhase ? "grid" : "tail"),
       duration: reducedMotion.matches ? 0 : 0.65,
       overwrite: true,
       onUpdate: () => {
@@ -190,13 +266,29 @@ function clock() {
 // 暂停、手动终局及页面不可见时解除逐帧回调，自动死亡仍需计时重开。
 function syncClock() {
   gsap.ticker.remove(clock);
-  if (!engine || !props.active || document.hidden ||
-      (!engine.isAutomatic && engine.mode !== "manual")) return;
+  trail.clear();
+  lastHover = -1;
+  if (!props.active || document.hidden) {
+    gsap.killTweensOf(colors);
+    colors.tile = color(colorPhase ? "tail" : "grid");
+    colors.snake = color(colorPhase ? "grid" : "tail");
+    drawGrid();
+    draw();
+  }
+  if (
+    !engine ||
+    !props.active ||
+    document.hidden ||
+    (!engine.isAutomatic && engine.mode !== "manual")
+  )
+    return;
   last = performance.now();
   gsap.ticker.add(clock);
 }
 function start(direction: Direction) {
   engine?.manual(direction);
+  drawGrid();
+  draw();
   syncClock();
   report();
 }
@@ -221,47 +313,35 @@ function reset(manual = false) {
 }
 function automatic() {
   engine?.automatic();
+  drawGrid();
+  draw();
   syncClock();
   report();
 }
 function sources(count: number) {
   if (!engine) return [];
-  const occupied = new Set(
-    engine.cells.map((point) => `${point.x},${point.y}`),
-  );
+  const occupied = new Set(engine.cells.map((point) => `${point.x},${point.y}`));
   if (engine.food) occupied.add(`${engine.food.x},${engine.food.y}`);
   const rect = host.value!.getBoundingClientRect();
-  const projectBounds = document
-    .querySelector(".project-universe")
-    ?.getBoundingClientRect();
-  const visibleBottom = (projectBounds?.bottom ?? rect.bottom) - rect.y;
+  const bounds = document.querySelector(".project-surface")?.getBoundingClientRect() ?? rect;
   const available = engine.route.filter(
-    (point) =>
-      !occupied.has(`${point.x},${point.y}`) &&
-      point.y * cellHeight >= 100 &&
-      (point.y + 1) * cellHeight <= visibleBottom - 48,
+    ({ x, y }) =>
+      !occupied.has(`${x},${y}`) &&
+      y * cellHeight >= bounds.top - rect.top &&
+      (y + 1) * cellHeight <= bounds.bottom - rect.top,
   );
-  const spacing = gap();
   liftedCells.clear();
-  const selected = Array.from(
-    { length: Math.min(count, available.length) },
-    () => {
-      const point = available.splice(
-        Math.floor(Math.random() * available.length),
-        1,
-      )[0]!;
-      liftedCells.add(`${point.x},${point.y}`);
-      return {
-        x: rect.x + point.x * cellWidth,
-        y: rect.y + point.y * cellHeight,
-        width: cellWidth - spacing,
-        height: cellHeight - spacing,
-        color: gsap.utils.interpolate(
-          colors.tile, "#6b9b95", tileGlow(point.x, point.y),
-        ),
-      };
-    },
-  );
+  const selected = Array.from({ length: Math.min(count, available.length) }, () => {
+    const point = available.splice(Math.floor(Math.random() * available.length), 1)[0]!;
+    liftedCells.add(`${point.x},${point.y}`);
+    const tile = box(point.x, point.y);
+    return {
+      ...tile,
+      x: rect.left + tile.x - bounds.left,
+      y: rect.top + tile.y - bounds.top,
+      color: tileColor(point.x, point.y),
+    };
+  });
   drawGrid();
   draw();
   return selected;
@@ -285,6 +365,9 @@ defineExpose({
 });
 watch(() => props.active, syncClock);
 onMounted(() => {
+  palette = getComputedStyle(host.value!);
+  colors.tile = color("grid");
+  colors.snake = color("tail");
   const canvas = document.createElement("canvas");
   context = canvas.getContext("2d");
   background = document.createElement("canvas").getContext("2d");
@@ -299,12 +382,14 @@ onMounted(() => {
   observer.observe(host.value!);
   resize();
   document.addEventListener("visibilitychange", syncClock);
+  window.addEventListener("pointermove", ripple, { passive: true });
   syncClock();
 });
 onUnmounted(() => {
   cancelAnimationFrame(resizeFrame);
   observer?.disconnect();
   document.removeEventListener("visibilitychange", syncClock);
+  window.removeEventListener("pointermove", ripple);
   gsap.ticker.remove(clock);
   gsap.killTweensOf(colors);
 });

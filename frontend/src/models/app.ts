@@ -61,6 +61,13 @@ export interface Job {
   error?: string;
   result?: Record<string, string>;
 }
+export const kindLabels: Record<AppEntry["kind"], string> = {
+  static: "静态站点",
+  image: "单镜像",
+  compose: "Compose",
+  external: "外部服务",
+  "external-compose": "既有 Compose",
+};
 export const stateLabels: Record<AppState, string> = {
   unknown: "状态未知",
   stopped: "已停止",

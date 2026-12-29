@@ -1,15 +1,25 @@
 <script setup lang="ts">
-import { computed, defineAsyncComponent, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
+import {
+  computed,
+  defineAsyncComponent,
+  nextTick,
+  onBeforeUnmount,
+  onMounted,
+  ref,
+  watch,
+} from "vue";
 import { gsap } from "gsap";
+import PortalDock from "./features/app-catalog/PortalDock.vue";
+import GameHud from "./features/snake/GameHud.vue";
 import SnakeWorld from "./features/snake/SnakeWorld.vue";
 import ProjectUniverse from "./features/projects/ProjectUniverse.vue";
-import DanmakuPanel from "./features/social/DanmakuPanel.vue";
 import type { Message } from "./features/social/messages";
 import Icon from "./ui/Icon.vue";
 import { defaultPresentation, type Presentation } from "./models/presentation";
-import { stateLabels } from "./models/app";
+import Brand from "./ui/Brand.vue";
+import Modal from "./ui/Modal.vue";
+import "./ui/portal.css";
 import type { Direction } from "./features/snake/engine";
-import AppCatalog from "./features/app-catalog/AppCatalog.vue";
 import { loadCatalog, refreshStatuses, request, sessionExpired } from "./api/client";
 import type { AppEntry } from "./models/app";
 
@@ -34,21 +44,14 @@ const world = ref<InstanceType<typeof SnakeWorld>>();
 const universe = ref<InstanceType<typeof ProjectUniverse>>();
 const hero = ref<HTMLElement>();
 const flights = ref<HTMLElement>();
-const dock = ref<HTMLElement>();
 const credentialField = ref<HTMLInputElement>();
-const authClose = ref<HTMLButtonElement>();
-const editing = ref(false);
-const dockHeight = ref(80);
-let dockObserver: ResizeObserver;
 const loginBusy = ref(false);
 const loginMethod = ref("password");
-const showCatalog = ref(false);
+
 const score = ref(0);
 const speed = ref(8);
 const desktop = ref(false);
-const sources = ref<
-  { x: number; y: number; width: number; height: number; color: string }[]
->([]);
+const sources = ref<{ x: number; y: number; width: number; height: number; color: string }[]>([]);
 const isGame = computed(() => mode.value.startsWith("GAME_"));
 const inProjects = computed(
   () =>
@@ -80,6 +83,7 @@ const visibleApps = computed(() => {
 });
 let transition: gsap.core.Timeline | undefined;
 let clicks: number[] = [];
+let returning = false;
 const reducedMotion = matchMedia("(prefers-reduced-motion: reduce)");
 const adminMode = /^\/admin\/?$/.test(window.location.pathname);
 const apps = ref<AppEntry[]>([]);
@@ -96,16 +100,22 @@ let timer: ReturnType<typeof setInterval> | undefined;
 let disposed = false;
 const lifetime = new AbortController();
 const authOpen = computed(() => mode.value === "ADMIN_AUTH_ENTRY");
-const modalOpen = computed(() => authOpen.value || editing.value);
-watch(authOpen, (open) => {
-  if (open) (credentialField.value ?? authClose.value)?.focus();
-}, { flush: "post" });
+watch(
+  authOpen,
+  (open) => {
+    if (open && adminMode) credentialField.value?.focus();
+  },
+  { flush: "post" },
+);
+const paused = ref(reducedMotion.matches);
+const flying = ref(!reducedMotion.matches);
+function updateMotion() {
+  paused.value = reducedMotion.matches;
+  flying.value = !paused.value;
+  if (paused.value) transition?.progress(1);
+}
 
 let probes: AbortController | undefined;
-const healthy = computed(
-  () => visibleApps.value.filter((app) => app.state === "healthy").length,
-);
-
 async function refresh(force = false) {
   if (disposed || (adminMode && !token.value) || (loading.value && !force)) return;
   probes?.abort();
@@ -117,7 +127,11 @@ async function refresh(force = false) {
     if (signal.aborted) return;
     catalogError.value = "";
     snapshot.value = catalog.snapshot;
-    apps.value = catalog.entries;
+    const previous = new Map(apps.value.map((entry) => [entry.id, entry.state]));
+    apps.value = catalog.entries.map((entry) => ({
+      ...entry,
+      state: catalog.snapshot ? "unknown" : (previous.get(entry.id) ?? "unknown"),
+    }));
     if (!catalog.snapshot) await refreshStatuses(apps.value, token.value, signal);
     if (!signal.aborted)
       lastUpdated.value = new Date().toLocaleTimeString("zh-CN", {
@@ -127,9 +141,11 @@ async function refresh(force = false) {
       });
   } catch (cause) {
     if (signal.aborted) return;
-    if (token.value && sessionExpired(cause))
-      expireSession();
-    else catalogError.value = cause instanceof Error ? cause.message : "应用清单加载失败";
+    if (token.value && sessionExpired(cause)) expireSession();
+    else {
+      catalogError.value = cause instanceof Error ? cause.message : "应用清单加载失败";
+      apps.value.forEach((entry) => (entry.state = "unknown"));
+    }
   } finally {
     if (!signal.aborted) loading.value = false;
   }
@@ -145,7 +161,11 @@ async function login() {
   try {
     if (loginMethod.value === "password") {
       const session = await request<{ csrf: string }>(
-        "/admin/api/session", "", "POST", lifetime.signal, { password: credential },
+        "/admin/api/session",
+        "",
+        "POST",
+        lifetime.signal,
+        { password: credential },
       );
       auth = `session:${session.csrf}`;
     }
@@ -189,8 +209,6 @@ async function logout(message = "") {
   catalogError.value = "";
   notice.value = message;
   panel.value = "";
-  editing.value = false;
-  showCatalog.value = false;
   busy.value = {};
   loading.value = false;
   mode.value = "ADMIN_AUTH_ENTRY";
@@ -207,18 +225,23 @@ async function logout(message = "") {
 
 async function loadPresentation() {
   try {
-    settings.value = await request<Presentation>("/_pagehub/api/portal", "", "GET", lifetime.signal);
+    settings.value = await request<Presentation>(
+      "/_pagehub/api/portal",
+      "",
+      "GET",
+      lifetime.signal,
+    );
   } catch {
     /* 保留编译内资料，目录接口独立可用。 */
   }
 }
 function fallbackAvatar(event: Event) {
   const image = event.target as HTMLImageElement;
-  if (image.getAttribute("src") !== "/assets/avatar.webp")
-    image.src = "/assets/avatar.webp";
+  if (image.getAttribute("src") !== "/assets/avatar.webp") image.src = "/assets/avatar.webp";
 }
 
 function avatarClick() {
+  if (mode.value !== "HOME_AUTO") return;
   const now = Date.now();
   clicks = [...clicks.filter((time) => now - time < 2000), now];
   if (clicks.length >= 5) {
@@ -228,17 +251,13 @@ function avatarClick() {
     mode.value = "ADMIN_AUTH_ENTRY";
   }
 }
-function openProjects() {
-  if (mode.value !== "HOME_AUTO") return;
+function openProjects(fromHistory = false) {
+  if (mode.value !== "HOME_AUTO" || adminMode) return;
   panel.value = "";
   mode.value = "TRANSITION_TO_PROJECTS";
-  history.pushState({ pagehub: "projects" }, "", "#projects");
+  if (!fromHistory) history.pushState({ pagehub: "projects" }, "", "#projects");
   transition?.kill();
-  transition = gsap.timeline({
-    onComplete: () => {
-      mode.value = "PROJECTS_VIEW";
-    },
-  });
+  transition = gsap.timeline();
   transition.to(hero.value!, {
     opacity: 0,
     scale: 0.94,
@@ -247,35 +266,23 @@ function openProjects() {
   });
 }
 function navigateHome(event: MouseEvent) {
-  if (
-    adminMode ||
-    event.ctrlKey ||
-    event.metaKey ||
-    event.shiftKey ||
-    event.altKey
-  )
-    return;
+  if (adminMode || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
   event.preventDefault();
   if (mode.value === "HOME_AUTO") panel.value = "";
   else void home();
 }
 async function home(fromHistory = false) {
-  if (
-    mode.value === "TRANSITION_FROM_PROJECTS" ||
-    mode.value === "TRANSITION_TO_HOME"
-  )
-    return;
-  if (
-    inProjects.value &&
-    !fromHistory &&
-    history.state?.pagehub === "projects"
-  ) {
+  if (mode.value === "TRANSITION_FROM_PROJECTS" || mode.value === "TRANSITION_TO_HOME") return;
+  if (inProjects.value && !fromHistory && history.state?.pagehub === "projects") {
+    if (returning) return;
+    returning = true;
     history.back();
     return;
   }
   transition?.kill();
-  const returnTo = inProjects.value ? ".launch-button" : authOpen.value ? ".avatar-button" : "";
+  const returnTo = authOpen.value ? ".avatar-button" : ".launch-button";
   if (inProjects.value) {
+    panel.value = "";
     mode.value = "TRANSITION_FROM_PROJECTS";
     await universe.value?.leave();
     if (disposed) return;
@@ -289,7 +296,8 @@ async function home(fromHistory = false) {
   transition = gsap.timeline({
     onComplete: () => {
       mode.value = "HOME_AUTO";
-      if (returnTo) void nextTick(() => hero.value?.querySelector<HTMLElement>(returnTo)?.focus());
+      void nextTick(() => hero.value?.querySelector<HTMLElement>(returnTo)?.focus());
+      if (history.state?.pagehub === "projects") openProjects(true);
     },
   });
   transition.to(
@@ -305,13 +313,13 @@ async function home(fromHistory = false) {
     },
     0,
   );
-  transition.to(hero.value!, { opacity: 1, scale: 1, duration: reducedMotion.matches ? 0 : 0.4 }, 0);
+  transition.to(
+    hero.value!,
+    { opacity: 1, scale: 1, duration: reducedMotion.matches ? 0 : 0.4 },
+    0,
+  );
 }
-function updateGame(
-  gameMode: string,
-  currentScore: number,
-  currentSpeed: number,
-) {
+function updateGame(gameMode: string, currentScore: number, currentSpeed: number) {
   score.value = currentScore;
   speed.value = currentSpeed;
   if (!isGame.value) return;
@@ -324,19 +332,11 @@ function updateGame(
   if (modes[gameMode]) mode.value = modes[gameMode]!;
 }
 function checkDesktop() {
-  desktop.value = matchMedia(
-    "(hover: hover) and (pointer: fine) and (min-width: 768px)",
-  ).matches;
-  if (!desktop.value && isGame.value) {
-    home();
-    notice.value = "已返回自动浏览模式";
-  }
+  desktop.value = matchMedia("(hover: hover) and (pointer: fine) and (min-width: 768px)").matches;
+  if (!desktop.value && mode.value === "GAME_RUNNING") world.value?.pause();
 }
 function keyboard(event: KeyboardEvent) {
-  if (event.key === "Escape" && !event.isComposing) {
-    if (panel.value) { panel.value = ""; return; }
-    if (!adminMode && mode.value === "ADMIN_AUTH_ENTRY") { void home(); return; }
-  }
+  if (adminMode || event.defaultPrevented) return;
   if (
     event.isComposing ||
     event.ctrlKey ||
@@ -348,11 +348,23 @@ function keyboard(event: KeyboardEvent) {
       event.target.closest("input,textarea,select,[contenteditable=true]"))
   )
     return;
-  if (event.key === "Escape" && inProjects.value) {
-    home();
+  if (isGame.value && event.key === "Escape") {
+    void home();
     return;
   }
-  if (!desktop.value || (!isGame.value && mode.value !== "HOME_AUTO")) return;
+  if ((!desktop.value && !isGame.value) || (!isGame.value && mode.value !== "HOME_AUTO")) return;
+  if (
+    isGame.value &&
+    (event.key === " " || event.key === "Enter") &&
+    event.target instanceof HTMLElement &&
+    event.target.closest("button")
+  )
+    return;
+  if (isGame.value && event.key === " ") {
+    event.preventDefault();
+    world.value?.pause();
+    return;
+  }
   const directions: Record<string, Direction> = {
     ArrowUp: "up",
     ArrowDown: "down",
@@ -371,25 +383,12 @@ function keyboard(event: KeyboardEvent) {
       mode.value = "GAME_RUNNING";
       world.value?.start(direction);
       const groups = hero.value!.querySelectorAll<HTMLElement>(".hero-group");
-      gsap.to(groups[0]!, {
-        x: -innerWidth * 0.36,
-        y: -innerHeight * 0.19,
-        opacity: 0.35,
-        duration: reducedMotion.matches ? 0 : 0.6,
-        ease: "power3.inOut",
-      });
-      gsap.to(groups[1]!, {
-        x: innerWidth * 0.3,
-        y: -innerHeight * 0.25,
-        opacity: 0.25,
-        duration: reducedMotion.matches ? 0 : 0.6,
-        ease: "power3.inOut",
-      });
-      gsap.to(groups[2]!, {
-        y: innerHeight * 0.28,
-        opacity: 0.2,
-        duration: reducedMotion.matches ? 0 : 0.6,
-        ease: "power3.inOut",
+      gsap.to(groups, {
+        x: (i) => [-0.22, 0.2, 0][i]! * innerWidth,
+        y: (i) => [-0.16, -0.12, 0.18][i]! * innerHeight,
+        opacity: 0,
+        duration: reducedMotion.matches ? 0 : 0.46,
+        ease: "power3.out",
       });
     } else if (mode.value === "GAME_RUNNING") world.value?.turn(direction);
     return;
@@ -404,50 +403,73 @@ function keyboard(event: KeyboardEvent) {
     home();
 }
 function popstate() {
-  if (inProjects.value) home(true);
+  returning = false;
+  if (history.state?.pagehub === "projects") openProjects(true);
+  else if (inProjects.value) void home(true);
 }
 function visibility() {
+  clearFlights();
   if (document.hidden && mode.value === "GAME_RUNNING") world.value?.pause();
 }
+function clearFlights() {
+  if (!flights.value?.childElementCount) return;
+  gsap.killTweensOf(flights.value.children);
+  flights.value.replaceChildren();
+}
+watch([mode, panel, flying], clearFlights);
+
 function fly(message: Message) {
+  const layer = flights.value;
   if (
-    isGame.value ||
-    matchMedia("(prefers-reduced-motion: reduce)").matches ||
-    !flights.value ||
+    !flying.value ||
+    mode.value !== "HOME_AUTO" ||
+    panel.value ||
     document.hidden ||
-    flights.value.children.length >= 2
+    !layer ||
+    !hero.value
   )
     return;
+  // 每条轨道仅容纳一条消息。按实际资料边缘留出上下空白，不足时仅保留历史。
+  const rect = hero.value.getBoundingClientRect();
+  const top = document.querySelector(".site-header")!.getBoundingClientRect().bottom;
+  const bottom = document.querySelector(".bottom-dock")!.getBoundingClientRect().top;
+  const lanes = [top + 8, bottom - 40].filter(
+    (y, index) =>
+      (index ? y > rect.bottom + 8 : y + 40 < rect.top) &&
+      !layer.querySelector(`[data-track="${index}"]`),
+  );
+  const y = lanes[0];
+  if (!y || layer.querySelectorAll("span").length >= 2) return;
   const line = document.createElement("span");
+  line.dataset.track = y === top + 8 ? "0" : "1";
   line.textContent = message.content;
-  line.className = "danmaku-message";
-  line.style.top = `${12 + Math.floor(Math.random() * 2) * 12}%`;
-  flights.value.appendChild(line);
+  line.style.top = `${y}px`;
+  layer.appendChild(line);
+  const width = line.offsetWidth;
   gsap.fromTo(
     line,
     { x: innerWidth },
     {
-      x: -Math.max(400, line.offsetWidth),
-      duration: 16,
+      x: -width,
+      duration: (innerWidth + width) / (desktop.value ? 95 : 68),
       ease: "none",
       onComplete: () => line.remove(),
     },
   );
 }
-onMounted(() => {
-  gsap.set(hero.value!, { x: 0, y: 0, xPercent: -50, yPercent: -50 });
-  dockObserver = new ResizeObserver(() => {
-    dockHeight.value = dock.value?.getBoundingClientRect().height ?? 80;
-  });
-  dockObserver.observe(dock.value!);
+function resize() {
+  clearFlights();
   checkDesktop();
+}
+onMounted(() => {
+  checkDesktop();
+  reducedMotion.addEventListener("change", updateMotion);
   window.addEventListener("keydown", keyboard);
-  window.addEventListener("resize", checkDesktop);
+  window.addEventListener("resize", resize);
   window.addEventListener("popstate", popstate);
   document.addEventListener("visibilitychange", visibility);
   if (adminMode) mode.value = "ADMIN_AUTH_ENTRY";
-  if (location.hash === "#projects")
-    history.replaceState(null, "", location.pathname);
+  if (location.hash === "#projects") history.replaceState(null, "", location.pathname);
   if (!adminMode) {
     void loadPresentation();
     void refresh();
@@ -457,15 +479,15 @@ onMounted(() => {
   }, 30_000);
 });
 onBeforeUnmount(() => {
-  dockObserver?.disconnect();
+  reducedMotion.removeEventListener("change", updateMotion);
   window.removeEventListener("keydown", keyboard);
-  window.removeEventListener("resize", checkDesktop);
+  window.removeEventListener("resize", resize);
   window.removeEventListener("popstate", popstate);
   document.removeEventListener("visibilitychange", visibility);
   transition?.kill();
   if (hero.value) gsap.killTweensOf(hero.value);
   if (hero.value) gsap.killTweensOf(hero.value.querySelectorAll(".hero-group"));
-  if (flights.value) gsap.killTweensOf(flights.value.children);
+  clearFlights();
   disposed = true;
   lifetime.abort();
   probes?.abort();
@@ -474,182 +496,166 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <div
-    class="portal-shell"
-    :style="{ '--dock-height': `${dockHeight}px` }"
-    :class="{ 'game-active': isGame, 'projects-active': inProjects }"
-  >
-    <SnakeWorld
-      ref="world"
-      :active="!inProjects && mode !== 'TRANSITION_TO_HOME'"
-      @change="updateGame"
-      @layout="inProjects && (sources = world?.sources(sources.length) ?? [])"
-    />
-    <div ref="flights" class="danmaku-layer" aria-hidden="true"></div>
-    <header class="site-header" :inert="modalOpen">
-      <a class="brand" href="/" aria-label="PageHub 首页" @click="navigateHome"
-        ><span class="brand-mark"
-          ><span></span><span></span><span></span><span></span></span
-        >PageHub</a
-      ><span class="header-caption mono">{{
-        adminMode ? "LOCAL ADMIN" : "A SMALL CORNER OF THE INTERNET"
-      }}</span>
-    </header>
-    <main
-      v-show="!inProjects && !adminMode"
-      :inert="authOpen || isGame"
-      ref="hero"
-      class="home-hero"
-      :class="{ 'is-playing': isGame }"
-    >
-      <div class="hero-group avatar-group">
+  <div class="portal-shell" :class="{ 'game-active': isGame, 'projects-active': inProjects }">
+    <template v-if="!adminMode">
+      <SnakeWorld
+        ref="world"
+        :active="isGame || (mode === 'HOME_AUTO' && !paused && !panel)"
+        @change="updateGame"
+        @layout="universe?.prepare()"
+      />
+      <div ref="flights" class="danmaku-layer" aria-hidden="true"></div>
+      <header v-if="!isGame && !inProjects" class="site-header">
+        <a href="/" aria-label="PageHub 首页" @click="navigateHome"><Brand /></a>
         <button
-          class="avatar-button"
-          aria-label="工作室头像"
-          @click="avatarClick"
+          class="icon-button motion-toggle"
+          :aria-label="paused ? '播放棋盘动画' : '暂停棋盘动画'"
+          :title="paused ? '播放棋盘动画' : '暂停棋盘动画'"
+          @click="paused = !paused"
         >
-          <img
-            :src="settings.profile.avatarPath"
-            width="100"
-            height="100"
-            :alt="`${settings.profile.name} 的头像`"
-            @error="fallbackAvatar"
-          />
+          <Icon :name="paused ? 'play' : 'pause'" />
         </button>
-      </div>
-      <div class="hero-group identity-group">
-        <h1>{{ settings.profile.name }}<span class="name-dot">.</span></h1>
-        <p>{{ settings.profile.signature }}</p>
-      </div>
-      <div class="hero-group launch-group">
-        <button
-          class="launch-button"
-          :disabled="mode !== 'HOME_AUTO'"
-          @click="openProjects"
-        >
-          <span
-            ><span>查看项目</span
-            ><span class="mono">EXPLORE PROJECTS</span></span
-          ><Icon name="arrow" :size="22" />
-        </button>
-        <p v-if="desktop" class="keyboard-hint">
-          <span class="keycap">↑</span><span class="keycap">←</span
-          ><span class="keycap">↓</span><span class="keycap">→</span
-          ><span>按方向键，接管这条蛇</span>
-        </p>
-      </div>
-    </main>
-    <ProjectUniverse
-      v-if="inProjects"
-      ref="universe"
-      :apps="visibleApps"
-      :sources="sources"
-      @prepare="sources = world?.sources($event) ?? []"
-      @close="home()"
-    />
-    <section v-if="isGame" class="game-interface" aria-label="桌面贪吃蛇">
-      <div class="game-hud">
-        <div>
-          <span class="hud-label">当前得分</span
-          ><strong class="mono">{{ String(score).padStart(3, "0") }}</strong>
-        </div>
-        <div>
-          <span class="hud-label">速度</span
-          ><span class="mono">{{ speed }} <small>格 / 秒</small></span>
-        </div>
-        <button
-          class="button"
-          :disabled="mode === 'GAME_DEAD' || mode === 'GAME_WON'"
-          @click="world?.pause()"
-        >
-          <Icon
-            :name="mode === 'GAME_PAUSED' ? 'play' : 'pause'"
-            :size="16"
-          />{{ mode === "GAME_PAUSED" ? "继续" : "暂停" }}</button
-        ><button class="icon-button" aria-label="退出游戏" @click="home()">
-          <Icon name="close" />
-        </button>
-      </div>
-      <div v-if="mode !== 'GAME_RUNNING'" class="game-result">
-        <h2>
-          {{
-            mode === "GAME_DEAD"
-              ? "游戏结束"
-              : mode === "GAME_WON"
-                ? "已通关"
-                : "稍作停留。"
-          }}
-        </h2>
-        <p>当前局得分 {{ score }}</p>
-        <div>
-          <button
-            v-if="mode === 'GAME_PAUSED'"
-            class="button primary"
-            @click="world?.pause()"
-          >
-            继续游戏<Icon name="play" :size="16" /></button
-          ><button class="button" @click="world?.reset(true)">重新开始</button
-          ><button class="text-button" @click="home()">返回首页</button>
-        </div>
-      </div>
-      <p class="game-help mono">方向键转向 · Shift + ↑ / ↓ 调速 · Esc 退出</p>
-    </section>
-    <section v-if="authOpen" class="modal-backdrop">
+      </header>
       <div
-        class="auth-panel"
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby="admin-entry-title"
+        v-show="mode !== 'PROJECTS_VIEW' && mode !== 'TRANSITION_FROM_PROJECTS'"
+        class="home-stage"
+        :inert="mode !== 'HOME_AUTO'"
       >
+        <main ref="hero" class="home-hero">
+          <div class="hero-group avatar-group">
+            <button class="avatar-button" aria-label="工作室头像" @click="avatarClick">
+              <img
+                :src="settings.profile.avatarPath"
+                width="108"
+                height="108"
+                :alt="`${settings.profile.name} 的头像`"
+                @error="fallbackAvatar"
+              />
+            </button>
+          </div>
+          <div class="hero-group identity-group">
+            <h1 :class="{ 'long-name': settings.profile.name.length > 20 }">
+              {{ settings.profile.name
+              }}<svg class="name-dot" viewBox="0 0 10 10" aria-hidden="true">
+                <path fill="currentColor" d="M0 0h10v10H0z" />
+              </svg>
+            </h1>
+            <p v-if="settings.profile.signature">{{ settings.profile.signature }}</p>
+          </div>
+          <div class="hero-group launch-group">
+            <button class="launch-button" @click="openProjects()">
+              <span>查看项目<small lang="en">Explore projects</small></span>
+              <Icon name="arrow" :size="26" />
+            </button>
+            <p v-if="desktop" class="keyboard-hint">
+              <kbd v-for="key in ['arrowUp', 'arrowDown', 'back', 'arrow']" :key="key"
+                ><Icon :name="key" :size="16"
+              /></kbd>
+              <span>方向键接管小蛇</span>
+            </p>
+          </div>
+        </main>
+      </div>
+      <ProjectUniverse
+        v-if="inProjects"
+        ref="universe"
+        :apps="visibleApps"
+        :sources="sources"
+        :loading="loading"
+        :failed="!!catalogError"
+        @retry="refresh(true)"
+        @prepare="sources = world?.sources($event) ?? []"
+        @ready="mode === 'TRANSITION_TO_PROJECTS' && (mode = 'PROJECTS_VIEW')"
+        @close="home()"
+      />
+      <GameHud
+        v-if="isGame"
+        :mode="mode"
+        :score="score"
+        :speed="speed"
+        :desktop="desktop"
+        @pause="world?.pause()"
+        @reset="world?.reset(true)"
+        @close="home()"
+      />
+      <Modal v-if="authOpen" class="auth-panel" label="管理员入口" @close="home()">
         <div class="panel-heading">
-          <Icon name="lock" :size="24" /><button
-            v-if="!adminMode"
-            ref="authClose"
-            class="icon-button"
-            aria-label="关闭管理入口"
-            @click="home()"
-          >
+          <h2>管理员入口</h2>
+          <button class="icon-button" aria-label="关闭管理入口" @click="home()">
             <Icon name="close" />
           </button>
         </div>
-        <h2 id="admin-entry-title">管理员入口</h2>
-        <template v-if="adminMode"
-          ><p>通过本机受保护的入口连接。凭据仅保存在当前页面内存。</p>
-          <form @submit.prevent="login">
-            <label for="login-method">验证方式</label
-            ><select id="login-method" v-model="loginMethod" :disabled="loginBusy">
-              <option value="password">管理员密码</option>
-              <option value="token">兼容 Token</option></select
-            ><label for="admin-token">管理员凭据</label
-            ><input
-              id="admin-token"
-              ref="credentialField"
-              v-model="tokenInput"
-              :readonly="loginBusy"
-              type="password"
-              autocomplete="off"
-              required
-              placeholder="输入管理员密码或兼容 Token"
-            /><button class="button primary" :disabled="loginBusy">
-              {{ loginBusy ? "验证中…" : "连接管理端"
-              }}<Icon name="arrow" :size="17" />
-            </button></form></template
-        ><template v-else
-          ><p>请通过 SSH 转发访问本机管理页面。</p>
-          <code>ssh -L 8091:127.0.0.1:8091 user@server</code
-          ><a
-            class="button primary"
-            href="http://127.0.0.1:8091/admin/"
-            target="_blank"
-            rel="noopener noreferrer"
-            >打开本机管理端<Icon name="external" :size="16" /></a
-        ></template>
-        <p v-if="error" class="message error" role="alert">{{ error }}</p>
-      </div>
-    </section>
+        <p>请通过 SSH 转发访问本机管理页面。</p>
+        <code>ssh -L 8091:127.0.0.1:8091 user@server</code>
+        <a
+          class="button primary"
+          href="http://127.0.0.1:8091/admin/"
+          target="_blank"
+          rel="noopener noreferrer"
+          >打开本机管理端<Icon name="external" :size="16"
+        /></a>
+      </Modal>
+      <PortalDock
+        v-model:panel="panel"
+        v-model:flying="flying"
+        :apps="visibleApps"
+        :hidden="isGame"
+        :github="settings.profile.githubUrl"
+        :last-updated="lastUpdated"
+        :loading="loading"
+        :snapshot="snapshot"
+        :catalog-error="catalogError"
+        @refresh="refresh()"
+        @message="fly"
+      />
+    </template>
+    <main v-else-if="authOpen" class="login-stage">
+      <section class="auth-panel">
+        <a href="/" aria-label="PageHub 首页"><Brand /></a>
+        <h1>管理员登录</h1>
+        <p>通过本机入口连接，凭据仅用于当前页面。</p>
+        <form autocomplete="off" @submit.prevent="login">
+          <div class="segmented" role="group" aria-label="验证方式">
+            <button
+              v-for="method in ['password', 'token']"
+              :key="method"
+              type="button"
+              class="text-button"
+              :aria-pressed="loginMethod === method"
+              :disabled="loginBusy"
+              @click="
+                loginMethod = method;
+                tokenInput = '';
+                error = '';
+                credentialField?.focus();
+              "
+            >
+              {{ method === "password" ? "密码登录" : "兼容 Token" }}
+            </button>
+          </div>
+          <label for="admin-token">{{
+            loginMethod === "password" ? "管理员密码" : "管理 Token"
+          }}</label>
+          <input
+            id="admin-token"
+            ref="credentialField"
+            v-model="tokenInput"
+            :readonly="loginBusy"
+            type="password"
+            autocomplete="off"
+            required
+            :placeholder="loginMethod === 'password' ? '输入管理员密码' : '输入兼容 Token'"
+          />
+          <p v-if="error" class="message error" role="alert">{{ error }}</p>
+          <p v-if="notice" class="message" role="status">{{ notice }}</p>
+          <button class="button primary" :disabled="loginBusy || !tokenInput.trim()">
+            {{ loginBusy ? "验证中…" : "连接管理端" }}<Icon name="arrow" :size="18" />
+          </button>
+        </form>
+      </section>
+    </main>
     <AdminDashboard
-      v-if="adminMode && token"
-      v-model:editor="editing"
+      v-else-if="token"
       v-model:settings="settings"
       v-model:error="error"
       v-model:notice="notice"
@@ -657,120 +663,10 @@ onBeforeUnmount(() => {
       :apps="apps"
       :token="token"
       :loading="loading"
-      :catalog-error="!!catalogError"
+      :catalog-error="catalogError"
       :refresh="refresh"
       @logout="logout"
       @expired="expireSession"
     />
-    <div
-      v-if="(error && mode !== 'ADMIN_AUTH_ENTRY') || catalogError || notice || snapshot"
-      class="notice-stack"
-      :inert="editing"
-      role="status"
-    >
-      <p v-if="error && mode !== 'ADMIN_AUTH_ENTRY'" class="message error">
-        {{ error }}<button class="icon-button" aria-label="关闭错误提示" @click="error = ''">
-          <Icon name="close" :size="14" />
-        </button>
-      </p>
-      <p v-if="catalogError" class="message error">
-        {{ catalogError }}<button class="text-button" :disabled="loading" @click="refresh(true)">重试</button>
-      </p>
-      <p v-if="notice" class="message">
-        {{ notice
-        }}<button
-          class="icon-button"
-          aria-label="关闭通知"
-          @click="notice = ''"
-        >
-          <Icon name="close" :size="14" />
-        </button>
-      </p>
-      <p v-if="snapshot" class="message">静态清单模式 · 实时状态暂不可确认</p>
-    </div>
-    <aside
-      v-if="panel === 'status' && !modalOpen"
-      class="side-panel status-panel"
-      aria-label="服务状态"
-    >
-      <div class="panel-heading">
-        <div>
-          <h2>服务状态</h2>
-          <p>
-            {{ snapshot ? "暂不可确认" : `${healthy} 个运行正常`
-            }}<span v-if="lastUpdated"> · {{ lastUpdated }} 更新</span>
-          </p>
-        </div>
-        <button
-          class="icon-button"
-          aria-label="关闭服务状态"
-          @click="panel = ''"
-        >
-          <Icon name="close" />
-        </button>
-      </div>
-      <ul class="service-list">
-        <li v-for="app in visibleApps" :key="app.id">
-          <a :href="app.publicUrl || app.path" target="_blank" rel="noopener">{{ app.name }}</a><span
-            class="status"
-            :data-state="app.state"
-            ><i></i>{{ stateLabels[app.state] }}</span
-          >
-        </li>
-      </ul>
-      <p v-if="loading && !visibleApps.length" role="status">正在加载项目…</p>
-      <p v-else-if="!visibleApps.length" class="empty-copy">
-        暂无可展示的公开项目。
-      </p>
-      <button class="text-button" :disabled="loading" @click="refresh()">
-        {{ loading ? "刷新中…" : "刷新状态"
-        }}<Icon name="reset" :size="15" /></button
-      ><button class="text-button" @click="showCatalog = !showCatalog">
-        {{ showCatalog ? "收起应用列表" : "打开简单应用列表" }}</button
-      ><AppCatalog
-        v-if="showCatalog"
-        :apps="visibleApps"
-        :managed="false"
-        :busy="{}"
-      />
-    </aside>
-    <DanmakuPanel
-      v-if="!adminMode || token"
-      :open="panel === 'social' && !modalOpen"
-      :token="token"
-      @close="panel = ''"
-      @message="fly"
-      @expired="expireSession"
-    />
-    <footer :inert="modalOpen" ref="dock" class="bottom-dock">
-      <a
-        class="github-link"
-        :href="settings.profile.githubUrl"
-        target="_blank"
-        rel="noopener noreferrer"
-        ><Icon name="github" :size="18" /><span>double-cloth-studio</span
-        ><Icon class="dock-external" name="external" :size="12" /></a
-      ><button
-        class="service-summary mono"
-        :aria-expanded="panel === 'status'"
-        @click="panel = panel === 'status' ? '' : 'status'"
-      >
-        <i :class="{ healthy: healthy > 0 }"></i
-        ><span
-          >{{ String(healthy).padStart(2, "0") }}
-          <span class="muted"
-            >/ {{ String(visibleApps.length).padStart(2, "0") }}</span
-          >
-          ONLINE</span
-        ><Icon name="up" :size="13" /></button
-      ><button
-        class="danmaku-toggle"
-        :aria-expanded="panel === 'social'"
-        @click="panel = panel === 'social' ? '' : 'social'"
-      >
-        <span>弹幕</span
-        ><Icon :name="panel === 'social' ? 'close' : 'plus'" :size="17" />
-      </button>
-    </footer>
   </div>
 </template>

@@ -4,7 +4,10 @@ import { select } from "d3-selection";
 import { zoom, zoomIdentity, type D3ZoomEvent } from "d3-zoom";
 import { gsap } from "gsap";
 import type { AppEntry } from "../../models/app";
-import { stateLabels } from "../../models/app";
+import Brand from "../../ui/Brand.vue";
+import AppStatus from "../../ui/AppStatus.vue";
+import SearchField from "../../ui/SearchField.vue";
+import "./projects.css";
 import Icon from "../../ui/Icon.vue";
 import ProjectIcon from "../../ui/ProjectIcon.vue";
 import { limitProjectPan, projectLayout } from "./project-layout";
@@ -12,6 +15,8 @@ import { searchProjects } from "./project-search";
 
 const props = defineProps<{
   apps: AppEntry[];
+  loading: boolean;
+  failed: boolean;
   sources: {
     x: number;
     y: number;
@@ -20,16 +25,19 @@ const props = defineProps<{
     color: string;
   }[];
 }>();
-const emit = defineEmits<{ close: []; prepare: [count: number] }>();
+const emit = defineEmits<{ close: []; ready: []; retry: []; prepare: [count: number] }>();
 const root = ref<HTMLElement>();
 const plane = ref<HTMLElement>();
 const query = ref("");
+const list = ref(false);
+const search = ref<InstanceType<typeof SearchField>>();
+const surface = ref<HTMLElement>();
 const scale = ref(1);
 const width = ref(window.innerWidth);
 const height = ref(window.innerHeight);
 const matches = computed(() => searchProjects(props.apps, query.value));
 const layout = computed(() =>
-  projectLayout(matches.value.length, width.value, height.value),
+  projectLayout(matches.value.length, width.value, height.value, { top: 0, bottom: 0 }),
 );
 const camera = { x: 0, y: 0, k: 1 };
 let observer: ResizeObserver;
@@ -39,15 +47,17 @@ let dragged = false;
 let start = { x: 0, y: 0 };
 let startTransform = { x: 0, y: 0, k: 1 };
 let opening = true;
+let leaving = false;
 const motion = matchMedia("(prefers-reduced-motion: reduce)");
 const behavior = zoom<HTMLElement, unknown>()
   .scaleExtent([0.6, 2.2])
   .clickDistance(8)
   .filter(
     (event) =>
-      !event.target.closest(
-        ".universe-header, .universe-bottom, .universe-empty",
-      ) &&
+      !opening &&
+      !leaving &&
+      !list.value &&
+      matches.value.length > 0 &&
       (!event.button || event.type === "wheel"),
   )
   .constrain(({ x, y, k }) => constrained(x, y, k))
@@ -63,18 +73,13 @@ const behavior = zoom<HTMLElement, unknown>()
   .on("zoom", (event: D3ZoomEvent<HTMLElement, unknown>) => {
     const position = event.transform;
     if (
-      Math.abs(position.x - startTransform.x) +
-        Math.abs(position.y - startTransform.y) >
-        8 ||
+      Math.abs(position.x - startTransform.x) + Math.abs(position.y - startTransform.y) > 8 ||
       Math.abs(position.k - startTransform.k) > 0.01
     )
       dragged = true;
     if (
       event.sourceEvent?.clientX != null &&
-      Math.hypot(
-        event.sourceEvent.clientX - start.x,
-        event.sourceEvent.clientY - start.y,
-      ) > 8
+      Math.hypot(event.sourceEvent.clientX - start.x, event.sourceEvent.clientY - start.y) > 8
     )
       dragged = true;
     Object.assign(camera, { x: position.x, y: position.y, k: position.k });
@@ -82,13 +87,10 @@ const behavior = zoom<HTMLElement, unknown>()
   });
 function draw() {
   scale.value = camera.k;
-  if (plane.value)
-    gsap.set(plane.value, { x: camera.x, y: camera.y, scale: camera.k });
+  if (plane.value) gsap.set(plane.value, { x: camera.x, y: camera.y, scale: camera.k });
 }
 function constrained(x: number, y: number, k: number) {
-  const position = limitProjectPan(
-    x, y, k, width.value, height.value, layout.value,
-  );
+  const position = limitProjectPan(x, y, k, width.value, height.value, layout.value);
   return zoomIdentity.translate(position.x, position.y).scale(k);
 }
 function move(x: number, y: number, k = camera.k) {
@@ -99,22 +101,16 @@ function move(x: number, y: number, k = camera.k) {
     x,
     y,
     k,
-    duration: motion.matches ? 0 : 0.55,
+    duration: motion.matches ? 0 : 0.32,
     ease: "power3.out",
     onUpdate: () => {
-      if (root.value)
-        select(root.value).call(
-          behavior.transform,
-          constrained(to.x, to.y, to.k),
-        );
+      if (surface.value)
+        select(surface.value).call(behavior.transform, constrained(to.x, to.y, to.k));
     },
   });
 }
-function reset() {
-  move(0, 0, 1);
-}
 function changeScale(delta: number) {
-  const next = Math.max(0.6, Math.min(2.2, camera.k + delta));
+  const next = delta ? Math.max(0.6, Math.min(2.2, camera.k + delta)) : 1;
   const centerX = width.value / 2;
   const centerY = layout.value.centerY;
   move(
@@ -123,231 +119,392 @@ function changeScale(delta: number) {
     next,
   );
 }
+function center() {
+  move((width.value / 2) * (1 - camera.k), layout.value.centerY * (1 - camera.k));
+}
 function visit(event: MouseEvent) {
   if (opening || (event.detail && dragged)) event.preventDefault();
 }
-function close() {
-  emit("close");
+
+function prepare() {
+  if (!leaving) emit("prepare", list.value ? 0 : layout.value.initialCount);
+}
+function tiles() {
+  return Array.from(plane.value?.querySelectorAll<HTMLElement>(".project-slot") ?? []);
+}
+function finishOpening() {
+  if (opening && !leaving) {
+    opening = false;
+    emit("ready");
+  }
+}
+function finishMotion() {
+  animation?.progress(1);
+  cameraTween?.progress(1);
+}
+function enter() {
+  if (motion.matches || list.value || !matches.value.length) return finishOpening();
+  const visible = tiles().slice(0, layout.value.initialCount);
+  const timeline = gsap.timeline({ onComplete: finishOpening });
+  const styles = getComputedStyle(root.value!);
+  const token = (name: string) => styles.getPropertyValue("--" + name).trim();
+  animation = timeline;
+  visible.forEach((slot, index) => {
+    const source = props.sources[index];
+    const card = slot.firstElementChild!;
+    const delay = Math.min(0.12, index * 0.02);
+    const size = layout.value.size;
+    const from = source
+      ? {
+          x: source.x - parseFloat(slot.style.left),
+          y: source.y - parseFloat(slot.style.top),
+          scaleX: source.width / size,
+          scaleY: source.height / size,
+        }
+      : { scale: 0.1, opacity: 0 };
+    timeline.from(
+      slot,
+      { ...from, ease: "power3.inOut", duration: 0.62, clearProps: "transform,opacity" },
+      0.16 + delay,
+    );
+    timeline.fromTo(
+      card,
+      { backgroundColor: source?.color, borderColor: source?.color, borderRadius: 0 },
+      { backgroundColor: token("control"), borderColor: token("control"), duration: 0.14 },
+      delay,
+    );
+    timeline.to(
+      card,
+      {
+        backgroundColor: token("raised"),
+        borderColor: token("edge"),
+        borderRadius: 10,
+        duration: 0.46,
+        clearProps: "backgroundColor,borderColor,borderRadius",
+      },
+      0.16 + delay,
+    );
+    timeline.from(
+      slot.querySelectorAll(".tile-content"),
+      {
+        opacity: 0,
+        y: 6,
+        duration: 0.16,
+        stagger: 0.04,
+        clearProps: "opacity,transform",
+      },
+      0.5 + delay,
+    );
+  });
+  if (!visible.length) finishOpening();
 }
 async function leave() {
-  opening = true;
+  leaving = true;
   animation?.kill();
   cameraTween?.kill();
-  if (!root.value || motion.matches) return;
-  select(root.value).call(behavior.transform, zoomIdentity);
-  await nextTick();
-  if (!root.value) return;
-  const tiles = Array.from(
-    root.value.querySelectorAll<HTMLElement>(".project-tile"),
-  ).slice(0, layout.value.initialCount);
+  if (motion.matches || !plane.value) return;
+  if (list.value || !matches.value.length) {
+    await gsap.to(root.value!, { opacity: 0, duration: 0.18 });
+    return;
+  }
+  // 保留当前镜头。用镜头的逆变换把屏幕上的原始格子映射到画布坐标。
+  const all = tiles();
   await new Promise<void>((resolve) => {
-    animation = gsap.timeline({ onComplete: resolve, onInterrupt: resolve });
-    tiles.forEach((tile, index) => {
+    const timeline = gsap.timeline({ onComplete: resolve, onInterrupt: resolve });
+    animation = timeline;
+    all.forEach((slot, index) => {
       const source = props.sources[index];
-      const rect = tile.getBoundingClientRect();
-      animation!.to(
-        tile.querySelectorAll(".tile-content"),
-        { opacity: 0, duration: 0.12 },
-        0,
-      );
-      animation!.to(
-        tile,
+      if (!source) {
+        timeline.to(slot, { opacity: 0, duration: 0.14 }, 0);
+        return;
+      }
+      timeline.to(slot.querySelectorAll(".tile-content"), { opacity: 0, duration: 0.1 }, 0);
+      timeline.to(
+        slot.firstElementChild,
         {
-          x: source ? source.x - rect.x : 0,
-          y: source ? source.y - rect.y : 0,
-          scaleX: source ? source.width / rect.width : 0.1,
-          scaleY: source ? source.height / rect.height : 0.1,
-          backgroundColor: source?.color,
-          borderColor: source?.color,
-          opacity: 1,
-          duration: 0.5,
+          backgroundColor: source.color,
+          borderColor: source.color,
+          borderRadius: 0,
+          duration: 0.36,
+        },
+        0.1,
+      );
+      timeline.to(
+        slot,
+        {
+          x: (source.x - camera.x) / camera.k - parseFloat(slot.style.left),
+          y: (source.y - camera.y) / camera.k - parseFloat(slot.style.top),
+          scaleX: source.width / (layout.value.size * camera.k),
+          scaleY: source.height / (layout.value.size * camera.k),
+          duration: 0.48,
           ease: "power3.inOut",
         },
-        index * 0.02,
+        Math.min(0.12, index * 0.02),
       );
     });
-    if (!tiles.length) resolve();
+    if (!all.length) resolve();
   });
 }
-defineExpose({ leave });
-watch([query, () => matches.value.length], ([nextQuery], [previousQuery]) => {
-  if (!root.value) return;
-  cameraTween?.kill();
-  if (nextQuery !== previousQuery) {
-    if (opening) animation?.progress(1);
-    select(root.value).call(behavior.transform, constrained(0, 0, 1));
-  } else {
-    select(root.value).call(
-      behavior.transform,
-      constrained(camera.x, camera.y, camera.k),
+defineExpose({ leave, prepare });
+function transform(x = 0, y = 0, k = 1) {
+  if (surface.value) select(surface.value).call(behavior.transform, constrained(x, y, k));
+}
+function bringIntoView(index: number) {
+  const slot = tiles()[index];
+  if (!slot || !slot.matches(":focus-within") || !slot.querySelector(":focus-visible")) return;
+  const { x, y } = layout.value.points[index]!;
+  const midX = width.value / 2;
+  const midY = layout.value.centerY;
+  const size = (layout.value.size * camera.k) / 2 + 6;
+  const cx = camera.x + (midX + x) * camera.k;
+  const cy = camera.y + (midY + y) * camera.k;
+  if (cx < size || cy < size || cx > width.value - size || cy > height.value - size)
+    move(camera.x + midX - cx, camera.y + midY - cy);
+}
+function keyboard(event: KeyboardEvent) {
+  if (event.isComposing || event.altKey || leaving || document.querySelector("dialog[open]"))
+    return;
+  const typing = event.target instanceof HTMLInputElement;
+  if (event.key === "Escape") {
+    event.preventDefault();
+    if (query.value) {
+      query.value = "";
+      search.value?.focus();
+    } else emit("close");
+    return;
+  }
+  if (
+    (!typing && event.key === "/") ||
+    ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "k")
+  ) {
+    event.preventDefault();
+    search.value?.focus();
+    return;
+  }
+  if (event.ctrlKey || event.metaKey || !matches.value.length) return;
+  const links = Array.from(
+    root.value!.querySelectorAll<HTMLAnchorElement>(
+      list.value ? ".project-list a" : ".project-tile",
+    ),
+  );
+  const index = links.indexOf(document.activeElement as HTMLAnchorElement);
+  if (typing && event.key === "Enter") {
+    event.preventDefault();
+    finishMotion();
+    links[0]?.click();
+  } else if ((typing || index >= 0) && ["ArrowDown", "ArrowUp"].includes(event.key)) {
+    event.preventDefault();
+    finishMotion();
+    const next = index + (event.key === "ArrowDown" ? 1 : -1);
+    if (next < 0) search.value?.focus();
+    else links[next]?.focus({ preventScroll: !list.value });
+  }
+}
+let revision = 0;
+watch([query, list, () => matches.value.map((a) => a.id).join(",")], async () => {
+  if (leaving || !root.value) return;
+  const version = ++revision;
+  finishMotion();
+  const before = new Map(tiles().map((slot) => [slot.dataset.id, slot.getBoundingClientRect()]));
+  transform();
+  if (props.sources.length !== (list.value ? 0 : layout.value.initialCount)) prepare();
+  await nextTick();
+  if (!root.value || leaving || list.value || version !== revision || motion.matches) return;
+  const timeline = gsap.timeline();
+  animation = timeline;
+  for (const slot of tiles().slice(0, layout.value.initialCount)) {
+    const rect = slot.getBoundingClientRect();
+    const prev = before.get(slot.dataset.id);
+    const from = prev?.width
+      ? { x: prev.x - rect.x, y: prev.y - rect.y, scale: prev.width / rect.width }
+      : { opacity: 0, scale: 0.96 };
+    timeline.from(
+      slot,
+      { ...from, duration: 0.3, ease: "power3.out", clearProps: "transform,opacity" },
+      0,
     );
   }
 });
 onMounted(async () => {
-  select(root.value!).call(behavior);
-  observer = new ResizeObserver((entries) => {
-    const bounds = entries[0]!.contentRect;
-    const changed =
-      width.value !== bounds.width || height.value !== bounds.height;
-    width.value = bounds.width;
-    height.value = bounds.height;
-    if (changed && root.value) {
-      emit("prepare", layout.value.initialCount);
-      cameraTween?.kill();
-      select(root.value).call(
-        behavior.transform,
-        constrained(camera.x, camera.y, camera.k),
-      );
-    }
+  const el = surface.value!;
+  select(el).call(behavior).on("dblclick.zoom", null);
+  width.value = el.clientWidth;
+  height.value = el.clientHeight;
+  observer = new ResizeObserver(() => {
+    if (width.value === el.clientWidth && height.value === el.clientHeight) return;
+    finishMotion();
+    width.value = el.clientWidth;
+    height.value = el.clientHeight;
+    prepare();
+    transform(camera.x, camera.y, camera.k);
   });
-  observer.observe(root.value!);
-  const bounds = root.value!.getBoundingClientRect();
-  width.value = bounds.width;
-  height.value = bounds.height;
-  emit("prepare", layout.value.initialCount);
+  observer.observe(el);
+  window.addEventListener("keydown", keyboard, true);
+  motion.addEventListener("change", finishMotion);
+  prepare();
   await nextTick();
-  if (!root.value) return;
+  if (!root.value || leaving) return;
   root.value.focus({ preventScroll: true });
-  if (motion.matches) {
-    opening = false;
-    return;
-  }
-  const tiles = root.value.querySelectorAll<HTMLElement>(".project-tile");
-  animation = gsap.timeline({
-    onComplete: () => {
-      opening = false;
-    },
-  });
-  Array.from(tiles)
-    .slice(0, layout.value.initialCount)
-    .forEach((tile, index) => {
-      const source = props.sources[index];
-      const rect = tile.getBoundingClientRect();
-      animation!.from(
-        tile,
-        {
-          x: source ? source.x - rect.x : 0,
-          y: source ? source.y - rect.y : 0,
-          scaleX: source ? source.width / rect.width : 0.1,
-          scaleY: source ? source.height / rect.height : 0.1,
-          backgroundColor: source?.color,
-          borderColor: source?.color,
-          opacity: 1,
-          duration: 0.7,
-          ease: "power3.inOut",
-        },
-        index * 0.045,
-      );
-      animation!.from(
-        tile.querySelectorAll(".tile-content"),
-        { opacity: 0, duration: 0.25 },
-        index * 0.045 + 0.4,
-      );
-    });
-  if (!tiles.length) opening = false;
+  enter();
 });
 onBeforeUnmount(() => {
   observer?.disconnect();
+  window.removeEventListener("keydown", keyboard, true);
+  motion.removeEventListener("change", finishMotion);
   animation?.kill();
   cameraTween?.kill();
-  if (root.value) select(root.value).on(".zoom", null);
+  if (surface.value) select(surface.value).on(".zoom", null);
 });
 </script>
+
 <template>
-  <section ref="root" class="project-universe" aria-label="项目空间" tabindex="-1">
-    <header
-      class="universe-header"
-      @pointerdown.stop
-      @touchstart.stop
-      @wheel.stop
-    >
-      <button class="text-button back-button" @click="close">
-        <Icon name="back" /> <span>返回首页</span>
+  <main ref="root" class="project-universe" aria-label="项目空间" tabindex="-1">
+    <header class="universe-header">
+      <a class="project-brand" href="/" aria-label="PageHub 首页" @click.prevent="emit('close')"
+        ><Brand
+      /></a>
+      <button class="text-button back-button" aria-label="返回首页" @click="emit('close')">
+        <Icon name="back" />首页
       </button>
-      <div class="universe-title">
+      <h1>
         项目空间
-        <span class="mono" aria-live="polite">{{
-          String(matches.length).padStart(2, "0")
-        }}</span>
-      </div>
-      <div class="project-search">
-        <label class="search"
-          ><Icon name="search" :size="17" /><input
-            v-model="query"
-            type="search"
-            placeholder="搜索全部项目"
-            aria-label="搜索全部项目"
-        /></label>
+        <span class="mono" aria-live="polite"
+          >{{ matches.length }}{{ query.trim() ? " / " + apps.length : "" }}</span
+        >
+      </h1>
+      <SearchField ref="search" v-model="query" label="搜索项目" shortcut />
+      <div class="view-mode" role="group" aria-label="浏览方式">
+        <button
+          class="icon-button"
+          aria-label="画布视图"
+          title="画布视图"
+          :aria-pressed="!list"
+          @click="list = false"
+        >
+          <Icon name="grid" />
+        </button>
+        <button
+          class="icon-button"
+          aria-label="列表视图"
+          title="列表视图"
+          :aria-pressed="list"
+          @click="list = true"
+        >
+          <Icon name="list" />
+        </button>
       </div>
     </header>
-    <div ref="plane" class="project-plane">
-      <a
-        v-for="(app, index) in matches"
-        :key="app.id"
-        class="project-tile"
-        :href="app.publicUrl || app.path"
-        target="_blank"
-        rel="noopener"
-        :style="{
-          width: `${layout.size}px`,
-          height: `${layout.size}px`,
-          left: `${width / 2 + layout.points[index]!.x - layout.size / 2}px`,
-          top: `${layout.centerY + layout.points[index]!.y - layout.size / 2}px`,
-        }"
-        @click="visit"
-        @dragstart.prevent
-      >
-        <div class="tile-content tile-top">
-          <span class="tile-icon">
-            <ProjectIcon :src="app.iconPath">
-              <Icon :name="app.kind === 'static' ? 'code' : 'grid'" :size="25" />
-            </ProjectIcon>
-          </span>
-          <Icon name="external" :size="14" />
+    <section
+      ref="surface"
+      class="project-surface"
+      :class="{ 'as-list': list, compact: layout.size < 190, minimal: layout.size * scale < 148 }"
+      :style="{ '--tile': layout.size + 'px', '--scale': scale }"
+      aria-label="项目搜索结果"
+    >
+      <div v-if="!matches.length" class="universe-empty" role="status">
+        <Icon :name="failed ? 'alert' : 'grid'" :size="28" />
+        <h2 v-if="loading && !apps.length">正在读取项目…</h2>
+        <template v-else-if="failed && !apps.length"
+          ><h2>项目清单加载失败</h2>
+          <button class="button" @click="emit('retry')">重新加载</button></template
+        >
+        <template v-else-if="query.trim()"
+          ><h2>没有匹配的项目</h2>
+          <button
+            class="button"
+            @click="
+              query = '';
+              search?.focus();
+            "
+          >
+            清空搜索
+          </button>
+        </template>
+        <template v-else
+          ><h2>暂未发布项目</h2>
+          <button class="button" @click="emit('close')">返回首页</button></template
+        >
+      </div>
+      <ul v-if="list && matches.length" class="project-list" aria-label="项目列表">
+        <li v-for="app in matches" :key="app.id">
+          <a :href="app.publicUrl || app.path" target="_blank" rel="noopener">
+            <ProjectIcon :src="app.iconPath" :name="app.name" :id="app.id" />
+            <div>
+              <h2>{{ app.name }}</h2>
+              <p>{{ app.description }}</p>
+              <code>{{ app.path }}</code>
+            </div>
+            <AppStatus :state="app.state" /><Icon name="northeast" :size="18" />
+          </a>
+        </li>
+      </ul>
+      <div v-show="!list" ref="plane" class="project-plane">
+        <div
+          v-for="(app, index) in matches"
+          :key="app.id"
+          class="project-slot"
+          :data-id="app.id"
+          :style="{
+            left: width / 2 + layout.points[index]!.x - layout.size / 2 + 'px',
+            top: layout.centerY + layout.points[index]!.y - layout.size / 2 + 'px',
+          }"
+        >
+          <a
+            class="project-tile"
+            :href="app.publicUrl || app.path"
+            target="_blank"
+            rel="noopener"
+            :title="[app.name, app.description].filter(Boolean).join(' · ')"
+            @click="visit"
+            @dragstart.prevent
+            @focus="bringIntoView(index)"
+          >
+            <div class="tile-content tile-top">
+              <ProjectIcon :src="app.iconPath" :name="app.name" :id="app.id" /><Icon
+                class="visit-arrow"
+                name="northeast"
+                :size="19"
+              />
+            </div>
+            <h2 class="tile-content">{{ app.name }}</h2>
+            <p v-if="app.description" class="tile-content tile-description">
+              {{ app.description }}
+            </p>
+            <AppStatus class="tile-content" :state="app.state" />
+          </a>
         </div>
-        <div class="tile-content tile-bottom">
-          <h2>{{ app.name }}</h2>
-          <p class="status" :data-state="app.state">
-            <i></i>{{ stateLabels[app.state] }}
-          </p>
-          <p
-            v-if="app.description"
-            class="tile-description"
-            :title="app.description"
-          >{{ app.description }}</p>
-        </div>
-      </a>
-    </div>
-    <div v-if="!matches.length" class="universe-empty">
-      <Icon name="grid" :size="32" />
-      <template v-if="query.trim()">
-        <h2>没有匹配的项目</h2>
-        <button class="button" @click="query = ''">清除搜索</button>
-      </template>
-      <template v-else>
-        <h2>暂未发布项目</h2>
-        <p>已启用并允许公开展示的项目将在这里出现。</p>
-        <button class="button" @click="close">返回首页</button>
-      </template>
-    </div>
-    <div class="universe-bottom" @pointerdown.stop @touchstart.stop @wheel.stop>
+      </div>
+    </section>
+    <div v-if="!list && matches.length" class="universe-bottom">
       <span class="pan-hint"
-        >拖动探索<span v-if="matches.length > layout.initialCount">
-          · 还有 {{ matches.length - layout.initialCount }} 个项目在周围</span
+        ><Icon name="move" :size="17" />拖动探索<span v-if="matches.length > layout.initialCount">
+          · 外围 {{ matches.length - layout.initialCount }} 项</span
         ></span
       >
       <div class="zoom-controls">
-        <button aria-label="缩小" @click="changeScale(-0.2)">
-          <Icon name="minus" :size="16" /></button
-        ><button class="mono" aria-label="重置缩放" @click="reset">
-          {{ Math.round(scale * 100) }}%</button
-        ><button aria-label="放大" @click="changeScale(0.2)">
-          <Icon name="plus" :size="16" /></button
-        ><span></span
-        ><button aria-label="回到中心" @click="reset">
-          <Icon name="reset" :size="16" />
+        <button
+          class="icon-button"
+          aria-label="缩小"
+          :disabled="scale <= 0.601"
+          @click="changeScale(-0.2)"
+        >
+          <Icon name="minus" :size="16" />
+        </button>
+        <button class="mono" aria-label="重置缩放" title="重置缩放" @click="changeScale(0)">
+          {{ Math.round(scale * 100) }}%
+        </button>
+        <button
+          class="icon-button"
+          aria-label="放大"
+          :disabled="scale >= 2.199"
+          @click="changeScale(0.2)"
+        >
+          <Icon name="plus" :size="16" />
+        </button>
+        <button class="icon-button" aria-label="回到中心" title="回到中心" @click="center">
+          <Icon name="center" :size="18" />
         </button>
       </div>
     </div>
-  </section>
+  </main>
 </template>

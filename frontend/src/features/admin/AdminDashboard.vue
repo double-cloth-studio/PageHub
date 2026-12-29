@@ -1,10 +1,23 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, ref } from "vue";
+import { computed, nextTick, onBeforeUnmount, ref, watch } from "vue";
 import { request, runAction, sessionExpired, waitForJob } from "../../api/client";
-import { actionLabels, type Action, type AppEntry, type Job, type MaintenanceAction } from "../../models/app";
+import {
+  actionLabels,
+  kindLabels,
+  type Action,
+  type AppEntry,
+  type Job,
+  type MaintenanceAction,
+} from "../../models/app";
 import type { Presentation } from "../../models/presentation";
 import { searchProjects } from "../projects/project-search";
 import Icon from "../../ui/Icon.vue";
+import { gsap } from "gsap";
+import Brand from "../../ui/Brand.vue";
+import SearchField from "../../ui/SearchField.vue";
+import AuditList from "./AuditList.vue";
+import DanmakuPanel from "../social/DanmakuPanel.vue";
+import "./admin.css";
 import AppCatalog from "../app-catalog/AppCatalog.vue";
 import MaintenancePanel from "./MaintenancePanel.vue";
 import ProjectManager from "./ProjectManager.vue";
@@ -13,7 +26,7 @@ const props = defineProps<{
   apps: AppEntry[];
   token: string;
   loading: boolean;
-  catalogError: boolean;
+  catalogError: string;
   refresh: (force?: boolean) => Promise<void>;
 }>();
 const emit = defineEmits<{ logout: [message?: string]; expired: [] }>();
@@ -23,9 +36,22 @@ const notice = defineModel<string>("notice", { required: true });
 const busy = defineModel<Record<string, boolean>>("busy", { required: true });
 const controller = new AbortController();
 const { signal } = controller;
-const editor = defineModel<boolean>("editor", { required: true });
+const sections = [
+  { title: "应用管理", icon: "grid" },
+  { title: "展示配置", icon: "settings" },
+  { title: "任务与审计", icon: "tasks" },
+  { title: "弹幕管理", icon: "message" },
+  { title: "平台维护", icon: "tools" },
+] as const;
+type Section = (typeof sections)[number]["title"];
+const section = ref<Section>("应用管理");
+const workspace = ref<HTMLElement>();
+const content = ref<HTMLElement>();
+const editor = ref<InstanceType<typeof ProjectManager>>();
+const visitedEditor = ref(false);
+const auditFailed = ref(false);
 const audit = ref<Job[]>([]);
-const showAudit = ref(false);
+const showAudit = computed(() => section.value === "任务与审计");
 const maintenance = ref<{ app: AppEntry; action: MaintenanceAction }>();
 const query = ref("");
 const kind = ref("all");
@@ -40,40 +66,35 @@ async function action(app: AppEntry, operation: Action, approval?: unknown) {
   if (
     !approval &&
     operation !== "start" &&
-    !window.confirm(
-      `确认${actionLabels[operation]} ${app.name}？当前连接可能中断。`,
-    )
+    !window.confirm(`确认${actionLabels[operation]} ${app.name}？当前连接可能中断。`)
   )
     return;
   busy.value[app.id] = true;
   error.value = "";
   notice.value = "";
   let job: Job | undefined;
-  if (operation === "update-self") showAudit.value = true;
+  notice.value = `${app.name} · 正在提交${actionLabels[operation]}任务…`;
+  if (operation === "update-self") section.value = "任务与审计";
   try {
     job = await runAction(app.id, operation, props.token, approval, signal);
     if (signal.aborted) return;
+    notice.value = `${app.name} · 任务已排队`;
     if (showAudit.value) void refreshAudit();
     if (operation === "stop") app.state = "stopping";
-    if (operation === "start" || operation === "restart")
-      app.state = "starting";
+    if (operation === "start" || operation === "restart") app.state = "starting";
     job = await waitForJob(job, props.token, signal, (next) => {
       job = next;
       notice.value = `${app.name} · ${next.state === "queued" ? "任务已排队" : next.state === "running" ? "任务执行中" : "正在确认运行状态"}`;
     });
     if (signal.aborted) return;
-    notice.value = `${app.name} ${actionLabels[operation]}任务已完成`;
-    if (job.result?.backup)
-      notice.value += ` · 已验证备份 ${job.result.backup}`;
     await props.refresh(true);
+    if (signal.aborted) return;
+    const receipt = job.result?.backup ? ` · 已验证备份 ${job.result.backup}` : "";
+    notice.value = `${app.name} · ${actionLabels[operation]}任务已完成${receipt}`;
   } catch (cause) {
     if (signal.aborted) return;
     notice.value = "";
-    if (
-      operation === "update-self" &&
-      job?.result?.request_id &&
-      job.state !== "error"
-    ) {
+    if (operation === "update-self" && job?.result?.request_id && job.state !== "error") {
       emit("logout", "平台更新已提交，管理服务重启后请重新登录并查看任务与审计。");
       return;
     }
@@ -122,15 +143,25 @@ function beginPlatformUpdate() {
   );
 }
 
-async function loadAudit() {
-  showAudit.value = !showAudit.value;
-  if (!showAudit.value) {
-    auditRequest?.abort();
-    return;
-  }
-  await refreshAudit();
+function logout() {
+  if (!editor.value || editor.value.canLeave()) emit("logout");
 }
 
+watch(section, async (next) => {
+  if (next === "展示配置") visitedEditor.value = true;
+  if (showAudit.value) void refreshAudit();
+  else auditRequest?.abort();
+  await nextTick();
+  if (!content.value || signal.aborted) return;
+  workspace.value!.scrollTop = 0;
+  gsap.killTweensOf(content.value);
+  if (!matchMedia("(prefers-reduced-motion: reduce)").matches)
+    gsap.fromTo(
+      content.value,
+      { opacity: 0.55, y: 5 },
+      { opacity: 1, y: 0, duration: 0.2, ease: "power2.out", clearProps: "transform,opacity" },
+    );
+});
 let auditRequest: AbortController | undefined;
 const auditLoading = ref(false);
 async function refreshAudit() {
@@ -138,11 +169,13 @@ async function refreshAudit() {
   auditRequest = new AbortController();
   const auditSignal = AbortSignal.any([signal, auditRequest.signal]);
   auditLoading.value = true;
+  auditFailed.value = false;
   try {
     const jobs = await request<Job[]>("/admin/api/audit", props.token, "GET", auditSignal);
     if (!auditSignal.aborted) audit.value = jobs;
   } catch (cause) {
     if (auditSignal.aborted) return;
+    auditFailed.value = true;
     if (sessionExpired(cause)) emit("expired");
     else error.value = cause instanceof Error ? cause.message : "审计记录读取失败";
   } finally {
@@ -154,34 +187,148 @@ const timer = setInterval(() => {
   if (showAudit.value && !document.hidden && !auditLoading.value) void refreshAudit();
 }, 30_000);
 onBeforeUnmount(() => {
+  if (content.value) gsap.killTweensOf(content.value);
   clearInterval(timer);
   controller.abort();
 });
 </script>
 
 <template>
-  <main class="admin-dashboard" :inert="editor">
-    <header class="admin-heading">
-      <div>
-        <h1>应用管理</h1>
-        <p>展示配置与实际运行状态。</p>
+  <div class="admin-dashboard">
+    <nav aria-label="管理导航">
+      <a href="/" class="admin-brand" target="_blank" rel="noopener" aria-label="打开 PageHub 首页"
+        ><Brand
+      /></a>
+      <button
+        v-for="item in sections"
+        :key="item.title"
+        class="nav-item"
+        :aria-current="section === item.title ? 'page' : undefined"
+        @click="section = item.title"
+      >
+        <Icon :name="item.icon" :size="19" />{{ item.title }}
+      </button>
+      <div class="select-field">
+        <select v-model="section" aria-label="管理模块">
+          <option v-for="item in sections" :key="item.title">{{ item.title }}</option>
+        </select>
+        <Icon name="down" :size="18" />
       </div>
-      <div class="admin-controls">
-        <button
-          class="button"
-          :disabled="busy.self"
-          @click="beginPlatformUpdate"
-        >
-          更新平台
-        </button>
-        <button class="button" @click="editor = true">编辑展示</button
-        ><button class="button" @click="loadAudit">
-          {{ showAudit ? "收起审计" : "任务与审计" }}</button
-        ><button class="button" :disabled="loading" @click="refresh()">
-          刷新状态</button
-        ><button class="text-button" @click="emit('logout')">退出管理</button>
+      <button class="logout" aria-label="退出登录" title="退出登录" @click="logout">
+        <Icon name="logout" :size="18" /><span>退出登录</span>
+      </button>
+    </nav>
+    <main ref="workspace" class="workspace">
+      <div class="admin-inner">
+        <header class="admin-heading">
+          <h1>{{ section }}</h1>
+          <button
+            v-if="section === '应用管理'"
+            class="button"
+            :disabled="loading"
+            @click="refresh()"
+          >
+            <Icon name="reset" :size="16" />{{ loading ? "刷新中…" : "刷新状态" }}
+          </button>
+          <button
+            v-if="showAudit"
+            class="button"
+            :disabled="auditLoading"
+            @click="
+              error = '';
+              refreshAudit();
+            "
+          >
+            <Icon name="reset" :size="16" />{{ auditLoading ? "读取中…" : "刷新记录" }}
+          </button>
+        </header>
+        <div class="feedback">
+          <p v-if="catalogError" class="message error" role="alert">
+            {{ catalogError
+            }}<button class="text-button" :disabled="loading" @click="refresh(true)">重试</button>
+          </p>
+          <p v-if="error" class="message error" role="alert">
+            {{ error
+            }}<button class="icon-button" aria-label="关闭错误提示" @click="error = ''">
+              <Icon name="close" />
+            </button>
+          </p>
+          <p v-if="notice" class="message" role="status">
+            {{ notice
+            }}<button class="icon-button" aria-label="关闭通知" @click="notice = ''">
+              <Icon name="close" />
+            </button>
+          </p>
+        </div>
+        <div ref="content" class="admin-content">
+          <template v-if="section === '应用管理'">
+            <div class="toolbar">
+              <SearchField v-model="query" label="搜索应用" />
+              <div class="select-field">
+                <select v-model="kind" aria-label="应用类型">
+                  <option value="all">全部类型</option>
+                  <option v-for="(label, value) in kindLabels" :value="value" :key="value">
+                    {{ label }}
+                  </option>
+                </select>
+                <Icon name="down" :size="18" />
+              </div>
+            </div>
+            <AppCatalog
+              v-if="filtered.length"
+              :apps="filtered"
+              :busy="busy"
+              @action="action"
+              @maintenance="beginMaintenance"
+            />
+            <p v-else-if="loading" class="empty-copy" role="status">正在加载应用…</p>
+            <p v-else-if="!catalogError" class="empty-copy">
+              {{ apps.length ? "没有匹配的应用。" : "暂无已登记的应用。" }}
+              <button
+                v-if="apps.length"
+                class="text-button"
+                @click="
+                  query = '';
+                  kind = 'all';
+                "
+              >
+                清空筛选
+              </button>
+            </p>
+          </template>
+          <ProjectManager
+            v-if="visitedEditor"
+            v-show="section === '展示配置'"
+            ref="editor"
+            :settings="settings"
+            :apps="apps"
+            :token="token"
+            @expired="emit('expired')"
+            @reload="settings = $event"
+            @saved="
+              settings = $event;
+              notice = '展示配置已保存';
+            "
+          />
+          <AuditList v-if="showAudit" :jobs="audit" :loading="auditLoading" :failed="auditFailed" />
+          <DanmakuPanel
+            v-if="section === '弹幕管理'"
+            open
+            :token="token"
+            @expired="emit('expired')"
+          />
+          <section v-if="section === '平台维护'" class="maintenance-intro">
+            <h2>更新 PageHub</h2>
+            <p>
+              读取更新计划并核对当前版本与目标版本。更新期间管理服务会重启，已提交的任务可在重新登录后查看。
+            </p>
+            <button class="button" :disabled="busy.self" @click="beginPlatformUpdate">
+              查看更新计划<Icon name="arrow" :size="16" />
+            </button>
+          </section>
+        </div>
       </div>
-    </header>
+    </main>
     <MaintenancePanel
       v-if="maintenance"
       :key="maintenance.app.id + maintenance.action"
@@ -191,77 +338,6 @@ onBeforeUnmount(() => {
       @close="maintenance = undefined"
       @expired="emit('expired')"
       @submit="submitMaintenance"
-    />
-    <section v-if="showAudit" class="audit-panel" aria-label="任务与审计">
-      <h2>最近任务与审计</h2>
-      <ul>
-        <li v-for="job in audit" :key="job.id">
-          <span>{{ job.app_id }}</span><span>{{
-            actionLabels[job.action] || job.action
-          }}</span
-          ><span>{{ job.state }}</span
-          ><time>{{
-            job.created_at
-              ? new Date(job.created_at).toLocaleString("zh-CN")
-              : ""
-          }}</time>
-          <span v-if="job.error" class="audit-receipt">{{ job.error }}</span>
-          <code v-if="job.result?.backup" class="audit-receipt"
-            >已验证备份 {{ job.result.backup }}</code
-          >
-          <code v-if="job.commit" class="audit-receipt">{{
-            job.commit
-          }}</code>
-          <details v-if="job.changes?.length" class="audit-details">
-            <summary>计划与版本</summary>
-            <pre>{{ JSON.stringify(job.changes, null, 2) }}</pre>
-          </details>
-        </li>
-      </ul>
-      <p v-if="auditLoading && !audit.length" role="status">正在读取任务…</p>
-      <p v-else-if="!audit.length">暂无任务记录。</p>
-    </section>
-    <div class="toolbar">
-      <label class="search"
-        ><Icon name="search" :size="17" /><input
-          v-model="query"
-          type="search"
-          placeholder="搜索应用"
-          aria-label="搜索管理应用" /></label
-      ><select v-model="kind" aria-label="应用类型">
-        <option value="all">全部类型</option>
-        <option value="static">静态站点</option>
-        <option value="image">单镜像</option>
-        <option value="compose">Compose</option>
-        <option value="external">外部服务</option>
-        <option value="external-compose">既有 Compose</option>
-      </select>
-    </div>
-    <AppCatalog
-      :apps="filtered"
-      :managed="true"
-      :busy="busy"
-      @action="action"
-      @maintenance="beginMaintenance"
-    />
-    <p v-if="loading && !apps.length" role="status">正在加载应用…</p>
-    <p v-else-if="!catalogError && !filtered.length" class="empty-copy">
-      {{ apps.length ? "没有匹配的应用。" : "暂无已登记的应用。" }}
-    </p>
-  </main>
-  <div v-if="editor" class="modal-backdrop">
-    <ProjectManager
-      :settings="settings"
-      :apps="apps"
-      :token="token"
-      @expired="emit('expired')"
-      @close="editor = false"
-      @reload="settings = $event"
-      @saved="
-        settings = $event;
-        editor = false;
-        notice = '展示配置已保存';
-      "
     />
   </div>
 </template>

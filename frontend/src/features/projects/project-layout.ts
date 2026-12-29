@@ -1,47 +1,48 @@
-export function projectLayout(count: number, width: number, height: number) {
-  const gap = 18;
-  const availableWidth = Math.max(1, width - 48);
-  const topInset = width < 600 ? 128 : 100;
-  const bottomInset = 68;
-  const availableHeight = Math.max(1, height - topInset - bottomInset);
-  const centerY = topInset + availableHeight / 2;
-  const preferredSize = width < 600 ? 120 : 176;
-  const columnCapacity = Math.max(
-    1,
-    Math.floor((availableWidth + gap) / (preferredSize + gap)),
-  );
-  const rowCapacity = Math.max(
-    1,
-    Math.floor((availableHeight + gap) / (preferredSize + gap)),
-  );
-  const initialCount = Math.min(count, columnCapacity * rowCapacity);
-  const columns = Math.max(
-    1,
-    Math.min(
-      columnCapacity,
-      Math.ceil(Math.sqrt((initialCount * availableWidth) / availableHeight)),
+export function projectLayout(
+  count: number,
+  width: number,
+  height: number,
+  inset = { top: width < 600 ? 128 : 100, bottom: 68 },
+) {
+  const compact = width < 600 || height < 340;
+  const gap = compact ? 12 : 20;
+  const availableWidth = Math.max(1, width - (compact ? 32 : 64));
+  const availableHeight = Math.max(1, height - inset.top - inset.bottom - 16);
+  const centerY = inset.top + availableHeight / 2 + 8;
+  const minSize = compact ? 136 : 176;
+  const capacity = (space: number) => Math.max(1, Math.floor((space + gap) / (minSize + gap)));
+  const maxColumns = capacity(availableWidth);
+  const maxRows = capacity(availableHeight);
+  const initialCount = Math.min(count, maxColumns * maxRows);
+  // 枚举可读的矩形。优先完整行，余数均摊到各行，不把少量项目拉成一长排。
+  const ratio = Math.max(0.75, Math.min(1.65, availableWidth / availableHeight));
+  let columns = 1;
+  let rows = 1;
+  let best = Infinity;
+  for (let c = 1; c <= Math.min(initialCount, maxColumns); c++) {
+    const r = Math.ceil(initialCount / c);
+    if (r > maxRows) continue;
+    const vacancies = c * r - initialCount;
+    const score = Math.abs(Math.log(c / r / ratio)) + vacancies * 0.24;
+    if (score < best) {
+      best = score;
+      columns = c;
+      rows = r;
+    }
+  }
+  const size = Math.floor(
+    Math.max(
+      1,
+      Math.min(260, (availableWidth + gap) / columns - gap, (availableHeight + gap) / rows - gap),
     ),
   );
-  const rows = Math.max(1, Math.ceil(initialCount / columns));
-  const size = Math.max(
-    32,
-    Math.min(
-      208,
-      (availableWidth - (columns - 1) * gap) / columns,
-      (availableHeight - (rows - 1) * gap) / rows,
-    ),
-  );
-  const pitch = size + Math.max(12, Math.min(22, size * 0.1));
+  const pitch = size + gap;
   const points: { x: number; y: number }[] = [];
-  for (let i = 0; i < initialCount; i++) {
-    const items = Math.min(
-      columns,
-      initialCount - Math.floor(i / columns) * columns,
-    );
-    points.push({
-      x: ((i % columns) - (items - 1) / 2) * pitch,
-      y: (Math.floor(i / columns) - (rows - 1) / 2) * pitch,
-    });
+  for (let row = 0; row < rows; row++) {
+    const length = Math.floor(initialCount / rows) + Number(row < initialCount % rows);
+    for (let col = 0; col < length; col++) {
+      points.push({ x: (col - (length - 1) / 2) * pitch, y: (row - (rows - 1) / 2) * pitch });
+    }
   }
   // 首屏容量随视口变化，其余项目按确定顺序在外围扩展。
   let ring = 1;
@@ -59,7 +60,7 @@ export function projectLayout(count: number, width: number, height: number) {
     }
     ring++;
   }
-  return { size, points, initialCount, centerY };
+  return { size, points, initialCount, centerY, inset };
 }
 
 export function limitProjectPan(
@@ -71,22 +72,16 @@ export function limitProjectPan(
   layout: ReturnType<typeof projectLayout>,
 ) {
   const size = layout.size * scale;
-  const visible = Math.min(size / 2, 32, width / 2, height / 2);
-  const top = Math.min(width < 600 ? 128 : 100, height / 2);
-  const bottom = Math.max(top + visible, height - 68);
+  const visible = Math.min(size * 0.75, 88, width / 2, height / 2);
+  const top = Math.min(layout.inset.top, height / 2);
+  const bottom = Math.max(top + visible, height - layout.inset.bottom);
   let closest = { x: 0, y: 0 };
   let distance = Infinity;
   for (const point of layout.points) {
     const left = (width / 2 + point.x) * scale - size / 2;
     const upper = (layout.centerY + point.y) * scale - size / 2;
-    const nextX = Math.max(
-      visible - left - size,
-      Math.min(x, width - visible - left),
-    );
-    const nextY = Math.max(
-      top + visible - upper - size,
-      Math.min(y, bottom - visible - upper),
-    );
+    const nextX = Math.max(visible - left - size, Math.min(x, width - visible - left));
+    const nextY = Math.max(top + visible - upper - size, Math.min(y, bottom - visible - upper));
     const delta = (nextX - x) ** 2 + (nextY - y) ** 2;
     if (!delta) return { x, y };
     if (delta < distance) {

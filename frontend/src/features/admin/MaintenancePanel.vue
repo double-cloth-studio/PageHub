@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref } from "vue";
+import Modal from "../../ui/Modal.vue";
 import { request, sessionExpired } from "../../api/client";
 import {
   actionLabels,
@@ -26,7 +27,13 @@ const emit = defineEmits<{
   ];
 }>();
 const plan = ref<DeploymentPlan>();
-const panel = ref<HTMLElement>();
+const change = computed(() => plan.value?.changes.find((item) => item.id === props.app.id));
+const target = computed(() => {
+  if (updating) return change.value?.target_commit || (loading.value ? "正在读取" : "计划未提供");
+  if (props.action === "uninstall") return "移除登记，停止提供服务";
+  if (props.action === "rollback") return "上一发行版本（接口未提供提交号）";
+  return props.action === "restore" ? "应用版本不变，替换为指定备份的数据" : "保留当前版本";
+});
 const updating = props.action === "update" || props.action === "update-self";
 const loading = ref(updating);
 const error = ref("");
@@ -77,8 +84,6 @@ function submit() {
   password.value = "";
 }
 onMounted(() => {
-  panel.value?.scrollIntoView({ block: "start" });
-  panel.value?.focus({ preventScroll: true });
   if (updating) void loadPlan();
 });
 onBeforeUnmount(() => {
@@ -88,53 +93,58 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <section
-    ref="panel"
-    tabindex="-1"
-    class="audit-panel maintenance-panel"
-    aria-labelledby="maintenance-title"
-  >
+  <Modal label="维护确认" class="maintenance-panel" @close="emit('close')">
     <div class="panel-heading">
       <h2 id="maintenance-title">{{ actionLabels[action] }} {{ app.name }}</h2>
       <button class="text-button" @click="emit('close')">取消操作</button>
     </div>
+    <dl class="facts">
+      <dt>操作目标</dt>
+      <dd>
+        {{ app.name }} · <code>{{ app.id }}</code>
+      </dd>
+      <dt>访问路径</dt>
+      <dd>
+        <code>{{ change?.path || app.path }}</code>
+      </dd>
+      <dt>当前版本</dt>
+      <dd>
+        <code>{{ change?.current_commit || app.commit || "未提供" }}</code>
+      </dd>
+      <dt>目标版本</dt>
+      <dd>
+        <code>{{ target }}</code>
+      </dd>
+      <template v-if="change">
+        <dt>计划操作</dt>
+        <dd>{{ change.action }}</dd>
+        <dt>计划摘要</dt>
+        <dd>
+          <code>{{ plan?.sha256 }}</code>
+        </dd>
+      </template>
+    </dl>
+    <p v-if="action === 'update-self'">将更新平台并重启管理服务，当前会话可能断开。</p>
+    <p v-if="action === 'update'">
+      将切换当前应用版本。服务可能短暂中断，请确认已核对更新计划和可用备份。
+    </p>
     <p v-if="action === 'backup' && app.kind === 'compose'">
       备份期间日记会短暂停写，原生校验通过后恢复原运行状态。
     </p>
     <p v-if="action === 'backup' && app.kind === 'static'">
       备份当前静态发布文件，并校验归档的完整性与恢复结果。
     </p>
-    <p v-if="action === 'restore'">
-      恢复会替换日记、密码和回收站，执行前会备份当前数据。
-    </p>
+    <p v-if="action === 'restore'">恢复会替换日记、密码和回收站，执行前会备份当前数据。</p>
     <p v-if="action === 'rollback'">
       切换到上一发行版本。日记会先备份当前数据，数据格式变更需要核对备份恢复记录。
     </p>
-    <p v-if="action === 'uninstall'">
-      移除应用容器、公开入口与登记，保留日记数据卷和备份。
-    </p>
+    <p v-if="action === 'uninstall'">移除应用、公开入口与登记，保留已有备份及日记数据卷。</p>
     <p v-if="loading" role="status">正在核对远程 commit 与当前登记…</p>
     <div v-if="error" role="alert">
       <p>{{ error }}</p>
       <button class="button" @click="loadPlan">重试读取计划</button>
     </div>
-    <dl
-      v-for="change in plan?.changes.filter((item) => item.id === app.id)"
-      :key="change.id"
-      class="maintenance-plan"
-    >
-      <dt>预计动作</dt>
-      <dd>{{ change.action }}</dd>
-      <dt>当前 commit</dt>
-      <dd>
-        <code>{{ change.current_commit || "首次部署" }}</code>
-      </dd>
-      <dt>目标 commit</dt>
-      <dd>
-        <code>{{ change.target_commit }}</code>
-      </dd>
-    </dl>
-    <form @submit.prevent="submit">
+    <form autocomplete="off" @submit.prevent="submit">
       <label v-if="action === 'restore'"
         >已验证备份目录<input v-model="backup" required autocomplete="off"
       /></label>
@@ -146,15 +156,16 @@ onBeforeUnmount(() => {
           spellcheck="false"
       /></label>
       <label
-        >重新输入管理员密码<input
-          v-model="password"
-          type="password"
-          required
-          autocomplete="current-password"
+        >重新输入管理员密码<input v-model="password" type="password" required autocomplete="off"
       /></label>
-      <button class="button" type="submit" :disabled="!ready">
+      <button
+        class="button"
+        :class="{ danger: action !== 'backup' }"
+        type="submit"
+        :disabled="!ready"
+      >
         确认{{ actionLabels[action] }}
       </button>
     </form>
-  </section>
+  </Modal>
 </template>
