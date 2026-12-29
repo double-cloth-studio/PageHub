@@ -1,15 +1,16 @@
 <script setup lang="ts">
-import { computed, defineAsyncComponent, onMounted, onUnmounted, ref } from "vue";
+import { computed, defineAsyncComponent, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { gsap } from "gsap";
 import SnakeWorld from "./features/snake/SnakeWorld.vue";
 import ProjectUniverse from "./features/projects/ProjectUniverse.vue";
-import DanmakuPanel, { type Message } from "./features/social/DanmakuPanel.vue";
+import DanmakuPanel from "./features/social/DanmakuPanel.vue";
+import type { Message } from "./features/social/messages";
 import Icon from "./ui/Icon.vue";
 import { defaultPresentation, type Presentation } from "./models/presentation";
 import { stateLabels } from "./models/app";
 import type { Direction } from "./features/snake/engine";
 import AppCatalog from "./features/app-catalog/AppCatalog.vue";
-import { ApiError, loadApps, refreshStatuses, request } from "./api/client";
+import { loadCatalog, refreshStatuses, request, sessionExpired } from "./api/client";
 import type { AppEntry } from "./models/app";
 
 const AdminDashboard = defineAsyncComponent(() => import("./features/admin/AdminDashboard.vue"));
@@ -34,6 +35,9 @@ const universe = ref<InstanceType<typeof ProjectUniverse>>();
 const hero = ref<HTMLElement>();
 const flights = ref<HTMLElement>();
 const dock = ref<HTMLElement>();
+const credentialField = ref<HTMLInputElement>();
+const authClose = ref<HTMLButtonElement>();
+const editing = ref(false);
 const dockHeight = ref(80);
 let dockObserver: ResizeObserver;
 const loginBusy = ref(false);
@@ -76,7 +80,7 @@ const visibleApps = computed(() => {
 });
 let transition: gsap.core.Timeline | undefined;
 let clicks: number[] = [];
-let motion: gsap.MatchMedia;
+const reducedMotion = matchMedia("(prefers-reduced-motion: reduce)");
 const adminMode = /^\/admin\/?$/.test(window.location.pathname);
 const apps = ref<AppEntry[]>([]);
 const tokenInput = ref("");
@@ -90,6 +94,12 @@ const busy = ref<Record<string, boolean>>({});
 const lastUpdated = ref("");
 let timer: ReturnType<typeof setInterval> | undefined;
 let disposed = false;
+const lifetime = new AbortController();
+const authOpen = computed(() => mode.value === "ADMIN_AUTH_ENTRY");
+const modalOpen = computed(() => authOpen.value || editing.value);
+watch(authOpen, (open) => {
+  if (open) (credentialField.value ?? authClose.value)?.focus();
+}, { flush: "post" });
 
 let probes: AbortController | undefined;
 const healthy = computed(
@@ -103,20 +113,12 @@ async function refresh(force = false) {
   const { signal } = probes;
   loading.value = true;
   try {
-    let entries: AppEntry[];
-    let fromSnapshot = false;
-    try {
-      entries = await loadApps(token.value);
-    } catch (cause) {
-      if (signal.aborted || token.value) throw cause;
-      entries = await request<AppEntry[]>("/_pagehub/catalog.json", "", "GET", signal);
-      fromSnapshot = true;
-    }
+    const catalog = await loadCatalog(token.value, signal);
     if (signal.aborted) return;
     catalogError.value = "";
-    snapshot.value = fromSnapshot;
-    apps.value = entries.map((app) => ({ ...app, state: "unknown" }));
-    if (!fromSnapshot) await refreshStatuses(apps.value, token.value, signal);
+    snapshot.value = catalog.snapshot;
+    apps.value = catalog.entries;
+    if (!catalog.snapshot) await refreshStatuses(apps.value, token.value, signal);
     if (!signal.aborted)
       lastUpdated.value = new Date().toLocaleTimeString("zh-CN", {
         hour: "2-digit",
@@ -125,8 +127,8 @@ async function refresh(force = false) {
       });
   } catch (cause) {
     if (signal.aborted) return;
-    if (token.value && cause instanceof ApiError && cause.status === 401)
-      void logout("管理会话已过期，请重新登录。");
+    if (token.value && sessionExpired(cause))
+      expireSession();
     else catalogError.value = cause instanceof Error ? cause.message : "应用清单加载失败";
   } finally {
     if (!signal.aborted) loading.value = false;
@@ -143,12 +145,12 @@ async function login() {
   try {
     if (loginMethod.value === "password") {
       const session = await request<{ csrf: string }>(
-        "/admin/api/session", "", "POST", undefined, { password: credential },
+        "/admin/api/session", "", "POST", lifetime.signal, { password: credential },
       );
       auth = `session:${session.csrf}`;
     }
     // 以管理员资料读取验证两种凭据，避免提前展示控制面或重复拉取清单。
-    const profile = await request<Presentation>("/admin/api/portal", auth);
+    const profile = await request<Presentation>("/admin/api/portal", auth, "GET", lifetime.signal);
     if (disposed) return;
     settings.value = profile;
     token.value = auth;
@@ -156,10 +158,11 @@ async function login() {
     mode.value = "ADMIN_PROJECTS";
     void refresh(true);
   } catch (cause) {
+    if (disposed) return;
     error.value = cause instanceof Error ? cause.message : "连接失败";
     if (auth !== credential) {
       try {
-        await request("/admin/api/session/logout", auth, "POST");
+        await request("/admin/api/session/logout", auth, "POST", lifetime.signal);
       } catch {
         error.value += "，未能确认服务器会话已注销";
       }
@@ -167,6 +170,10 @@ async function login() {
   } finally {
     loginBusy.value = false;
   }
+}
+
+function expireSession() {
+  void logout("管理会话已过期，请重新登录。");
 }
 
 async function logout(message = "") {
@@ -182,13 +189,15 @@ async function logout(message = "") {
   catalogError.value = "";
   notice.value = message;
   panel.value = "";
+  editing.value = false;
+  showCatalog.value = false;
   busy.value = {};
   loading.value = false;
   mode.value = "ADMIN_AUTH_ENTRY";
   if (!previous.startsWith("session:") || message) return;
   loginBusy.value = true;
   try {
-    await request("/admin/api/session/logout", previous, "POST");
+    await request("/admin/api/session/logout", previous, "POST", lifetime.signal);
   } catch {
     error.value = "本机凭据已清除，未能确认服务器会话已注销。";
   } finally {
@@ -198,7 +207,7 @@ async function logout(message = "") {
 
 async function loadPresentation() {
   try {
-    settings.value = await request<Presentation>("/_pagehub/api/portal");
+    settings.value = await request<Presentation>("/_pagehub/api/portal", "", "GET", lifetime.signal);
   } catch {
     /* 保留编译内资料，目录接口独立可用。 */
   }
@@ -219,7 +228,7 @@ function avatarClick() {
     mode.value = "ADMIN_AUTH_ENTRY";
   }
 }
-async function openProjects() {
+function openProjects() {
   if (mode.value !== "HOME_AUTO") return;
   panel.value = "";
   mode.value = "TRANSITION_TO_PROJECTS";
@@ -233,7 +242,7 @@ async function openProjects() {
   transition.to(hero.value!, {
     opacity: 0,
     scale: 0.94,
-    duration: 0.22,
+    duration: reducedMotion.matches ? 0 : 0.22,
     ease: "power2.in",
   });
 }
@@ -265,17 +274,22 @@ async function home(fromHistory = false) {
     return;
   }
   transition?.kill();
+  const returnTo = inProjects.value ? ".launch-button" : authOpen.value ? ".avatar-button" : "";
   if (inProjects.value) {
     mode.value = "TRANSITION_FROM_PROJECTS";
     await universe.value?.leave();
+    if (disposed) return;
   }
   mode.value = "TRANSITION_TO_HOME";
+  await nextTick();
+  if (disposed) return;
   world.value?.restoreSources();
   panel.value = "";
   world.value?.automatic();
   transition = gsap.timeline({
     onComplete: () => {
       mode.value = "HOME_AUTO";
+      if (returnTo) void nextTick(() => hero.value?.querySelector<HTMLElement>(returnTo)?.focus());
     },
   });
   transition.to(
@@ -284,13 +298,14 @@ async function home(fromHistory = false) {
       x: 0,
       y: 0,
       opacity: 1,
-      duration: 0.55,
+      duration: reducedMotion.matches ? 0 : 0.55,
       ease: "power3.inOut",
-      stagger: 0.035,
+      stagger: reducedMotion.matches ? 0 : 0.035,
+      overwrite: true,
     },
     0,
   );
-  transition.to(hero.value!, { opacity: 1, scale: 1, duration: 0.4 }, 0);
+  transition.to(hero.value!, { opacity: 1, scale: 1, duration: reducedMotion.matches ? 0 : 0.4 }, 0);
 }
 function updateGame(
   gameMode: string,
@@ -360,20 +375,20 @@ function keyboard(event: KeyboardEvent) {
         x: -innerWidth * 0.36,
         y: -innerHeight * 0.19,
         opacity: 0.35,
-        duration: 0.6,
+        duration: reducedMotion.matches ? 0 : 0.6,
         ease: "power3.inOut",
       });
       gsap.to(groups[1]!, {
         x: innerWidth * 0.3,
         y: -innerHeight * 0.25,
         opacity: 0.25,
-        duration: 0.6,
+        duration: reducedMotion.matches ? 0 : 0.6,
         ease: "power3.inOut",
       });
       gsap.to(groups[2]!, {
         y: innerHeight * 0.28,
         opacity: 0.2,
-        duration: 0.6,
+        duration: reducedMotion.matches ? 0 : 0.6,
         ease: "power3.inOut",
       });
     } else if (mode.value === "GAME_RUNNING") world.value?.turn(direction);
@@ -433,13 +448,6 @@ onMounted(() => {
   if (adminMode) mode.value = "ADMIN_AUTH_ENTRY";
   if (location.hash === "#projects")
     history.replaceState(null, "", location.pathname);
-  motion = gsap.matchMedia();
-  motion.add("(prefers-reduced-motion: reduce)", () => {
-    gsap.globalTimeline.timeScale(10);
-    return () => {
-      gsap.globalTimeline.timeScale(1);
-    };
-  });
   if (!adminMode) {
     void loadPresentation();
     void refresh();
@@ -448,17 +456,18 @@ onMounted(() => {
     if (!document.hidden && !Object.keys(busy.value).length) void refresh();
   }, 30_000);
 });
-onUnmounted(() => {
+onBeforeUnmount(() => {
   dockObserver?.disconnect();
   window.removeEventListener("keydown", keyboard);
   window.removeEventListener("resize", checkDesktop);
   window.removeEventListener("popstate", popstate);
   document.removeEventListener("visibilitychange", visibility);
   transition?.kill();
-  motion?.revert();
+  if (hero.value) gsap.killTweensOf(hero.value);
   if (hero.value) gsap.killTweensOf(hero.value.querySelectorAll(".hero-group"));
   if (flights.value) gsap.killTweensOf(flights.value.children);
   disposed = true;
+  lifetime.abort();
   probes?.abort();
   clearInterval(timer);
 });
@@ -477,7 +486,7 @@ onUnmounted(() => {
       @layout="inProjects && (sources = world?.sources(sources.length) ?? [])"
     />
     <div ref="flights" class="danmaku-layer" aria-hidden="true"></div>
-    <header class="site-header">
+    <header class="site-header" :inert="modalOpen">
       <a class="brand" href="/" aria-label="PageHub 首页" @click="navigateHome"
         ><span class="brand-mark"
           ><span></span><span></span><span></span><span></span></span
@@ -488,6 +497,7 @@ onUnmounted(() => {
     </header>
     <main
       v-show="!inProjects && !adminMode"
+      :inert="authOpen || isGame"
       ref="hero"
       class="home-hero"
       :class="{ 'is-playing': isGame }"
@@ -584,7 +594,7 @@ onUnmounted(() => {
       </div>
       <p class="game-help mono">方向键转向 · Shift + ↑ / ↓ 调速 · Esc 退出</p>
     </section>
-    <section v-if="mode === 'ADMIN_AUTH_ENTRY'" class="modal-backdrop">
+    <section v-if="authOpen" class="modal-backdrop">
       <div
         class="auth-panel"
         role="dialog"
@@ -594,6 +604,7 @@ onUnmounted(() => {
         <div class="panel-heading">
           <Icon name="lock" :size="24" /><button
             v-if="!adminMode"
+            ref="authClose"
             class="icon-button"
             aria-label="关闭管理入口"
             @click="home()"
@@ -606,13 +617,15 @@ onUnmounted(() => {
           ><p>通过本机受保护的入口连接。凭据仅保存在当前页面内存。</p>
           <form @submit.prevent="login">
             <label for="login-method">验证方式</label
-            ><select id="login-method" v-model="loginMethod">
+            ><select id="login-method" v-model="loginMethod" :disabled="loginBusy">
               <option value="password">管理员密码</option>
               <option value="token">兼容 Token</option></select
             ><label for="admin-token">管理员凭据</label
             ><input
               id="admin-token"
+              ref="credentialField"
               v-model="tokenInput"
+              :readonly="loginBusy"
               type="password"
               autocomplete="off"
               required
@@ -636,6 +649,7 @@ onUnmounted(() => {
     </section>
     <AdminDashboard
       v-if="adminMode && token"
+      v-model:editor="editing"
       v-model:settings="settings"
       v-model:error="error"
       v-model:notice="notice"
@@ -643,12 +657,15 @@ onUnmounted(() => {
       :apps="apps"
       :token="token"
       :loading="loading"
+      :catalog-error="!!catalogError"
       :refresh="refresh"
       @logout="logout"
+      @expired="expireSession"
     />
     <div
       v-if="(error && mode !== 'ADMIN_AUTH_ENTRY') || catalogError || notice || snapshot"
       class="notice-stack"
+      :inert="editing"
       role="status"
     >
       <p v-if="error && mode !== 'ADMIN_AUTH_ENTRY'" class="message error">
@@ -672,7 +689,7 @@ onUnmounted(() => {
       <p v-if="snapshot" class="message">静态清单模式 · 实时状态暂不可确认</p>
     </div>
     <aside
-      v-if="panel === 'status'"
+      v-if="panel === 'status' && !modalOpen"
       class="side-panel status-panel"
       aria-label="服务状态"
     >
@@ -719,12 +736,13 @@ onUnmounted(() => {
     </aside>
     <DanmakuPanel
       v-if="!adminMode || token"
-      :open="panel === 'social'"
+      :open="panel === 'social' && !modalOpen"
       :token="token"
       @close="panel = ''"
       @message="fly"
+      @expired="expireSession"
     />
-    <footer :inert="mode === 'ADMIN_AUTH_ENTRY'" ref="dock" class="bottom-dock">
+    <footer :inert="modalOpen" ref="dock" class="bottom-dock">
       <a
         class="github-link"
         :href="settings.profile.githubUrl"

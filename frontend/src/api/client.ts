@@ -10,6 +10,10 @@ export class ApiError extends Error {
   }
 }
 
+export function sessionExpired(cause: unknown) {
+  return cause instanceof ApiError && cause.status === 401;
+}
+
 export async function request<T>(
   path: string,
   token = "",
@@ -18,9 +22,11 @@ export async function request<T>(
   body?: unknown,
 ): Promise<T> {
   const timeout = AbortSignal.timeout(25_000);
+  const lifetime = signal ? AbortSignal.any([signal, timeout]) : timeout;
+  lifetime.throwIfAborted();
   const response = await fetch(path, {
     method,
-    signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
+    signal: lifetime,
     headers: {
       ...(token.startsWith("session:")
         ? { "X-CSRF-Token": token.slice(8) }
@@ -35,24 +41,43 @@ export async function request<T>(
     if (signal?.aborted) throw cause;
     throw new ApiError(timeout.aborted ? "请求超时，请稍后重试" : "无法连接服务，请检查网络", 0);
   });
+  let data: unknown;
+  try {
+    data = await response.json();
+  } catch {
+    signal?.throwIfAborted();
+    if (timeout.aborted) throw new ApiError("请求超时，请稍后重试", 0);
+    if (response.ok) throw new ApiError("服务返回的数据格式无效", response.status);
+  }
+  signal?.throwIfAborted();
+  if (timeout.aborted) throw new ApiError("请求超时，请稍后重试", 0);
   if (!response.ok) {
-    const body = (await response.json().catch(() => ({}))) as {
-      error?: string;
-    };
+    const message = data && typeof data === "object" && "error" in data && typeof data.error === "string"
+      ? data.error : "";
     throw new ApiError(
-      body?.error || `请求失败（${response.status}）`,
+      message || `请求失败（${response.status}）`,
       response.status,
       Number(response.headers.get("Retry-After")) || 0,
     );
   }
-  return response.json() as Promise<T>;
+  return data as T;
 }
 
-export function loadApps(token: string): Promise<AppEntry[]> {
-  return request<AppEntry[]>(
-    token ? "/admin/api/apps" : "/_pagehub/api/apps",
-    token,
-  );
+export async function loadCatalog(token: string, signal: AbortSignal) {
+  async function read(path: string) {
+    const apps = await request<AppEntry[]>(path, token, "GET", signal);
+    if (!Array.isArray(apps) || apps.some((app) => !app || typeof app.id !== "string" ||
+      typeof app.name !== "string" || typeof app.path !== "string"))
+      throw new ApiError("应用清单格式无效", 0);
+    return apps.map((app) => ({ ...app, state: "unknown" as const }));
+  }
+  try {
+    const entries = await read(token ? "/admin/api/apps" : "/_pagehub/api/apps");
+    return { entries, snapshot: false };
+  } catch (cause) {
+    if (token || signal.aborted) throw cause;
+    return { entries: await read("/_pagehub/catalog.json"), snapshot: true };
+  }
 }
 
 function loadStatus(
@@ -84,8 +109,10 @@ export function runAction(
 export async function refreshStatuses(
   apps: AppEntry[],
   token: string,
-  signal: AbortSignal,
+  parent: AbortSignal,
 ) {
+  const queue = new AbortController();
+  const signal = AbortSignal.any([parent, queue.signal]);
   let cursor = 0;
   async function worker() {
     while (!signal.aborted && cursor < apps.length) {
@@ -95,8 +122,10 @@ export async function refreshStatuses(
         if (!signal.aborted) app.state = status.state;
       } catch (cause) {
         if (signal.aborted) return;
-        if (token && cause instanceof ApiError && cause.status === 401)
+        if (token && sessionExpired(cause)) {
+          queue.abort();
           throw cause;
+        }
         app.state = "unknown";
       }
     }
@@ -128,11 +157,16 @@ export async function waitForJob(
   const short = ["start", "stop", "restart"].includes(job.action);
   const deadline = Date.now() + (short ? 210_000 : 31 * 60_000);
   let interval = 1000;
+  signal.throwIfAborted();
   while (job.state === "queued" || job.state === "running") {
     if (Date.now() >= deadline)
       throw new Error("任务等待超时，请查看任务记录和实际运行状态");
     await delay(interval, signal);
-    job = await request<Job>(`/admin/api/jobs/${encodeURIComponent(job.id)}`, token, "GET", signal);
+    const next = await request<Job>(`/admin/api/jobs/${encodeURIComponent(job.id)}`, token, "GET", signal);
+    signal.throwIfAborted();
+    if (next.id !== job.id || next.action !== job.action || next.app_id !== job.app_id)
+      throw new Error("任务响应与提交记录不一致，请查看任务与审计");
+    job = next;
     onProgress(job);
     if (!short) interval = Math.min(5000, interval + 500);
   }

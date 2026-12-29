@@ -1,8 +1,8 @@
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted, ref, toRaw } from "vue";
+import { computed, onBeforeUnmount, onMounted, onUnmounted, ref, toRaw } from "vue";
 import type { AppEntry } from "../../models/app";
 import type { DisplayProject, Presentation } from "../../models/presentation";
-import { ApiError, request } from "../../api/client";
+import { ApiError, request, sessionExpired } from "../../api/client";
 import Icon from "../../ui/Icon.vue";
 const props = defineProps<{
   settings: Presentation;
@@ -13,7 +13,10 @@ const emit = defineEmits<{
   saved: [settings: Presentation];
   reload: [settings: Presentation];
   close: [];
+  expired: [];
 }>();
+const controller = new AbortController();
+const { signal } = controller;
 const draft = ref<Presentation>(structuredClone(toRaw(props.settings)));
 const error = ref("");
 const conflict = ref(false);
@@ -64,12 +67,15 @@ async function save() {
       "/admin/api/portal",
       props.token,
       "PUT",
-      undefined,
+      signal,
       draft.value,
     );
+    if (signal.aborted) return;
     dirty.value = false;
     emit("saved", result);
   } catch (cause) {
+    if (signal.aborted) return;
+    if (sessionExpired(cause)) return emit("expired");
     conflict.value = cause instanceof ApiError && cause.status === 409;
     error.value = cause instanceof Error ? cause.message : "保存失败";
   } finally {
@@ -84,13 +90,18 @@ async function reload() {
     const latest = await request<Presentation>(
       "/admin/api/portal",
       props.token,
+      "GET",
+      signal,
     );
+    if (signal.aborted) return;
     draft.value = structuredClone(latest);
     dirty.value = false;
     conflict.value = false;
     error.value = "";
     emit("reload", latest);
   } catch (cause) {
+    if (signal.aborted) return;
+    if (sessionExpired(cause)) return emit("expired");
     error.value = cause instanceof Error ? cause.message : "重新加载失败";
   } finally {
     saving.value = false;
@@ -121,9 +132,12 @@ onMounted(() => {
   window.addEventListener("beforeunload", preventLeave);
   panel.value?.focus();
 });
-onUnmounted(() => {
+onBeforeUnmount(() => {
+  controller.abort();
   window.removeEventListener("beforeunload", preventLeave);
-  if (previousFocus instanceof HTMLElement) previousFocus.focus();
+});
+onUnmounted(() => {
+  if (previousFocus instanceof HTMLElement && previousFocus.isConnected) previousFocus.focus();
 });
 </script>
 <template>

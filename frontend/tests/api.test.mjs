@@ -63,3 +63,29 @@ test("注销中断任务等待，错误状态不能被当作完成", async (t) =
   await assert.rejects(waitForJob({ ...job, state: "error", error: "失败" }, "token",
     new AbortController().signal, () => {}), /失败/);
 });
+
+test("会话失效立即取消其他探测，禁止旧状态回写", async (t) => {
+  const apps = Array.from({ length: 12 }, (_, i) => ({ id: String(i), state: "unknown" }));
+  const fetch = t.mock.method(globalThis, "fetch", async (path) => {
+    if (path.includes("/0/")) return Response.json({ error: "失效" }, { status: 401 });
+    await new Promise((resolve) => setImmediate(resolve));
+    return Response.json({ state: "healthy" });
+  });
+  await assert.rejects(refreshStatuses(apps, "session:csrf", new AbortController().signal), { status: 401 });
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(fetch.mock.callCount(), 4);
+  assert.ok(apps.every((app) => app.state === "unknown"));
+});
+
+test("响应体读取期间取消或返回无效 JSON 时不能当成成功", async (t) => {
+  const controller = new AbortController();
+  const fetch = t.mock.method(globalThis, "fetch", async () => ({
+    ok: true, status: 200, json: async () => {
+      controller.abort();
+      return { state: "succeeded" };
+    },
+  }));
+  await assert.rejects(request("/job", "", "GET", controller.signal), { name: "AbortError" });
+  fetch.mock.mockImplementation(async () => new Response("<html>不可用</html>"));
+  await assert.rejects(request("/job"), (e) => e instanceof ApiError && /格式/.test(e.message));
+});

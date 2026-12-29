@@ -161,6 +161,8 @@ function clock() {
   const interval = 1000 / (engine.isAutomatic ? 12 : engine.speed);
   if (accumulator < interval) return;
   accumulator %= interval;
+  const previousMode = engine.mode;
+  const previousScore = engine.score;
   engine.tick();
   const glow = reducedMotion.matches ? 0 : 0.05 * (1 - Math.cos(now / 1700));
   if (Math.abs(glow - pulse) >= 0.002 || (glow === 0 && pulse !== 0)) {
@@ -181,10 +183,21 @@ function clock() {
     });
   }
   draw();
-  report();
+  if (engine.mode !== previousMode || engine.score !== previousScore) report();
+  if (!engine.isAutomatic && engine.mode !== "manual") syncClock();
+}
+
+// 暂停、手动终局及页面不可见时解除逐帧回调，自动死亡仍需计时重开。
+function syncClock() {
+  gsap.ticker.remove(clock);
+  if (!engine || !props.active || document.hidden ||
+      (!engine.isAutomatic && engine.mode !== "manual")) return;
+  last = performance.now();
+  gsap.ticker.add(clock);
 }
 function start(direction: Direction) {
   engine?.manual(direction);
+  syncClock();
   report();
 }
 function turn(direction: Direction) {
@@ -197,15 +210,18 @@ function speed(delta: number) {
 function pause() {
   if (engine.mode !== "manual" && engine.mode !== "paused") return;
   engine.mode = engine.mode === "paused" ? "manual" : "paused";
+  syncClock();
   report();
 }
 function reset(manual = false) {
   engine.reset(manual ? "manual" : "auto");
+  syncClock();
   draw();
   report();
 }
 function automatic() {
   engine?.automatic();
+  syncClock();
   report();
 }
 function sources(count: number) {
@@ -267,12 +283,7 @@ defineExpose({
   sources,
   restoreSources,
 });
-watch(
-  () => props.active,
-  () => {
-    last = performance.now();
-  },
-);
+watch(() => props.active, syncClock);
 onMounted(() => {
   const canvas = document.createElement("canvas");
   context = canvas.getContext("2d");
@@ -287,12 +298,13 @@ onMounted(() => {
   });
   observer.observe(host.value!);
   resize();
-  last = performance.now();
-  gsap.ticker.add(clock);
+  document.addEventListener("visibilitychange", syncClock);
+  syncClock();
 });
 onUnmounted(() => {
   cancelAnimationFrame(resizeFrame);
   observer?.disconnect();
+  document.removeEventListener("visibilitychange", syncClock);
   gsap.ticker.remove(clock);
   gsap.killTweensOf(colors);
 });

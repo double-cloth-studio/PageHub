@@ -1,6 +1,6 @@
 <script setup lang="ts">
-import { computed, onUnmounted, ref } from "vue";
-import { ApiError, request, runAction, waitForJob } from "../../api/client";
+import { computed, onBeforeUnmount, ref } from "vue";
+import { request, runAction, sessionExpired, waitForJob } from "../../api/client";
 import { actionLabels, type Action, type AppEntry, type Job, type MaintenanceAction } from "../../models/app";
 import type { Presentation } from "../../models/presentation";
 import { searchProjects } from "../projects/project-search";
@@ -13,16 +13,17 @@ const props = defineProps<{
   apps: AppEntry[];
   token: string;
   loading: boolean;
+  catalogError: boolean;
   refresh: (force?: boolean) => Promise<void>;
 }>();
-const emit = defineEmits<{ logout: [message?: string] }>();
+const emit = defineEmits<{ logout: [message?: string]; expired: [] }>();
 const settings = defineModel<Presentation>("settings", { required: true });
 const error = defineModel<string>("error", { required: true });
 const notice = defineModel<string>("notice", { required: true });
 const busy = defineModel<Record<string, boolean>>("busy", { required: true });
 const controller = new AbortController();
 const { signal } = controller;
-const editor = ref(false);
+const editor = defineModel<boolean>("editor", { required: true });
 const audit = ref<Job[]>([]);
 const showAudit = ref(false);
 const maintenance = ref<{ app: AppEntry; action: MaintenanceAction }>();
@@ -76,6 +77,11 @@ async function action(app: AppEntry, operation: Action, approval?: unknown) {
       emit("logout", "平台更新已提交，管理服务重启后请重新登录并查看任务与审计。");
       return;
     }
+    // 维护操作提交时的 401 也可能是二次确认密码错误，刷新目录以复核会话。
+    if (sessionExpired(cause) && (job || !approval)) {
+      emit("expired");
+      return;
+    }
     await props.refresh(true);
     if (signal.aborted) return;
     error.value = cause instanceof Error ? cause.message : "操作失败";
@@ -86,7 +92,6 @@ async function action(app: AppEntry, operation: Action, approval?: unknown) {
     }
   }
 }
-
 
 function submitMaintenance(approval: unknown) {
   if (!maintenance.value) return;
@@ -119,32 +124,36 @@ function beginPlatformUpdate() {
 
 async function loadAudit() {
   showAudit.value = !showAudit.value;
-  if (!showAudit.value) return;
+  if (!showAudit.value) {
+    auditRequest?.abort();
+    return;
+  }
   await refreshAudit();
 }
 
-let auditRequest = 0;
+let auditRequest: AbortController | undefined;
 const auditLoading = ref(false);
 async function refreshAudit() {
-  const id = ++auditRequest;
+  auditRequest?.abort();
+  auditRequest = new AbortController();
+  const auditSignal = AbortSignal.any([signal, auditRequest.signal]);
   auditLoading.value = true;
   try {
-    const jobs = await request<Job[]>("/admin/api/audit", props.token, "GET", signal);
-    if (!signal.aborted && id === auditRequest) audit.value = jobs;
+    const jobs = await request<Job[]>("/admin/api/audit", props.token, "GET", auditSignal);
+    if (!auditSignal.aborted) audit.value = jobs;
   } catch (cause) {
-    if (signal.aborted || id !== auditRequest) return;
-    if (cause instanceof ApiError && cause.status === 401)
-      emit("logout", "管理会话已过期，请重新登录。");
+    if (auditSignal.aborted) return;
+    if (sessionExpired(cause)) emit("expired");
     else error.value = cause instanceof Error ? cause.message : "审计记录读取失败";
   } finally {
-    if (id === auditRequest) auditLoading.value = false;
+    if (!auditSignal.aborted) auditLoading.value = false;
   }
 }
 
 const timer = setInterval(() => {
   if (showAudit.value && !document.hidden && !auditLoading.value) void refreshAudit();
 }, 30_000);
-onUnmounted(() => {
+onBeforeUnmount(() => {
   clearInterval(timer);
   controller.abort();
 });
@@ -180,6 +189,7 @@ onUnmounted(() => {
       :action="maintenance.action"
       :token="token"
       @close="maintenance = undefined"
+      @expired="emit('expired')"
       @submit="submitMaintenance"
     />
     <section v-if="showAudit" class="audit-panel" aria-label="任务与审计">
@@ -235,13 +245,16 @@ onUnmounted(() => {
       @maintenance="beginMaintenance"
     />
     <p v-if="loading && !apps.length" role="status">正在加载应用…</p>
-    <p v-else-if="!filtered.length" class="empty-copy">没有匹配的应用。</p>
+    <p v-else-if="!catalogError && !filtered.length" class="empty-copy">
+      {{ apps.length ? "没有匹配的应用。" : "暂无已登记的应用。" }}
+    </p>
   </main>
   <div v-if="editor" class="modal-backdrop">
     <ProjectManager
       :settings="settings"
       :apps="apps"
       :token="token"
+      @expired="emit('expired')"
       @close="editor = false"
       @reload="settings = $event"
       @saved="

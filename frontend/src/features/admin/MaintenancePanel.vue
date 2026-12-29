@@ -1,6 +1,6 @@
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted, ref } from "vue";
-import { request } from "../../api/client";
+import { computed, onBeforeUnmount, onMounted, ref } from "vue";
+import { request, sessionExpired } from "../../api/client";
 import {
   actionLabels,
   type AppEntry,
@@ -15,6 +15,7 @@ const props = defineProps<{
 }>();
 const emit = defineEmits<{
   close: [];
+  expired: [];
   submit: [
     approval: {
       password: string;
@@ -47,16 +48,20 @@ async function loadPlan() {
   loading.value = true;
   error.value = "";
   try {
-    plan.value = await request<DeploymentPlan>(
+    const result = await request<DeploymentPlan>(
       `/admin/api/apps/${encodeURIComponent(props.app.id)}/plan`,
       props.token,
       "GET",
       controller.signal,
     );
+    if (controller.signal.aborted) return;
+    if (!result?.sha256 || !result.changes?.some((item) => item.id === props.app.id))
+      throw new Error("计划未包含当前目标，请重新读取");
+    plan.value = result;
   } catch (cause) {
-    if (!controller.signal.aborted)
-      error.value =
-        cause instanceof Error ? cause.message : "计划读取失败，请重试";
+    if (controller.signal.aborted) return;
+    if (sessionExpired(cause)) return emit("expired");
+    error.value = cause instanceof Error ? cause.message : "计划读取失败，请重试";
   } finally {
     loading.value = false;
   }
@@ -76,7 +81,7 @@ onMounted(() => {
   panel.value?.focus({ preventScroll: true });
   if (updating) void loadPlan();
 });
-onUnmounted(() => {
+onBeforeUnmount(() => {
   controller.abort();
   password.value = "";
 });

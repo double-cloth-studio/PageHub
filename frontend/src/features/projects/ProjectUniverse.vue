@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, nextTick, onMounted, onUnmounted, ref, watch } from "vue";
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { select } from "d3-selection";
 import { zoom, zoomIdentity, type D3ZoomEvent } from "d3-zoom";
 import { gsap } from "gsap";
@@ -39,7 +39,7 @@ let dragged = false;
 let start = { x: 0, y: 0 };
 let startTransform = { x: 0, y: 0, k: 1 };
 let opening = true;
-const reduced = matchMedia("(prefers-reduced-motion: reduce)").matches;
+const motion = matchMedia("(prefers-reduced-motion: reduce)");
 const behavior = zoom<HTMLElement, unknown>()
   .scaleExtent([0.6, 2.2])
   .clickDistance(8)
@@ -99,7 +99,7 @@ function move(x: number, y: number, k = camera.k) {
     x,
     y,
     k,
-    duration: reduced ? 0 : 0.55,
+    duration: motion.matches ? 0 : 0.55,
     ease: "power3.out",
     onUpdate: () => {
       if (root.value)
@@ -133,20 +133,21 @@ async function leave() {
   opening = true;
   animation?.kill();
   cameraTween?.kill();
-  if (!root.value) return;
+  if (!root.value || motion.matches) return;
   select(root.value).call(behavior.transform, zoomIdentity);
   await nextTick();
+  if (!root.value) return;
   const tiles = Array.from(
     root.value.querySelectorAll<HTMLElement>(".project-tile"),
   ).slice(0, layout.value.initialCount);
   await new Promise<void>((resolve) => {
-    animation = gsap.timeline({ onComplete: resolve });
+    animation = gsap.timeline({ onComplete: resolve, onInterrupt: resolve });
     tiles.forEach((tile, index) => {
       const source = props.sources[index];
       const rect = tile.getBoundingClientRect();
       animation!.to(
         tile.querySelectorAll(".tile-content"),
-        { opacity: 0, duration: reduced ? 0 : 0.12 },
+        { opacity: 0, duration: 0.12 },
         0,
       );
       animation!.to(
@@ -159,7 +160,7 @@ async function leave() {
           backgroundColor: source?.color,
           borderColor: source?.color,
           opacity: 1,
-          duration: reduced ? 0 : 0.5,
+          duration: 0.5,
           ease: "power3.inOut",
         },
         index * 0.02,
@@ -205,7 +206,13 @@ onMounted(async () => {
   height.value = bounds.height;
   emit("prepare", layout.value.initialCount);
   await nextTick();
-  const tiles = root.value!.querySelectorAll<HTMLElement>(".project-tile");
+  if (!root.value) return;
+  root.value.focus({ preventScroll: true });
+  if (motion.matches) {
+    opening = false;
+    return;
+  }
+  const tiles = root.value.querySelectorAll<HTMLElement>(".project-tile");
   animation = gsap.timeline({
     onComplete: () => {
       opening = false;
@@ -226,20 +233,20 @@ onMounted(async () => {
           backgroundColor: source?.color,
           borderColor: source?.color,
           opacity: 1,
-          duration: reduced ? 0 : 0.7,
+          duration: 0.7,
           ease: "power3.inOut",
         },
         index * 0.045,
       );
       animation!.from(
         tile.querySelectorAll(".tile-content"),
-        { opacity: 0, duration: reduced ? 0 : 0.25 },
+        { opacity: 0, duration: 0.25 },
         index * 0.045 + 0.4,
       );
     });
   if (!tiles.length) opening = false;
 });
-onUnmounted(() => {
+onBeforeUnmount(() => {
   observer?.disconnect();
   animation?.kill();
   cameraTween?.kill();
@@ -247,7 +254,7 @@ onUnmounted(() => {
 });
 </script>
 <template>
-  <section ref="root" class="project-universe" aria-label="项目空间">
+  <section ref="root" class="project-universe" aria-label="项目空间" tabindex="-1">
     <header
       class="universe-header"
       @pointerdown.stop

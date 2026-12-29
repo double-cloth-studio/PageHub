@@ -1,0 +1,32 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { loadModule } from "./load-module.mjs";
+
+const { mergeHistory, insertMessage } = await loadModule("../src/features/social/messages.ts");
+
+function message(id, fraction = "") {
+  return { id, content: id, created_at: `2025-01-01T00:00:00${fraction}Z` };
+}
+
+test("历史请求期间收到的删除和更新优先，迟到响应按 UTC 纳秒插入且不会重复", () => {
+  const first = message("a");
+  const second = message("b", ".000000001");
+  const third = message("c", ".000000002");
+  const history = mergeHistory([first, message("removed"), third], new Map([
+    ["removed", null], ["c", third],
+  ]));
+  assert.deepEqual(history, [third, first]);
+  const next = insertMessage(history, second);
+  assert.deepEqual(next, [third, second, first]);
+  assert.equal(insertMessage(next, second), next);
+  assert.deepEqual(history, [third, first]);
+});
+
+test("历史和实时弹幕共用最近 50 条的限制", () => {
+  const history = Array.from({ length: 52 }, (_, i) => message(String(i), "." + (100 + i)));
+  const initial = mergeHistory(history, new Map());
+  assert.deepEqual(initial, history.slice(2).reverse());
+  assert.deepEqual(insertMessage(initial, message("late")), initial);
+  const last = message("last", ".9");
+  assert.deepEqual(insertMessage(initial, last), [last, ...initial.slice(0, 49)]);
+});

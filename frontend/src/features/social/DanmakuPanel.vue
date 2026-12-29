@@ -1,14 +1,10 @@
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted, ref } from "vue";
-import { ApiError, request } from "../../api/client";
+import { computed, onBeforeUnmount, onMounted, ref } from "vue";
+import { ApiError, request, sessionExpired } from "../../api/client";
 import Icon from "../../ui/Icon.vue";
-export interface Message {
-  id: string;
-  content: string;
-  created_at: string;
-}
+import { insertMessage, mergeHistory, type Message } from "./messages";
 const props = defineProps<{ open: boolean; token: string }>();
-const emit = defineEmits<{ close: []; message: [message: Message] }>();
+const emit = defineEmits<{ close: []; expired: []; message: [message: Message] }>();
 const messages = ref<Message[]>([]);
 const content = ref("");
 const error = ref("");
@@ -22,7 +18,8 @@ const controller = new AbortController();
 const { signal } = controller;
 let historyRequest: AbortController | undefined;
 let initialLoad: ReturnType<typeof setTimeout>;
-let source: EventSource;
+let source: EventSource | undefined;
+const deletedWhileSending = new Set<string>();
 // 回放拉取历史期间到达的事件，不依赖客户端和服务器时钟一致。
 let pending: Map<string, Message | null> | undefined;
 let settingsVersion = 0;
@@ -31,21 +28,24 @@ function setEnabled(value: boolean) {
   enabled.value = value;
 }
 function discard(id: string) {
+  if (sending.value) deletedWhileSending.add(id);
   pending?.set(id, null);
   messages.value = messages.value.filter((item) => item.id !== id);
 }
 let clock: ReturnType<typeof setInterval>;
-let disposed = false;
 let replay = 0;
 let reconnect: ReturnType<typeof setTimeout>;
 let retry = 0;
 function receive(message: Message) {
+  if (signal.aborted || deletedWhileSending.has(message.id)) return;
   pending?.set(message.id, message);
-  if (messages.value.some((item) => item.id === message.id)) return;
-  messages.value = [message, ...messages.value].slice(0, 50);
+  const next = insertMessage(messages.value, message);
+  if (next === messages.value) return;
+  messages.value = next;
   emit("message", message);
 }
 async function load() {
+  if (signal.aborted) return;
   historyRequest?.abort();
   historyRequest = new AbortController();
   const requestSignal = historyRequest.signal;
@@ -57,14 +57,7 @@ async function load() {
       "/_pagehub/social/messages", "", "GET", requestSignal,
     );
     if (requestSignal.aborted) return;
-    const merged = new Map(data.messages.map((item) => [item.id, item]));
-    for (const [id, message] of updates) {
-      if (message) merged.set(id, message);
-      else merged.delete(id);
-    }
-    messages.value = [...merged.values()]
-      .sort((a, b) => b.created_at.slice(0, -1).localeCompare(a.created_at.slice(0, -1)))
-      .slice(0, 50);
+    messages.value = mergeHistory(data.messages, updates);
     if (version === settingsVersion) enabled.value = data.enabled;
     available.value = true;
     error.value = "";
@@ -102,22 +95,26 @@ async function send() {
     if (content.value === sent) content.value = "";
     cooldown.value = 15;
   } catch (cause) {
+    if (signal.aborted) return;
     if (cause instanceof ApiError && cause.status === 429)
       cooldown.value = cause.retryAfter || 15;
     error.value = cause instanceof Error ? cause.message : "发送失败";
   } finally {
+    deletedWhileSending.clear();
     sending.value = false;
   }
 }
 async function remove(message: Message) {
   try {
     await request(
-      `/admin/api/social/messages/${message.id}/delete`,
+      `/admin/api/social/messages/${encodeURIComponent(message.id)}/delete`,
       props.token,
       "POST", signal,
     );
-    discard(message.id);
+    if (!signal.aborted) discard(message.id);
   } catch (cause) {
+    if (signal.aborted) return;
+    if (sessionExpired(cause)) return emit("expired");
     error.value = cause instanceof Error ? cause.message : "删除失败";
   }
 }
@@ -132,28 +129,36 @@ async function toggle() {
       { enabled: !enabled.value },
     );
     // 同一修改也会通过 SSE 到达，不能再把已经更新的值反转一次。
-    if (version === settingsVersion) setEnabled(result.enabled);
+    if (!signal.aborted && version === settingsVersion) setEnabled(result.enabled);
   } catch (cause) {
+    if (signal.aborted) return;
+    if (sessionExpired(cause)) return emit("expired");
     error.value = cause instanceof Error ? cause.message : "更新失败";
   } finally {
     changing.value = false;
   }
 }
 function connect() {
-  if (disposed) return;
-  source = new EventSource("/_pagehub/social/events");
-  source.addEventListener("message", (event) => {
+  if (signal.aborted) return;
+  const stream = new EventSource("/_pagehub/social/events");
+  source = stream;
+  stream.addEventListener("message", (event) => {
+    if (stream !== source) return;
     try {
-      receive(JSON.parse(event.data));
+      const message = JSON.parse(event.data);
+      if (typeof message?.id !== "string" || typeof message.content !== "string" ||
+          typeof message.created_at !== "string") return;
+      receive(message);
       available.value = true;
     } catch {
       /* 忽略损坏的推送，历史接口仍可重载。 */
     }
   });
-  source.addEventListener("delete", (event) => {
-    discard(event.data);
+  stream.addEventListener("delete", (event) => {
+    if (stream === source) discard(event.data);
   });
-  source.addEventListener("settings", (event) => {
+  stream.addEventListener("settings", (event) => {
+    if (stream !== source) return;
     try {
       const value = JSON.parse(event.data).enabled;
       if (typeof value === "boolean") setEnabled(value);
@@ -161,14 +166,16 @@ function connect() {
       void load();
     }
   });
-  source.onopen = () => {
+  stream.onopen = () => {
+    if (stream !== source) return;
     clearTimeout(initialLoad);
     retry = 0;
     void load();
   };
-  source.onerror = () => {
-    if (disposed) return;
-    source.close();
+  stream.onerror = () => {
+    if (stream !== source || signal.aborted) return;
+    stream.close();
+    source = undefined;
     clearTimeout(reconnect);
     reconnect = setTimeout(
       connect,
@@ -189,12 +196,12 @@ onMounted(() => {
       );
   }, 1000);
 });
-onUnmounted(() => {
-  disposed = true;
+onBeforeUnmount(() => {
   controller.abort();
   historyRequest?.abort();
   clearTimeout(initialLoad);
   source?.close();
+  source = undefined;
   clearTimeout(reconnect);
   clearInterval(clock);
 });

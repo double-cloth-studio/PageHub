@@ -51,6 +51,7 @@ export interface AppEntry {
 export interface Job {
   actor?: string;
   created_at?: string;
+  updated_at?: string;
   changes?: DeploymentPlan["changes"];
   commit?: string;
   id: string;
