@@ -36,10 +36,17 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
       - run: npm ci && npm test && npm run build
         working-directory: frontend
-      - run: go test ./... && go vet ./...
+      - name: 校验 Go 模块与后端
         working-directory: backend
+        run: |
+          go mod verify
+          go mod tidy -diff
+          go test -count=1 ./...
+          go vet ./...
       - run: |
           mkdir -p bin
           cd backend
@@ -50,8 +57,9 @@ jobs:
           export PAGEHUB_ROOT=/tmp/pagehub-release
           mkdir -p "$PAGEHUB_ROOT/config"
           printf '{"schema_version":1,"apps":[]}\n' > "$PAGEHUB_ROOT/config/apps.yaml"
-          docker pull caddy:2.10.2-alpine
-          docker build -t pagehub-portal:0.1.0 -f infrastructure/portal/Dockerfile .
+          source scripts/lib/common.sh
+          docker pull "$PAGEHUB_CADDY_IMAGE"
+          docker build -t "$PAGEHUB_PORTAL_IMAGE" -f infrastructure/portal/Dockerfile .
           bash scripts/package-release.sh offline
           if [ '${{ matrix.arch }}' = amd64 ]; then bash scripts/package-release.sh source; fi
           gh release upload "$GITHUB_REF_NAME" dist/*.tar.gz dist/*.sha256
