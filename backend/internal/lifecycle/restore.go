@@ -143,8 +143,21 @@ func validateVolumeArchive(ctx context.Context, file string) error {
 	}
 }
 
+// 清理或读取任意文件失败都必须中止，否则两份不完整的清单也可能通过比对。
+// 空卷无需执行 rm 或 sha256sum。
+const restoreVolumeScript = `
+set -o pipefail
+cd "$1"
+find . -mindepth 1 -maxdepth 1 -print0 | xargs -0 -r rm -rf
+tar -xzf "$2"
+find . -type f -print0 | xargs -0 -r sha256sum | LC_ALL=C sort
+`
+
 func (s Service) restoreVolume(ctx context.Context, directory, file, volume string) ([]byte, error) {
-	return s.Adapter.Docker.Run(ctx, "", "run", "--rm", "--pull", "never", "--network", "none", "--mount", "type=volume,src="+volume+",dst=/data", "--mount", "type=bind,src="+directory+",dst=/backup,readonly", "--entrypoint", "sh", s.Gateway.Image, "-ec", `find /data -mindepth 1 -maxdepth 1 -exec rm -rf {} +; tar -xzf "/backup/$1" -C /data; cd /data; find . -type f -exec sha256sum {} \; | sort`, "restore", file)
+	return s.Adapter.Docker.Run(ctx, "", "run", "--rm", "--pull", "never", "--network", "none",
+		"--mount", "type=volume,src="+volume+",dst=/data",
+		"--mount", "type=bind,src="+directory+",dst=/backup,readonly",
+		"--entrypoint", "sh", s.Gateway.Image, "-ec", restoreVolumeScript, "restore", "/data", "/backup/"+file)
 }
 
 func (s Service) Restore(ctx context.Context, id, directory string, dry bool) (err error) {

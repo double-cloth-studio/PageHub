@@ -7,7 +7,9 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -17,6 +19,44 @@ import (
 	"github.com/double-cloth-studio/PageHub/backend/internal/manifests"
 	"github.com/double-cloth-studio/PageHub/backend/internal/registry"
 )
+
+func TestVolumeRestoreCommand(t *testing.T) {
+	source := t.TempDir()
+	archive := filepath.Join(t.TempDir(), "volume.tar.gz")
+	target := t.TempDir()
+	run := func() ([]byte, error) {
+		return exec.CommandContext(t.Context(), "bash", "-ec", restoreVolumeScript, "restore", target, archive).Output()
+	}
+	pack := func() {
+		t.Helper()
+		if err := exec.CommandContext(t.Context(), "tar", "-czf", archive, "-C", source, ".").Run(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	pack()
+	if out, err := run(); err != nil || len(out) != 0 {
+		t.Fatalf("空卷应生成空清单 %q %v", out, err)
+	}
+	if err := os.WriteFile(filepath.Join(source, "a b"), []byte("data"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	pack()
+	if out, err := run(); err != nil || string(out) != fmt.Sprintf("%x  ./a b\n", sha256.Sum256([]byte("data"))) {
+		t.Fatalf("恢复清单不匹配 %q %v", out, err)
+	}
+	for _, tool := range []string{"rm", "sha256sum", "find"} {
+		t.Run(tool, func(t *testing.T) {
+			bin := t.TempDir()
+			if err := os.WriteFile(filepath.Join(bin, tool), []byte("#!/bin/sh\nexit 1\n"), 0755); err != nil {
+				t.Fatal(err)
+			}
+			t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+			if _, err := run(); err == nil {
+				t.Fatalf("%s 失败却报告恢复成功", tool)
+			}
+		})
+	}
+}
 
 func TestVolumeBackupPreservesServiceState(t *testing.T) {
 	root := t.TempDir()
