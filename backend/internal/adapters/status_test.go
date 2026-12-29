@@ -1,9 +1,10 @@
 package adapters
 
 import (
+	"testing"
+
 	"github.com/double-cloth-studio/PageHub/backend/internal/manifests"
 	"github.com/double-cloth-studio/PageHub/backend/internal/registry"
-	"testing"
 )
 
 func TestContainerStatus(t *testing.T) {
@@ -22,6 +23,9 @@ func TestContainerStatus(t *testing.T) {
 		{"mixed", []map[string]any{{"State": "running", "Health": "unhealthy"}, {"State": "exited"}}, "stopped", true},
 		{"mixed-reverse", []map[string]any{{"State": "exited"}, {"State": "running", "Health": "unhealthy"}}, "stopped", true},
 		{"invalid", []map[string]any{{"Status": "Up"}}, "unknown", false},
+		{"paused", []map[string]any{{"State": "paused"}}, "unknown", false},
+		{"removing", []map[string]any{{"State": "removing"}}, "unknown", false},
+		{"unrecognized", []map[string]any{{"State": "other"}}, "unknown", false},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

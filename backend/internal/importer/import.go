@@ -187,7 +187,8 @@ func (i Importer) Import(ctx context.Context, archive string, opts Options) (pla
 	stage := "STAGED"
 	defer func() {
 		if err != nil {
-			_ = registry.WriteJSON(i.Store.Path("state", "failures", fmt.Sprintf("%s-%d.json", m.ID, time.Now().UnixNano())), map[string]any{"id": m.ID, "stage": stage, "error": err.Error(), "directory": a.Directory, "recovery": "检查 doctor 与登记版本，保留所有持久卷"}, 0600)
+			reportErr := registry.WriteJSON(i.Store.Path("state", "failures", fmt.Sprintf("%s-%d.json", m.ID, time.Now().UnixNano())), map[string]any{"id": m.ID, "stage": stage, "error": err.Error(), "directory": a.Directory, "recovery": "检查 doctor 与登记版本，保留所有持久卷"}, 0600)
+			err = errors.Join(err, reportErr)
 		}
 	}()
 	if err = i.Adapter.Validate(ctx, a); err != nil {
@@ -246,7 +247,11 @@ func (i Importer) Import(ctx context.Context, archive string, opts Options) (pla
 	started := false
 	oldRunning := false
 	if old != nil && m.OwnsContainers() {
-		oldRunning = i.Adapter.Inspect(ctx, *old).Running
+		status := i.Adapter.Inspect(ctx, *old)
+		if status.State == "unknown" {
+			return plan, errors.New("无法确认原容器状态，未切换应用版本")
+		}
+		oldRunning = status.Running
 	}
 	defer func() {
 		if err == nil {

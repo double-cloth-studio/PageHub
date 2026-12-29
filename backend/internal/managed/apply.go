@@ -192,6 +192,7 @@ func (s Service) applyApp(ctx context.Context, app desired.App, origin string, c
 	}
 	if old != nil && candidate.Digest == old.Digest {
 		candidate.Previous = old.Previous
+		candidate.StaticRestore = old.StaticRestore
 	}
 	if candidate.Manifest.Kind == "compose" {
 		if app.Settings["TRAVEL_WRITE_MODE"] == "remote" {
@@ -288,10 +289,8 @@ func (s Service) switchRelease(ctx context.Context, candidate registry.Record, o
 			}
 			if old != nil && !old.Disabled {
 				err = errors.Join(err, stopErr, s.Legacy.Adapter.Start(recovery, *old))
-			} else if old != nil && old.Managed != nil && old.Managed.SourceUnknown && stopErr == nil {
-				// 接管前已停止的原容器也须切回原镜像，并保持停止。
-				_, createErr := s.Legacy.Adapter.Docker.Compose(recovery, *old, "create", "--no-build", "--pull", "never", "app")
-				err = errors.Join(err, createErr)
+			} else if old != nil && old.Managed != nil && old.Digest != candidate.Digest && stopErr == nil {
+				err = errors.Join(err, s.Legacy.Adapter.PrepareManagedContainer(recovery, *old, false))
 			} else {
 				err = errors.Join(err, stopErr)
 			}
@@ -301,6 +300,9 @@ func (s Service) switchRelease(ctx context.Context, candidate registry.Record, o
 	if candidate.Manifest.Kind == "compose" {
 		if candidate.Disabled {
 			err = s.Legacy.Adapter.Stop(ctx, candidate)
+			if err == nil && old != nil && old.Digest != candidate.Digest {
+				err = s.Legacy.Adapter.PrepareManagedContainer(ctx, candidate, false)
+			}
 		} else {
 			err = s.Legacy.Adapter.Start(ctx, candidate)
 		}

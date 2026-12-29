@@ -51,7 +51,9 @@ func (s Service) Execute(ctx context.Context, p adapters.ExecutionPlan) (err err
 			state = "error"
 			message = err.Error()
 		}
-		_ = registry.WriteJSON(s.Store.Path("state", "operations", fmt.Sprintf("%d.json", time.Now().UnixNano())), map[string]any{"id": p.ID, "action": p.Action, "state": state, "error": message, "at": time.Now().UTC()}, 0600)
+		if auditErr := registry.WriteJSON(s.Store.Path("state", "operations", fmt.Sprintf("%d.json", time.Now().UnixNano())), map[string]any{"id": p.ID, "action": p.Action, "state": state, "error": message, "at": time.Now().UTC()}, 0600); auditErr != nil {
+			err = errors.Join(err, fmt.Errorf("运维记录写入失败，请核对实际服务状态: %w", auditErr))
+		}
 	}()
 	if !validAction(p.Action) {
 		return errors.New("动作不在白名单")
@@ -77,7 +79,11 @@ func (s Service) Execute(ctx context.Context, p adapters.ExecutionPlan) (err err
 	}
 	wasRunning := false
 	if a.Managed != nil {
-		wasRunning = s.Adapter.Inspect(ctx, a).Running
+		status := s.Adapter.Inspect(ctx, a)
+		if status.State == "unknown" || status.State == "error" {
+			return errors.New("无法确认托管容器状态，请核对镜像和数据卷")
+		}
+		wasRunning = status.Running
 	}
 	if p.Action == "stop" || p.Action == "restart" {
 		if err = s.Adapter.Stop(ctx, a); err != nil {
@@ -112,11 +118,17 @@ func (s Service) setRoute(ctx context.Context, a registry.Record, disabled bool)
 	if err != nil {
 		return err
 	}
+	if err = r.CheckRegistration(a, &a); err != nil {
+		return fmt.Errorf("路由切换前登记复核失败: %w", err)
+	}
 	next := registry.Registry{SchemaVersion: r.SchemaVersion, Apps: append([]registry.Record{}, r.Apps...)}
 	for i := range next.Apps {
 		if next.Apps[i].Manifest.ID == a.Manifest.ID {
 			next.Apps[i].Disabled = disabled
 		}
+	}
+	if err = s.Gateway.Validate(ctx, next); err != nil {
+		return err
 	}
 	defer func() {
 		if err != nil {
@@ -125,9 +137,6 @@ func (s Service) setRoute(ctx context.Context, a registry.Record, disabled bool)
 			err = errors.Join(err, s.Gateway.Commit(recovery, r), s.Store.Save(r))
 		}
 	}()
-	if err = s.Gateway.Validate(ctx, next); err != nil {
-		return err
-	}
 	if err = s.Gateway.Commit(ctx, next); err != nil {
 		return err
 	}
@@ -261,6 +270,9 @@ func (s Service) Rollback(ctx context.Context, id, receipt string) (err error) {
 	if a.Previous == nil {
 		return errors.New("没有可回退的版本")
 	}
+	if a.Managed != nil {
+		return errors.New("应用已转为托管，请重新检查登记并使用托管回滚")
+	}
 	if err = importer.CheckMaintenance(ctx, receipt, a); err != nil {
 		return err
 	}
@@ -311,7 +323,11 @@ func (s Service) Rollback(ctx context.Context, id, receipt string) (err error) {
 		err = errors.Join(err, s.Gateway.Commit(restoreCtx, oldRegistry), s.Store.Save(oldRegistry))
 	}()
 	if a.Manifest.OwnsContainers() {
-		wasRunning = s.Adapter.Inspect(ctx, a).Running
+		status := s.Adapter.Inspect(ctx, a)
+		if status.State == "unknown" {
+			return errors.New("无法确认原容器状态，未回滚应用版本")
+		}
+		wasRunning = status.Running
 		changed = true
 		if err = s.Adapter.Stop(ctx, a); err != nil {
 			return err

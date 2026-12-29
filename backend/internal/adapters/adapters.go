@@ -308,9 +308,7 @@ func CheckResolved(config map[string]any, dir, project string, dev bool) error {
 
 func (b Builtin) Start(ctx context.Context, a registry.Record) error {
 	if a.Managed != nil && a.Manifest.Kind == "compose" {
-		if _, err := b.Docker.Run(ctx, "", "volume", "inspect", a.Project+"_runtime"); err != nil {
-			return errors.New("托管 runtime 卷缺失，拒绝创建空卷替代，请检查备份恢复")
-		}
+		return b.PrepareManagedContainer(ctx, a, true)
 	}
 	if a.Manifest.Kind == "external-compose" {
 		return b.externalComposeAction(ctx, a, "start")
@@ -428,12 +426,8 @@ func containerStatus(id string, items []map[string]any) Status {
 	status := Status{ID: id, State: "stopped"}
 	priority := 0
 	for _, item := range items {
-		state, ok := item["State"].(string)
-		if !ok || state == "" {
-			return Status{ID: id, State: "unknown", Message: "Docker 返回的容器状态无效"}
-		}
 		current, rank := "running", 0
-		switch state {
+		switch item["State"] {
 		case "running":
 			status.Running = true
 			switch item["Health"] {
@@ -445,8 +439,10 @@ func containerStatus(id string, items []map[string]any) Status {
 		case "restarting":
 			status.Running = true
 			current, rank = "starting", 1
-		default:
+		case "created", "exited", "dead":
 			current, rank = "stopped", 3
+		default:
+			return Status{ID: id, State: "unknown", Message: "容器已暂停、正在移除或状态未知"}
 		}
 		if rank >= priority {
 			status.State, priority = current, rank

@@ -51,6 +51,26 @@ esac
 	}
 }
 
+func TestRouteChangeRechecksRegistration(t *testing.T) {
+	store := registry.Store{Root: t.TempDir()}
+	s := Service{Store: store, Gateway: gateway.Gateway{Store: store}}
+	a := registry.Record{Manifest: manifests.Manifest{ID: "demo", Kind: "static", Path: "/demo/"}}
+	changed := a
+	changed.StaticRestore = "restore-10"
+	t.Setenv("PATH", t.TempDir())
+	for _, apps := range [][]registry.Record{nil, {changed}, {a, a}} {
+		if err := store.Save(registry.Registry{SchemaVersion: 1, Apps: apps}); err != nil {
+			t.Fatal(err)
+		}
+		if err := s.setRoute(t.Context(), a, true); err == nil || !strings.Contains(err.Error(), "登记") {
+			t.Fatalf("路由锁内未拒绝失效登记 %v", err)
+		}
+		if _, err := os.Stat(store.Path("gateway", "Caddyfile.candidate")); !os.IsNotExist(err) {
+			t.Fatal("失效登记不应触发网关变更")
+		}
+	}
+}
+
 func TestStaticRestoreTransaction(t *testing.T) {
 	for _, fail := range []bool{false, true} {
 		name := "success"

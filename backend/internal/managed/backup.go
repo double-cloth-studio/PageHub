@@ -107,10 +107,8 @@ func (s Service) backupLocked(ctx context.Context, a registry.Record, resume boo
 	if _, err = s.Legacy.Adapter.Docker.Run(ctx, "", "image", "inspect", a.Managed.Image, "--format", "{{.Id}}"); err != nil {
 		return "", fmt.Errorf("无法使用登记的日记镜像执行备份: %w", err)
 	}
-	if err = s.Legacy.Adapter.Stop(ctx, a); err != nil {
-		return "", err
-	}
 	if status.Running && !a.Disabled {
+		// stop 返回失败时容器也可能已停止，必须在停写前登记恢复操作。
 		defer func() {
 			// 升级只在已有可用备份时继续停写，备份失败时恢复原服务。
 			if !resume && err == nil {
@@ -120,6 +118,9 @@ func (s Service) backupLocked(ctx context.Context, a registry.Record, resume boo
 			defer cancel()
 			err = errors.Join(err, s.Legacy.Adapter.Start(restartCtx, a))
 		}()
+	}
+	if err = s.Legacy.Adapter.Stop(ctx, a); err != nil {
+		return "", err
 	}
 	base := s.Legacy.Store.Path("backups", a.Manifest.ID)
 	if err = os.MkdirAll(base, 0700); err != nil {
@@ -216,9 +217,6 @@ func (s Service) Restore(ctx context.Context, id, dir string, confirmed bool) er
 		return err
 	}
 	if _, err = s.backupLocked(ctx, a, false); err != nil {
-		return err
-	}
-	if err = s.Legacy.Adapter.Stop(ctx, a); err != nil {
 		return err
 	}
 	if err = s.native(ctx, a, dir, "restore", "/var/lib/travel-diary", "/backups/data", "/backups/pre-restore-"+fmt.Sprint(time.Now().UnixNano()), "--confirm"); err != nil {

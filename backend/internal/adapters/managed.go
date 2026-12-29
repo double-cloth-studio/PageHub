@@ -3,9 +3,23 @@ package adapters
 import (
 	"context"
 	"encoding/json"
+	"errors"
 
 	"github.com/double-cloth-studio/PageHub/backend/internal/registry"
 )
+
+// PrepareManagedContainer 在切换镜像前确认原卷仍存在，停用的版本只创建容器。
+func (b Builtin) PrepareManagedContainer(ctx context.Context, a registry.Record, start bool) error {
+	if _, err := b.Docker.Run(ctx, "", "volume", "inspect", a.Project+"_runtime"); err != nil {
+		return errors.New("托管 runtime 卷缺失，拒绝创建空卷替代，请检查备份恢复")
+	}
+	args := []string{"create", "--no-build", "--pull", "never", "app"}
+	if start {
+		args = []string{"up", "-d", "--no-build", "--pull", "never"}
+	}
+	_, err := b.Docker.Compose(ctx, a, args...)
+	return err
+}
 
 func (b Builtin) inspectManaged(ctx context.Context, a registry.Record, status Status, items []map[string]any) Status {
 	if len(items) != 1 {

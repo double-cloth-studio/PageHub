@@ -217,6 +217,17 @@ if image:
     assert record("managed-diary")["managed"]["commit"] == "c" * 40
     run("rollback", "managed-diary")
     assert record("managed-diary")["managed"]["commit"] == "d" * 40
+    # 停用状态下往返切换仍要核对实际容器镜像，不能只更新登记。
+    run("app", "stop", "managed-diary")
+    run("rollback", "managed-diary")
+    assert record("managed-diary")["managed"]["commit"] == "c" * 40
+    stopped = docker("compose", "--project-name", diary["project"], "-f", str(Path(diary["directory"], "pagehub.runtime.json")), "ps", "--all", "-q", "app")
+    container = json.loads(docker("inspect", stopped))[0]
+    assert not container["State"]["Running"] and container["Image"] == diary["managed"]["image"]
+    run("rollback", "managed-diary")
+    assert record("managed-diary")["managed"]["commit"] == "d" * 40
+    run("app", "start", "managed-diary")
+    wait_diary_ready()
 
     broken = fixture / ("e" * 40)
     shutil.copytree(upgraded, broken)

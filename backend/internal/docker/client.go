@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -55,20 +56,31 @@ func (d Client) Compose(ctx context.Context, a registry.Record, args ...string) 
 
 func DecodeObjects(data []byte) ([]map[string]any, error) {
 	var objects []map[string]any
-	if len(bytes.TrimSpace(data)) == 0 {
+	data = bytes.TrimSpace(data)
+	if len(data) == 0 {
 		return objects, nil
 	}
-	if bytes.HasPrefix(bytes.TrimSpace(data), []byte("[")) {
-		err := json.Unmarshal(data, &objects)
-		return objects, err
-	}
-	dec := json.NewDecoder(bytes.NewReader(data))
-	for dec.More() {
-		var o map[string]any
-		if err := dec.Decode(&o); err != nil {
+	if data[0] == '[' {
+		if err := json.Unmarshal(data, &objects); err != nil {
 			return nil, err
 		}
-		objects = append(objects, o)
+	} else {
+		// Compose 也会逐行输出对象，必须读到 EOF 才能确认没有丢失容器状态。
+		dec := json.NewDecoder(bytes.NewReader(data))
+		for {
+			var o map[string]any
+			if err := dec.Decode(&o); err == io.EOF {
+				break
+			} else if err != nil {
+				return nil, err
+			}
+			objects = append(objects, o)
+		}
+	}
+	for _, object := range objects {
+		if object == nil {
+			return nil, fmt.Errorf("Docker 返回了空对象")
+		}
 	}
 	return objects, nil
 }
