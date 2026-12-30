@@ -50,7 +50,7 @@
   min-height: 44px;
 }
 .motion-toggle {
-  background: var(--surface);
+  background: color-mix(in srgb, var(--surface) 65%, transparent);
   border: 1px solid var(--control);
   color: var(--fg);
 }
@@ -59,6 +59,12 @@
   align-items: center;
   gap: 16px;
   margin: 0 8px 0 auto;
+}
+.example-controls .button {
+  background: color-mix(in srgb, var(--raised) 65%, transparent);
+}
+.site-header :is(.button, .motion-toggle):hover:not(:disabled) {
+  background: color-mix(in srgb, var(--hover) 82%, transparent);
 }
 @media (max-width: 560px) {
   .example-controls span {
@@ -280,7 +286,7 @@
   white-space: nowrap;
   font-size: clamp(16px, 1.3vw, 20px);
   color: var(--muted);
-  background: color-mix(in srgb, var(--page) 85%, transparent);
+  background: color-mix(in srgb, var(--page) 72%, transparent);
   padding: 0 8px;
   border-radius: 6px;
 }

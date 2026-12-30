@@ -1,11 +1,11 @@
 <script setup lang="ts">
 import {
   computed,
-  defineAsyncComponent,
   nextTick,
   onBeforeUnmount,
   onMounted,
   ref,
+  shallowRef,
   watch,
 } from "vue";
 import { gsap } from "gsap";
@@ -19,12 +19,22 @@ import Icon from "./ui/Icon.vue";
 import { assetUrl, defaultPresentation, type Presentation } from "./models/presentation";
 import Brand from "./ui/Brand.vue";
 import Modal from "./ui/Modal.vue";
+import ToastStack from "./ui/ToastStack.vue";
 import "./ui/portal.css";
 import type { Direction } from "./features/snake/engine";
 import { isExample, loadCatalog, refreshStatuses, request, sessionExpired } from "./api/client";
 import type { AppEntry } from "./models/app";
 
-const AdminDashboard = defineAsyncComponent(() => import("./features/admin/AdminDashboard.vue"));
+type DashboardModule = typeof import("./features/admin/AdminDashboard.vue");
+const AdminDashboard = shallowRef<DashboardModule["default"]>();
+const exampleFeedback = ref<InstanceType<typeof ToastStack>>();
+let dashboardLoad: Promise<DashboardModule | null> | undefined;
+
+// 预载和登录共用加载结果。样式下载失败后，重复导入可能跳过样式检查，需刷新后重试。
+function prepareDashboard() {
+  dashboardLoad ??= import("./features/admin/AdminDashboard.vue").catch(() => null);
+  return dashboardLoad;
+}
 
 type Mode =
   | "HOME_AUTO"
@@ -180,10 +190,14 @@ async function login() {
         { password: credential },
       );
       auth = `session:${session.csrf}`;
+      void prepareDashboard();
     }
     // 以管理员资料读取验证两种凭据，避免提前展示控制面或重复拉取清单。
     const profile = await request<Presentation>("/admin/api/portal", auth, "GET", lifetime.signal);
-    if (disposed) return;
+    const dashboard = await prepareDashboard();
+    if (disposed || (isExample && (mode.value !== "HOME_AUTO" || panel.value))) return;
+    if (!dashboard) throw new Error("工作台加载失败，请刷新页面后重试");
+    AdminDashboard.value = dashboard.default;
     settings.value = profile;
     token.value = auth;
     tokenInput.value = "";
@@ -194,6 +208,7 @@ async function login() {
   } catch (cause) {
     if (disposed) return;
     error.value = cause instanceof Error ? cause.message : "连接失败";
+    if (isExample) exampleFeedback.value?.show(error.value, "error");
     if (auth !== credential) {
       try {
         await request("/admin/api/session/logout", auth, "POST", lifetime.signal);
@@ -541,8 +556,15 @@ onBeforeUnmount(() => {
         <a :href="homeUrl" aria-label="PageHub 首页" @click.exact.prevent="hero?.scrollIntoView()"><Brand /></a>
         <div v-if="isExample" class="example-controls">
           <span class="muted">演示数据 · 刷新还原</span>
-          <a class="button" href="?manage=1" @click.exact.prevent="login">
-            <Icon name="settings" :size="16" />管理演示
+          <a
+            class="button"
+            href="?manage=1"
+            :aria-busy="loginBusy"
+            @pointerenter="prepareDashboard"
+            @focus="prepareDashboard"
+            @click.exact.prevent="login"
+          >
+            <Icon name="settings" :size="16" />{{ loginBusy ? "正在进入" : "管理演示" }}
           </a>
         </div>
         <button
@@ -554,6 +576,7 @@ onBeforeUnmount(() => {
           <Icon :name="paused ? 'play' : 'pause'" />
         </button>
       </header>
+      <ToastStack v-if="isExample" ref="exampleFeedback" />
       <div
         v-show="mode !== 'PROJECTS_VIEW' && mode !== 'TRANSITION_FROM_PROJECTS'"
         class="home-stage"
@@ -697,13 +720,13 @@ onBeforeUnmount(() => {
             :aria-busy="loginBusy"
             :disabled="loginBusy || !tokenInput.trim()"
           >
-            {{ loginBusy ? "验证中…" : "连接管理端" }}<Icon name="arrow" :size="18" />
+            {{ loginBusy ? "连接中…" : "连接管理端" }}<Icon name="arrow" :size="18" />
           </button>
         </form>
       </section>
     </main>
     <AdminDashboard
-      v-else-if="token"
+      v-else-if="token && AdminDashboard"
       v-model:settings="settings"
       v-model:busy="busy"
       :apps="apps"
