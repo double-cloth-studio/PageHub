@@ -48,6 +48,12 @@ test("演示服务隔离公开与管理接口，并通过任务 ID 查询终态"
     call("/admin/api/portal", { headers, method: "PUT", body: JSON.stringify(draft) });
   draft.revision = (await (await save()).json()).revision;
   assert.equal((await (await save()).json()).revision, draft.revision);
+  const list = await (await call("/admin/api/audit?action=portal.update&page=1&limit=1", { headers })).json();
+  assert.equal(list.total, 1);
+  assert.equal(list.jobs[0].action, "portal.update");
+  const social = "/admin/api/social/messages?q=你好&page=1";
+  assert.equal((await call(social)).status, 401);
+  assert.equal((await (await call(social, { headers })).json()).total, 1);
   const visible = await call(path);
   assert.equal(visible.headers.get("Content-Type"), "image/png");
   assert.deepEqual(Buffer.from(await visible.arrayBuffer()), Buffer.from(png, "base64"));

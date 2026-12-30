@@ -342,6 +342,7 @@ func (s *Service) events(w http.ResponseWriter, r *http.Request) {
 // Admin 仅绑定受文件系统权限保护的独立 Unix Socket。
 func (s *Service) Admin() http.Handler {
 	mux := http.NewServeMux()
+	mux.HandleFunc("GET /admin/api/social/messages", s.moderation)
 	mux.HandleFunc("POST /admin/api/social/messages/{id}/delete", func(w http.ResponseWriter, r *http.Request) {
 		s.mu.Lock()
 		defer s.mu.Unlock()

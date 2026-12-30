@@ -203,7 +203,7 @@ export function createDemoApi({
       updated_at: now,
     };
     jobs.set(id, { ...job, ...details, state: "succeeded" });
-    if (jobs.size > 200) jobs.delete(jobs.keys().next().value!);
+    if (jobs.size > 5000) jobs.delete(jobs.keys().next().value!);
     return Response.json(job, { status: 202 });
   }
 
@@ -244,6 +244,8 @@ export function createDemoApi({
     init.signal?.throwIfAborted();
     const method = init.method ?? "GET";
     const get = method === "GET";
+    const params = new URLSearchParams(url.split("?")[1] || "");
+    url = url.split("?")[0];
     const admin = url.startsWith("/admin/api/");
     const headers = new Headers(init.headers);
     let payload: Payload = {};
@@ -422,13 +424,35 @@ export function createDemoApi({
       }
       return failure(403, "操作未授权");
     }
+    if (get && (url === "/admin/api/social/messages" || (url === "/admin/api/audit" && params.size))) {
+      const limit = Number(params.get("limit") ?? 20);
+      const page = Number(params.get("page") ?? 1);
+      const q = params.get("q")?.trim().toLowerCase() ?? "";
+      const days = Number(params.get("days") ?? 0);
+      if (!Number.isInteger(limit) || limit < 1 || limit > 100 || !Number.isInteger(page) || page < 1 ||
+          !Number.isInteger(days) || days < 0 || days > 3650 || Array.from(q).length > 200)
+        return failure(400, "筛选条件无效");
+      const start = (page - 1) * limit;
+      const recent = (date?: string) => !days || (date && Date.parse(date) >= Date.now() - 86400000 * days);
+      if (url === "/admin/api/social/messages") {
+        const rows = messages.filter((m) => recent(m.created_at) && [m.content, m.id].some(v => v.toLowerCase().includes(q)));
+        if (params.get("order") === "old") rows.reverse();
+        return Response.json({ messages: rows.slice(start, start + limit), total: rows.length, enabled });
+      }
+      const rows = Array.from(jobs.values()).reverse().filter((job) =>
+        recent(job.created_at) && (!params.get("state") || job.state === params.get("state")) &&
+        (!params.get("action") || job.action === params.get("action")) &&
+        [job.id, job.action, job.app_id, job.actor, job.error, job.commit, job.result?.request_id, job.result?.commit]
+          .join(" ").toLowerCase().includes(q));
+      return Response.json({ jobs: rows.slice(start, start + limit), total: rows.length });
+    }
     if (get && url === "/admin/api/audit")
-      return Response.json(Array.from(jobs.values()).reverse());
+      return Response.json(Array.from(jobs.values()).reverse().slice(0, 200));
     if (get && url.startsWith("/admin/api/jobs/")) {
       const job = jobs.get(url.slice("/admin/api/jobs/".length));
       if (job) return Response.json(job);
     }
-    if (get && url === "/_pagehub/social/messages") return Response.json({ messages, enabled });
+    if (get && url === "/_pagehub/social/messages") return Response.json({ messages: messages.slice(0, 50), enabled });
     if (url === "/_pagehub/social/messages" && method === "POST") {
       const content =
         typeof payload.content === "string" ? payload.content.replace(/\p{Cc}/gu, "").trim() : "";
@@ -446,7 +470,7 @@ export function createDemoApi({
       lastSent = Date.now();
       const message = { id: String(lastSent), content, created_at: new Date().toISOString() };
       messages.unshift(message);
-      if (messages.length > 50) messages.pop();
+      if (messages.length > 5000) messages.pop();
       emit?.("message", JSON.stringify(message));
       return Response.json(message, { status: 201 });
     }

@@ -46,7 +46,7 @@ export function uiFixtures(): Plugin {
             return;
           }
         }
-        const response = await handle(url, {
+        const response = await handle(req.url || url, {
           method: req.method,
           headers: {
             Authorization: req.headers.authorization ?? "",

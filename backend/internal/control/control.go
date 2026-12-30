@@ -8,8 +8,6 @@ import (
 	"errors"
 	"net/http"
 	"os"
-	"path/filepath"
-	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -205,32 +203,7 @@ func (m *Manager) Admin() http.Handler {
 		m.refreshPlatformJob(r.Context(), &job)
 		httpapi.JSON(w, 200, job)
 	})
-	mux.HandleFunc("GET /admin/api/audit", func(w http.ResponseWriter, r *http.Request) {
-		if !m.authorized(w, r) {
-			return
-		}
-		files, _ := filepath.Glob(m.Store.Path("state", "manager", "jobs", "*.json"))
-		auditFiles, _ := filepath.Glob(m.Store.Path("state", "manager", "audit", "*.json"))
-		files = append(files, auditFiles...)
-		jobs := []Job{}
-		for _, file := range files {
-			if job, err := m.readJob(file); err == nil {
-				jobs = append(jobs, job)
-			}
-		}
-		ctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
-		defer cancel()
-		var operations []Job
-		if m.Runner.Call(ctx, "GET", "/managed/operations", nil, &operations) == nil {
-			jobs = append(jobs, operations...)
-		}
-		sort.Slice(jobs, func(i, j int) bool { return jobs[i].CreatedAt.After(jobs[j].CreatedAt) })
-		jobs = jobs[:min(len(jobs), 200)]
-		for i := range jobs {
-			m.refreshPlatformJob(ctx, &jobs[i])
-		}
-		httpapi.JSON(w, 200, jobs)
-	})
+	mux.HandleFunc("GET /admin/api/audit", m.audit)
 	fs := http.FileServer(http.Dir(m.Frontend))
 	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Security-Policy", "default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; connect-src 'self'; frame-ancestors 'none'; base-uri 'self'")

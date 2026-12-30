@@ -227,3 +227,44 @@ func TestJobSnapshotAndConcurrentSubmission(t *testing.T) {
 	}
 	t.Fatal("未读到任务最终状态", call("GET", "/admin/api/jobs/"+job.ID, "Bearer test").Body.String())
 }
+
+func TestAuditPages(t *testing.T) {
+	root := t.TempDir()
+	m := Manager{Store: registry.Store{Root: root}, TokenFile: filepath.Join(root, "token")}
+	if err := os.WriteFile(m.TokenFile, []byte("test-only-token"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	for i := range 240 {
+		job := Job{ID: time.Unix(int64(i), 0).UTC().Format("150405"), AppID: "demo", State: "succeeded", Action: "start", CreatedAt: time.Unix(int64(i), 0)}
+		if i < 25 {
+			job.State = "error"
+			job.Error = "旧的任务"
+		}
+		if err := m.writeJob(m.Store.Path("state", "manager", "audit", job.ID+".json"), job); err != nil {
+			t.Fatal(err)
+		}
+	}
+	handler := m.Admin()
+	call := func(query string, status int) []byte {
+		r := httptest.NewRequest("GET", "http://localhost/admin/api/audit"+query, nil)
+		r.Header.Set("Authorization", "Bearer test-only-token")
+		w := httptest.NewRecorder()
+		handler.ServeHTTP(w, r)
+		if w.Code != status {
+			t.Fatalf("响应 %d %s", w.Code, w.Body.String())
+		}
+		return w.Body.Bytes()
+	}
+	var old []Job
+	if json.Unmarshal(call("", 200), &old) != nil || len(old) != 200 {
+		t.Fatal("原接口返回不正确")
+	}
+	var result struct {
+		Total int
+		Jobs  []Job
+	}
+	if json.Unmarshal(call("?q=旧的&state=error&action=start&page=2&limit=20", 200), &result) != nil || result.Total != 25 || len(result.Jobs) != 5 || result.Jobs[0].ID != "000004" {
+		t.Fatal("筛选分页不正确", result)
+	}
+	call("?limit=101", 400)
+}

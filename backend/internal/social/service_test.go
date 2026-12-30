@@ -243,3 +243,39 @@ func TestHistoryPaginatesWithinTheSameSecond(t *testing.T) {
 		}
 	}
 }
+
+func TestModerationHistory(t *testing.T) {
+	s, err := Open(filepath.Join(t.TempDir(), "messages.db"), "http://pagehub")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	now := time.Now().UTC()
+	for i := range 83 {
+		_, err = s.db.Exec("INSERT INTO messages(id,content,created_at,sender_hash,visible) VALUES(?,?,?,?,?)", fmt.Sprintf("%03d", i), "检索 %_ Test", now.Add(-time.Duration(i)*time.Hour).Format(time.RFC3339Nano), "private", i != 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	call := func(handler http.Handler, query string, status int) []byte {
+		r := httptest.NewRequest("GET", "http://social/admin/api/social/messages"+query, nil)
+		w := httptest.NewRecorder()
+		handler.ServeHTTP(w, r)
+		if w.Code != status || strings.Contains(w.Body.String(), "private") {
+			t.Fatalf("响应 %d %s", w.Code, w.Body.String())
+		}
+		return w.Body.Bytes()
+	}
+	var result struct {
+		Total    int
+		Messages []Message
+	}
+	if json.Unmarshal(call(s.Admin(), "?q=%25_+test&page=4&limit=20", 200), &result) != nil || result.Total != 82 || len(result.Messages) != 20 || result.Messages[0].ID != "061" {
+		t.Fatal("检索结果错误", result)
+	}
+	if json.Unmarshal(call(s.Admin(), "?days=1&order=old", 200), &result) != nil || result.Total != 23 || result.Messages[0].ID != "023" {
+		t.Fatal("时间窗口错误", result)
+	}
+	call(s.Public(), "", 404)
+	call(s.Admin(), "?page=0", 400)
+}

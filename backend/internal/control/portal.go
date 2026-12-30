@@ -115,6 +115,9 @@ func (m *Manager) portalRoutes(mux *http.ServeMux) {
 		httpapi.Fail(w, 503, "弹幕管理服务暂不可用")
 	}
 	proxy.ModifyResponse = func(response *http.Response) error {
+		if response.Request.Method == http.MethodGet {
+			return nil
+		}
 		state := "succeeded"
 		if response.StatusCode >= 400 {
 			state = "error"
