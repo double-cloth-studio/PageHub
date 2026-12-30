@@ -15,15 +15,15 @@ type Card = Point & {
 };
 const restitution = 0.24;
 const maxDelay = 0.14;
-const maxStrain = 0.055;
+const maxStrain = 0.043;
 
 // 两个弹簧分别控制轴向和斜向形变。沿速度方向拉长、横向收窄，保持面积近似不变。
 function deform(card: Card, size: number, dt: number) {
   const { vx, vy } = card;
-  const pull = 0.036 / (vx * vx + vy * vy + (size * 2.5) ** 2);
+  const pull = 0.03 / (vx * vx + vy * vy + (size * 2.5) ** 2);
   const stretch = pull * (vx * vx - vy * vy);
   const shear = pull * 2 * vx * vy;
-  const frequency = 42;
+  const frequency = 47;
   card.stretchSpeed += ((stretch - card.stretch) * frequency - card.stretchSpeed) * frequency * dt;
   card.shearSpeed += ((shear - card.shear) * frequency - card.shearSpeed) * frequency * dt;
   card.stretch += card.stretchSpeed * dt;
@@ -58,7 +58,7 @@ function contact(a: Card, b: Card, size: number, span: number) {
     a[velocity] -= impulse * share;
     b[velocity] += impulse * (1 - share);
     // 撞击使双方沿接触面的法线压缩，再由形变弹簧回弹。限制连环碰撞的累积冲量。
-    const kick = (axis === "x" ? -1 : 1) * Math.abs(impulse) * 2.8 / size;
+    const kick = (axis === "x" ? -1 : 1) * Math.abs(impulse) * 2.4 / size;
     a.stretchSpeed = Math.max(-5, Math.min(5, a.stretchSpeed + kick));
     b.stretchSpeed = Math.max(-5, Math.min(5, b.stretchSpeed + kick));
   }

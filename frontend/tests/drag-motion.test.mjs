@@ -85,6 +85,7 @@ test("单卡沿水平、竖直和对角线拉伸，停下后恢复方形", () =>
       assert.ok(card.stretch * (dx - dy) > 0.015);
       assert.equal(card.shear, 0);
     }
+    assert.ok(Math.hypot(card.stretch, card.shear) < 0.024);
     for (let i = 0; i < 75; i++) {
       if (!motion.step(1 / 60, dx * 180, dy * 180)) break;
     }
@@ -127,7 +128,7 @@ test("错列与外围卡片连续反向斜拖不重叠，掉帧后仍能停止",
       motion.step([1 / 120, 1 / 30, 1 / 60, 0.2][i % 4], Math.sin(i * 0.75) * 390, Math.sin(i * 0.5) * 250);
       const boxes = motion.cards.map((card) => bounds(card, size));
       for (const [index, a] of boxes.entries()) {
-        assert.ok(Math.max(a.right - a.left, a.bottom - a.top) <= size * 1.055 + 1e-6);
+        assert.ok(Math.max(a.right - a.left, a.bottom - a.top) <= size * 1.043 + 1e-6);
         for (const b of boxes.slice(index + 1)) {
           assert.ok(a.right <= b.left || b.right <= a.left || a.bottom <= b.top || b.bottom <= a.top);
         }
