@@ -1,6 +1,7 @@
 package importer
 
 import (
+	"archive/zip"
 	"bytes"
 	"os"
 	"path/filepath"
@@ -107,5 +108,64 @@ func TestNodeRefuseMissingStartAndInvalidOptions(t *testing.T) {
 		if _, err := os.Stat(out); !os.IsNotExist(err) {
 			t.Fatal("失败时不应留下输出")
 		}
+	}
+}
+
+func TestNodeScriptSelection(t *testing.T) {
+	dir := t.TempDir()
+	data := []byte(`{"scripts":{"serve":"node app.js","start:prod":"node app.js","empty":" ","--help":"node app.js"}}`)
+	if err := os.WriteFile(filepath.Join(dir, "package.json"), data, 0600); err != nil {
+		t.Fatal(err)
+	}
+	opts := NodeOptions{ID: "node-demo", Name: "测试", Path: "/node/", Port: 3000, Health: "/"}
+	output := filepath.Join(t.TempDir(), "app.zip")
+	for _, invalid := range []string{"", "missing", "empty", "--help", "serve --watch"} {
+		opts.Script = invalid
+		if PackNode(t.Context(), dir, output, opts) == nil {
+			t.Fatal("接受无效脚本", invalid)
+		}
+	}
+	opts.Script = "start:prod"
+	if err := PackNode(t.Context(), dir, output, opts); err != nil {
+		t.Fatal(err)
+	}
+	dest := t.TempDir()
+	if _, err := Extract(t.Context(), output, dest); err != nil {
+		t.Fatal(err)
+	}
+	b, err := os.ReadFile(filepath.Join(dest, "Dockerfile"))
+	if err != nil || !bytes.Contains(b, []byte(`CMD ["npm","run","start:prod"]`)) {
+		t.Fatal(string(b), err)
+	}
+	m, err := os.ReadFile(filepath.Join(dest, "app.yaml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	manifest, err := manifests.Decode(m, false)
+	if err != nil || !nodePackage(dest, manifest) {
+		t.Fatal("未识别使用 npm run 的 Compose 包", err)
+	}
+	archive := filepath.Join(t.TempDir(), "src.zip")
+	f, err := os.Create(archive)
+	if err != nil {
+		t.Fatal(err)
+	}
+	zw := zip.NewWriter(f)
+	entry, err := zw.Create("package.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = entry.Write(data); err != nil {
+		t.Fatal(err)
+	}
+	if err = zw.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err = f.Close(); err != nil {
+		t.Fatal(err)
+	}
+	names, err := NodeScripts(t.Context(), archive)
+	if err != nil || strings.Join(names, ",") != "serve,start:prod" {
+		t.Fatal(names, err)
 	}
 }

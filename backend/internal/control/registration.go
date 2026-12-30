@@ -32,6 +32,7 @@ type registration struct {
 	Upstream    string `json:"upstream,omitempty"`
 	Image       string `json:"image,omitempty"`
 	Archive     string `json:"archive,omitempty"`
+	Script      string `json:"script,omitempty"`
 	Startup     string `json:"startup,omitempty"`
 	Branch      string `json:"branch,omitempty"`
 	Visibility  string `json:"visibility,omitempty"`

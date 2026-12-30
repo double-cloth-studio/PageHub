@@ -21,8 +21,10 @@ import (
 )
 
 type uploadReceipt struct {
-	Token  string `json:"token"`
-	SHA256 string `json:"sha256"`
+	Token   string   `json:"token"`
+	Scripts []string `json:"scripts,omitempty"`
+	Problem string   `json:"problem,omitempty"`
+	SHA256  string   `json:"sha256"`
 }
 
 // 只向管理端发放临时凭据，上传目录和实际文件名完全由 Runner 选择。
@@ -71,11 +73,20 @@ func (s *archiveStore) upload(w http.ResponseWriter, r *http.Request) {
 		httpapi.Fail(w, 400, "上传失败或超过大小限制")
 		return
 	}
+	var scripts []string
+	if r.URL.Query().Get("node") == "1" {
+		scripts, err = importer.NodeScripts(r.Context(), f.Name())
+		if err != nil || len(scripts) == 0 {
+			os.Remove(f.Name())
+			httpapi.JSON(w, 200, uploadReceipt{Problem: "源码根目录需有 package.json 并定义可用的 npm 脚本，或提供 server.js"})
+			return
+		}
+	}
 	token := rand.Text()
 	s.files.Store(token, f.Name())
 	saved = true
 	time.AfterFunc(20*time.Minute, func() { s.discard(token) })
-	httpapi.JSON(w, 200, uploadReceipt{Token: token, SHA256: hex.EncodeToString(h.Sum(nil))})
+	httpapi.JSON(w, 200, uploadReceipt{Token: token, Scripts: scripts, SHA256: hex.EncodeToString(h.Sum(nil))})
 }
 
 func (m *Manager) uploadArchive(w http.ResponseWriter, r *http.Request) {
@@ -87,9 +98,16 @@ func (m *Manager) uploadArchive(w http.ResponseWriter, r *http.Request) {
 		httpapi.Fail(w, 400, "请上传不超过 64 MiB 的 ZIP 或 TAR.GZ 文件")
 		return
 	}
+	if r.URL.Query().Get("node") == "1" {
+		format += "?node=1"
+	}
 	var receipt uploadReceipt
-	if err := m.Runner.Call(r.Context(), "POST", "/archives/"+format, http.MaxBytesReader(w, r.Body, importer.MaxArchive), &receipt); err != nil || receipt.Token == "" {
+	if err := m.Runner.Call(r.Context(), "POST", "/archives/"+format, http.MaxBytesReader(w, r.Body, importer.MaxArchive), &receipt); err != nil || (receipt.Token == "" && receipt.Problem == "") {
 		httpapi.Fail(w, 409, "暂存失败，请检查文件大小或等待已上传的文件过期")
+		return
+	}
+	if receipt.Problem != "" {
+		httpapi.Fail(w, 400, receipt.Problem)
 		return
 	}
 	httpapi.JSON(w, 200, receipt)
@@ -113,8 +131,8 @@ func (s *archiveStore) prepare(ctx context.Context, c registration, dir string) 
 		if _, err := importer.ExtractSource(ctx, path, source); err != nil {
 			return "", errors.New("无法解压 Node 源码，请检查归档结构")
 		}
-		if err := importer.PackNode(ctx, source, out, importer.NodeOptions{ID: c.ID, Name: c.Name, Path: c.Path, Health: c.Health, Port: c.Port}); err != nil {
-			return "", errors.New("请检查根目录的 package.json、启动命令、端口和路径")
+		if err := importer.PackNode(ctx, source, out, importer.NodeOptions{ID: c.ID, Name: c.Name, Path: c.Path, Health: c.Health, Port: c.Port, Script: c.Script}); err != nil {
+			return "", errors.New("请检查根目录的 package.json、所选脚本、端口和路径")
 		}
 		return out, nil
 	}

@@ -10,14 +10,16 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
+	"unicode"
 
 	"github.com/double-cloth-studio/PageHub/backend/internal/manifests"
 )
 
 type NodeOptions struct {
-	ID, Name, Path, Health string
-	Port                   int
+	ID, Name, Path, Health, Script string
+	Port                           int
 }
 
 func skipNodeSource(name string) bool {
@@ -36,7 +38,56 @@ func skipNodeSource(name string) bool {
 	return false
 }
 
-// 只生成普通 Compose 应用包，依赖安装与 npm start 均在用户审核后的容器中执行。
+type nodeMeta struct {
+	Version     string
+	Description string
+	Scripts     map[string]string
+}
+
+func (m nodeMeta) supports(name string, server bool) bool {
+	if name == "" || strings.HasPrefix(name, "-") || strings.TrimSpace(name) != name || strings.IndexFunc(name, unicode.IsControl) >= 0 {
+		return false
+	}
+	command, exists := m.Scripts[name]
+	return strings.TrimSpace(command) != "" || (!exists && name == "start" && server)
+}
+
+// 只列出脚本名称，不向浏览器发送脚本内容、环境或依赖信息。
+func NodeScripts(ctx context.Context, archive string) ([]string, error) {
+	dir, err := os.MkdirTemp("", "pagehub-scripts-")
+	if err != nil {
+		return nil, err
+	}
+	defer os.RemoveAll(dir)
+	if _, err = ExtractSource(ctx, archive, dir); err != nil {
+		return nil, err
+	}
+	f, err := os.Open(filepath.Join(dir, "package.json"))
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	b, err := io.ReadAll(io.LimitReader(f, (1<<20)+1))
+	var meta nodeMeta
+	if err != nil || len(b) > 1<<20 || json.Unmarshal(b, &meta) != nil {
+		return nil, errors.New("package.json 无效")
+	}
+	var names []string
+	for name := range meta.Scripts {
+		if meta.supports(name, false) {
+			names = append(names, name)
+		}
+	}
+	if _, found := meta.Scripts["start"]; !found {
+		if st, e := os.Stat(filepath.Join(dir, "server.js")); e == nil && st.Mode().IsRegular() {
+			names = append(names, "start")
+		}
+	}
+	sort.Strings(names)
+	return names, nil
+}
+
+// 只生成普通 Compose 应用包，依赖安装和 npm 脚本均在用户审核后的容器中执行。
 func PackNode(ctx context.Context, dir, output string, opts NodeOptions) error {
 	root, err := os.OpenRoot(dir)
 	if err != nil {
@@ -72,11 +123,7 @@ func PackNode(ctx context.Context, dir, output string, opts NodeOptions) error {
 	defer os.Remove(file.Name())
 	defer file.Close()
 	archive := zip.NewWriter(file)
-	var meta struct {
-		Version     string
-		Description string
-		Scripts     struct{ Start string }
-	}
+	var meta nodeMeta
 	var server, locked, found bool
 	add := func(path string, data []byte) error {
 		entry, err := archive.CreateHeader(&zip.FileHeader{Name: path, Method: zip.Store})
@@ -154,8 +201,19 @@ func PackNode(ctx context.Context, dir, output string, opts NodeOptions) error {
 	if err != nil {
 		return err
 	}
-	if !found || (strings.TrimSpace(meta.Scripts.Start) == "" && !server) {
-		return errors.New("需要 package.json 和 scripts.start 或根目录 server.js")
+	if opts.Script == "" {
+		opts.Script = "start"
+	}
+	if !found || !meta.supports(opts.Script, server) {
+		return errors.New("请指定 package.json 中可用的 npm 脚本，默认 start 也支持根目录 server.js")
+	}
+	cmd := `["npm", "start"]`
+	if opts.Script != "start" {
+		args, err := json.Marshal([]string{"npm", "run", opts.Script})
+		if err != nil {
+			return err
+		}
+		cmd = string(args)
 	}
 	if meta.Version == "" {
 		meta.Version = "1.0.0"
@@ -190,8 +248,8 @@ COPY --chown=node:node source/ ./
 USER node
 RUN %s --no-audit --no-fund
 ENV NODE_ENV=production
-CMD ["npm", "start"]
-`, install)
+CMD %s
+`, install, cmd)
 	compose := fmt.Sprintf(`services:
   web:
     build:
@@ -248,5 +306,5 @@ func nodePackage(dir string, m manifests.Manifest) bool {
 	}
 	defer f.Close()
 	b, err := io.ReadAll(io.LimitReader(f, 4096))
-	return err == nil && strings.Contains(string(b), `CMD ["npm", "start"]`)
+	return err == nil && (strings.Contains(string(b), `CMD ["npm", "start"]`) || strings.Contains(string(b), `CMD ["npm","run",`))
 }

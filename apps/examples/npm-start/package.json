@@ -1,7 +1,7 @@
 {
   "name": "pagehub-node-example",
   "version": "1.0.0",
-  "description": "用 npm start 启动的独立 HTTP 服务。",
+  "description": "用 npm 脚本启动的独立 HTTP 服务。",
   "private": true,
-  "scripts": { "start": "node server.mjs" }
+  "scripts": { "start": "node server.mjs", "serve": "node server.mjs" }
 }

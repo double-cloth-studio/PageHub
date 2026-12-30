@@ -18,7 +18,7 @@ npm start
 
 首次运行会按 `frontend/package-lock.json` 安装前端依赖。打开终端显示的地址，默认是 [127.0.0.1:15175](http://127.0.0.1:15175/)。可用 `npm start -- --port 9002` 指定端口。`npm run example` 也能启动同一示例。
 
-点击「查看项目」，尝试搜索“日记”。回到首页进入「管理演示」，启动「随手记」，再到「任务与审计」查看结果。示例有 10 个模拟项目，全部操作只影响当前标签页，刷新即可还原。体验无需 Go、Docker 或真实凭据。部署自己的 `npm start` 服务请看[接入项目](#接入项目)。
+点击「查看项目」，尝试搜索“日记”。回到首页进入「管理演示」，启动「随手记」，再到「任务与审计」查看结果。示例有 10 个模拟项目，全部操作只影响当前标签页，刷新即可还原。体验无需 Go、Docker 或真实凭据。部署自己的 Node.js 服务请看[接入项目](#接入项目)。
 
 ## 部署准备
 
@@ -135,9 +135,9 @@ WSL 目标机先安装官方 frpc，同一隧道不能同时在两台机器使�
 
 所有公开应用与门户共享 Origin。只接入可信代码，并确保页面资源、重定向和 Cookie 能在所选子路径下工作。应用 ID 用 2–48 位小写字母、数字和连字符，首字符必须为字母。公开路径不能重复或相互嵌套。
 
-### 直接部署 npm start 项目
+### 直接部署 Node.js（npm）项目
 
-源码根目录提供 `package.json` 和 `scripts.start`，或者使用 npm 默认的根目录 `server.js`。在已安装 PageHub 的主机上，用仓库内的[最小示例](apps/examples/npm-start)试运行。
+源码根目录提供 `package.json`。默认使用 `start` 脚本或根目录 `server.js`。可以在管理页选择脚本，也可以给 `add-node` 或 `pack-node` 添加 `--script serve` 等参数。在已安装 PageHub 的主机上，用仓库内的[最小示例](apps/examples/npm-start)试运行。
 
 ```bash
 sudo pagehub add-node node-demo apps/examples/npm-start --port 3000 --health /health --dry-run
@@ -147,7 +147,7 @@ curl -fsS http://127.0.0.1:8080/node-demo/health
 
 换成自己的项目时，将 `node-demo` 和源码目录替换为实际值。`--name` 指定显示名称，`--path` 默认 `/<id>/`，`--health` 默认 `/`，填写去掉公开前缀后的路径。应用需要读取 `PORT`（默认 3000），监听 `0.0.0.0`，容器还会收到 `HOST` 和 `BASE_PATH`。
 
-PageHub 会打包源码并生成受限 Compose 配置。审核后在 Node.js 22 容器中安装依赖，有 npm 锁文件时用 `npm ci`，否则用 `npm install`，运行时执行 `npm start`。默认公开、常驻、无持久卷。打包排除隐藏文件、`node_modules` 和常见密钥，仍需检查源码里的敏感信息。需要数据卷、特殊构建步骤或其他 Node 版本时使用自定义 Compose 包。
+PageHub 会打包源码并生成受限 Compose 配置。审核后在 Node.js 22 容器中安装依赖，有 npm 锁文件时用 `npm ci`，否则用 `npm install`，运行时执行 `npm start` 或 `npm run <脚本名>`。默认公开、常驻、无持久卷。打包排除隐藏文件、`node_modules` 和常见密钥，仍需检查源码里的敏感信息。需要数据卷、特殊构建步骤或其他 Node 版本时使用自定义 Compose 包。
 
 只打包时运行 `sudo pagehub pack-node node-demo /srv/src/node-demo /root/node-demo.zip --health /health`。输出必须在源码目录外且不能覆盖已有文件。后续版本用同样参数生成新包，按下面的应用包更新流程部署。
 

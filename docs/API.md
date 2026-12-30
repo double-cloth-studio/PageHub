@@ -25,7 +25,7 @@
 
 | 方法和路径 | 行为 |
 | --- | --- |
-| `GET /admin/api/apps` | 全部登记应用的管理目录，含私有和停用项。托管项附带 `managed`、`driver` 及可用的 `commit`、`image`。新导入并识别为 npm start 的 Compose 包在管理目录标记 `driver=node`，不改变权限、类型及旧登记指纹。目录不返回挂载路径和运行配置 |
+| `GET /admin/api/apps` | 全部登记应用的管理目录，含私有和停用项。托管项附带 `managed`、`driver` 及可用的 `commit`、`image`。新导入并识别为 Node.js（npm） 的 Compose 包在管理目录标记 `driver=node`，不改变权限、类型及旧登记指纹。目录不返回挂载路径和运行配置 |
 | `GET /admin/api/apps/{id}/status` | 探测超时为 20 秒，结果可含管理诊断 `message` |
 | `GET /admin/api/apps/{id}/plan` | 返回含 `config`、`changes`、`adopt` 和 `sha256` 的更新计划。核对目标、路径和提交后使用最外层摘要。平台目标为 `self` |
 | `POST /admin/api/apps/{id}/{action}` | 按权限提交动作，返回 202 和 `queued` 任务快照 |
@@ -81,7 +81,7 @@ Runner 只在受限 Unix Socket 上提供 `GET /status/{id}`、`GET /managed/pla
 `change` 必填 `id`、`mode`（create、replace 或 remove）和 `type`。旧登记的 ID、驱动和工程身份不能通过替换变更。管理端密码仅由 Manager 二次验证，不随任务或归档传给 Runner。Runner 在执行前重新生成计划并核对源内容、旧指纹、托管配置和预检结果，受控操作继续使用原有的应用锁、路由锁、恢复和审计流程。
 
 - `static`、`image`、`compose`、`external`、`external-compose` 可提供 `archive` 暂存凭据。归档根目录包含 [app.yaml](APP_SPEC.md)，目标 ID 和类型必须与清单一致。暂存仅在当前 Runner 有效，最多 8 个，20 分钟后过期，成功后立即清理。
-- `node` 使用源码归档，加上 `name`、`path`、`port`、`health`，按 pack-node 生成公开的 Compose 包。更新自有容器时，先在服务器的 `state/maintenance/<id>.json` 准备符合 CLI 要求的有效维护收据，备份目录不得由网页指定。
+- `node` 使用源码归档，加上 `name`、`path`、`port`、`health` 和 `script`（默认 `start`）。上传时加 `?node=1` 可获取归档中可选的 `scripts` 名称列表。按 pack-node 生成公开的 Compose 包。更新自有容器时，先在服务器的 `state/maintenance/<id>.json` 准备符合 CLI 要求的有效维护收据，备份目录不得由网页指定。
 - `external` 和 `image` 还可直接提供 `name`、`description`、`path`、`health`、`startup`、`visibility`、`routeMode`，分别填写 `upstream` 或固定摘要的 `image` 和 `port`。需要自定义生命周期、备份等清单字段时请使用完整应用包。
 - `managed-static` 和 `managed-compose` 使用已审核的 Git 预设，填写 `name`、`description`、`path`、`startup` 和可选 `branch`。首次部署仍需完成平台初始化和日记密码卷准备。已有工程的接管仍需由 CLI 审核。托管移除走原有的 uninstall 确认流程。
 - 非托管 remove 只需三个必填字段。移除应用路由和登记，保留数据卷和外部部署。门户展示仍须通过准入审核。
