@@ -10,7 +10,7 @@ defineProps<{ apps: AppEntry[]; busy: Record<string, boolean>; batching: boolean
 const selected = defineModel<Set<string>>("selected", { required: true });
 const emit = defineEmits<{
   action: [app: AppEntry, action: Action];
-  edit: [app: AppEntry, mode: "replace" | "remove"];
+  edit: [app: AppEntry, mode: "replace" | "remove", refresh?: boolean];
   maintenance: [app: AppEntry, action: MaintenanceAction];
 }>();
 const id = useId();
@@ -121,7 +121,12 @@ onBeforeUnmount(() => {
           </div>
           <div class="app-path">
             <p>{{ applicationTypes[appType(app)] }}</p>
-            <span class="muted">{{ app.kind.startsWith("external") ? "外部管理" : app.startup === "always" ? "常驻运行" : "按需启动" }}</span>
+            <button v-if="app.github || app.managed" class="source-update" :disabled="batching || busy[app.id]"
+              :aria-label="'从 GitHub 更新 ' + app.name" :title="(app.github?.repository || app.name) + ' · 检查更新'"
+              @click="app.managed ? emit('maintenance', app, 'update') : emit('edit', app, 'replace', true)">
+              <Icon name="github" :size="14" />一键更新
+            </button>
+            <span v-else class="muted">{{ app.kind.startsWith("external") ? "外部管理" : app.startup === "always" ? "常驻运行" : "按需启动" }}</span>
           </div>
           <code class="app-route" :title="app.path">{{ app.path }}</code>
           <AppStatus :state="app.state" />
@@ -158,6 +163,7 @@ onBeforeUnmount(() => {
                 <header>
                   <strong>{{ app.name }}</strong>
                   <code>{{ app.id }}</code>
+                  <code v-if="app.github" :title="app.github.revision">{{ app.github.repository }} · {{ app.github.revision.replace('sha256:', '').slice(0,10) }}</code>
                   <code v-if="app.commit" :title="app.commit">版本 {{ app.commit.slice(0, 10) }}</code>
                 </header>
                 <a class="text-button" :href="app.publicUrl || app.path" target="_blank" rel="noopener"

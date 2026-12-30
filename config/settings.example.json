@@ -33,6 +33,21 @@
       "startup": "always",
       "staticDir": "dist",
       "fallback": "index.html"
+    },
+    {
+      "id": "guides",
+      "type": "static",
+      "name": "项目指南",
+      "description": "从仓库的发布目录更新",
+      "path": "/guides/",
+      "visibility": "public",
+      "startup": "always",
+      "github": {
+        "kind": "git",
+        "repository": "example/guides",
+        "ref": "main",
+        "directory": "dist"
+      }
     }
   ]
 }

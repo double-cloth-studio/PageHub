@@ -22,6 +22,16 @@ test("配置文件使用字段白名单，兼容全局、局部和八类应用�
   const read = data => parseSettings(JSON.stringify(data));
   const example = parseSettings(await readFile(new URL("../../config/settings.example.json",import.meta.url),"utf8"));
   assert.equal(example.applications[0].staticDir,"dist");
+  const guide = example.applications[1];
+  assert.equal(guide.github.directory, "dist");
+  const remote = catalogTemplate({ ...guide, kind: "static", template: {}, github: {
+    ...guide.github, revision: "f".repeat(40), sha256: "a".repeat(64),
+  }});
+  assert.deepEqual(remote.github, guide.github);
+  assert.deepEqual(read({ ...emptyFile(), applications: [remote] }).applications[0].github, guide.github);
+  for (const change of [{repository:"https://a:token@github.com/o/p"}, {token:"invalid"}, {directory:"../static"},
+    {revision:"already-approved"}, {kind:"release"}, {kind:"ghcr",ref:"latest"}])
+    assert.throws(() => read({ ...emptyFile(), applications: [{...guide, github: {...guide.github,...change}}] }));
   const snapshot = read(all);
   assert.equal(mergeSettings(current,apps,snapshot,["profile","projects"],true).changed,false);
   const partial = read({...emptyFile(), projects:[projects[2],projects[0]]});

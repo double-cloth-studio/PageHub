@@ -2,7 +2,7 @@ import type { AppEntry } from "../../models/app";
 import type { DisplayProject, Presentation } from "../../models/presentation";
 import { imagePrefix } from "../../models/presentation";
 import { appType, applicationTypes, operations } from "./applications";
-import { initialForm, type Form } from "./registration-form";
+import { githubProblem, initialForm, sourceSpec, type Form } from "./registration-form";
 import { draftKey } from "./project-order";
 
 export type Scope = "profile" | "projects" | "social" | "applications";
@@ -14,7 +14,7 @@ export const scopes: { key: Scope; label: string; icon: string }[] = [
 ];
 const basic = ["type","id","name","path","description","visibility","startup"] as const;
 const options = ["port","routeMode","health","image","staticDir","fallback","version","webService",
-  "composeFile","project","branch","actions","script","upstream"] as const;
+  "composeFile","project","branch","actions","script","upstream","github"] as const;
 export type Template = Pick<Form, typeof basic[number]> & Partial<Pick<Form, typeof options[number]>>;
 export interface SettingsFile {
   format: "pagehub-settings";
@@ -32,13 +32,14 @@ export const emptyFile = (): SettingsFile => ({ format: "pagehub-settings", vers
 export function templateOf(f: Form, fromDraft = false): Template {
   const { type, id, name, description, visibility, startup } = f;
   const t: Template = { type, id, name, path: f.path || "/" + id + "/", description, visibility, startup };
+  if (f.input === "github") t.github = sourceSpec(f.github);
   if (type === "node") t.script = f.script;
   if (type === "external-compose") t.actions = [...f.actions];
   if (!fromDraft) return t;
   if (type.startsWith("managed-")) t.branch = f.branch;
   else {
     if (type !== "node" && f.version) t.version = f.version;
-    if (type === "static") Object.assign(t, { staticDir: f.staticDir, fallback: f.fallback });
+    if (type === "static") Object.assign(t, { staticDir: t.github ? undefined : f.staticDir, fallback: f.fallback });
     else {
       t.health = f.health;
       if (type !== "node") t.routeMode = f.routeMode;
@@ -46,7 +47,7 @@ export function templateOf(f: Form, fromDraft = false): Template {
         if (f.upstream && /^https?:\/\/[\w.\-\[\]:]+$/.test(f.upstream)) t.upstream = f.upstream;
         if (type === "external-compose" && f.project) t.project = f.project;
       } else t.port = f.port;
-      if (type === "image") t.image = f.image.trim();
+      if (type === "image" && !t.github) t.image = f.image.trim();
       if (type === "compose") t.webService = f.webService;
       if (type.endsWith("compose") && f.composeFile) t.composeFile = f.composeFile;
     }
@@ -82,8 +83,16 @@ function validateTemplate(t: Template) {
   check(typeof t.type === "string" && Object.hasOwn(applicationTypes,t.type), "未知应用类型");
   check(typeof t.path === "string" && /^\/(?:[\w-]+\/)+$/.test(t.path) && !/^\/(?:admin|_pagehub|healthz)\//.test(t.path), "无效的应用路径");
   check(["private","public"].includes(t.visibility) && ["always","manual"].includes(t.startup));
-  for (const key of options) if (key !== "actions" && t[key] !== undefined) string(t[key], 512);
+  for (const key of options) if (key !== "actions" && key !== "github" && t[key] !== undefined) string(t[key], 512);
   if (t.routeMode) check(["strip_prefix","preserve_prefix"].includes(t.routeMode));
+  if (t.github !== undefined) {
+    const g = t.github;
+    fields(g, ["kind","repository","ref","asset","package","directory"]);
+    for (const value of [g.ref, g.asset, g.directory]) if (value !== undefined) string(value,250);
+    check(g.package === undefined || typeof g.package === "boolean");
+    check(!t.image && !t.staticDir, "GitHub 来源请使用来源中的标签和目录");
+    check(!githubProblem(g, t.type), "请核对 GitHub 公开来源、标签和目录");
+  }
   if (t.image) check(/^(?:[a-zA-Z0-9][a-zA-Z0-9./:_-]*@)?sha256:[a-f0-9]{64}$/.test(t.image), "请检查镜像摘要");
   if (t.upstream) check(/^https?:\/\/[\w.\-\[\]:]+$/.test(t.upstream), "上游地址不能包含凭据或路径");
   if (t.actions !== undefined) check(Array.isArray(t.actions) && t.actions.length <= 3 && t.actions.every(a => operations.includes(a)));

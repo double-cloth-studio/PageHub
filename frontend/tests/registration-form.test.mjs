@@ -77,3 +77,31 @@ test("分类型验证镜像、外部工程和 Git 来源，默认不授予容器
     assert.equal(validateForm(draft, true, false)[0], "path");
   }
 });
+
+test("GitHub 来源使用冻结的暂存项，输入地址和凭据不会写入登记请求", async () => {
+  const { normalizeGitHub, githubProblem, sourceSpec } = await loadModule("../src/features/admin/registration-form.ts");
+  for (const type of ["static","node","compose","image"]) {
+    const github = type === "image" ? {kind:"ghcr",repository:"ghcr.io/team/image:stable"} :
+      {kind:"git",repository:"https://github.com/org/demo.git",directory:"web"};
+    normalizeGitHub(github);
+    assert.equal(githubProblem(github,type),undefined);
+    assert.equal(github.repository,type === "image" ? "team/image" : "org/demo");
+    if (type==="image") assert.equal(github.ref,"stable");
+    const draft = {...form(type),input:"github",github,script:"serve",upload:undefined};
+    assert.equal(validateForm(draft,true,false)[0],"github");
+    draft.upload = {...file,github:{...github,revision:"v1",sha256:file.sha256}};
+    assert.equal(validateForm(draft,true,false),undefined);
+    const result = registrationData(draft,"create",false);
+    assert.equal(result.archive,file.token);
+    assert.equal(result.github,undefined);
+    assert.equal(result.image,undefined);
+    assert.equal(result.staticDir,undefined);
+    assert.deepEqual(sourceSpec(draft.upload.github),github);
+  }
+  for (const value of ["org/repo?secret","https://user:password@host/x","../dir","repo"])
+    assert.ok(githubProblem({kind:"git",repository:value},"static"));
+  assert.ok(githubProblem({kind:"release",repository:"org/repo",asset:"*v*.zip"},"static"));
+  assert.equal(githubProblem({kind:"release",repository:"org/repo",asset:"web-*.zip"},"static"),undefined);
+  assert.ok(githubProblem({kind:"git",repository:"org/repo",directory:"../a"},"node"));
+  assert.ok(githubProblem({kind:"ghcr",repository:"org/repo",ref:"stable"},"external"));
+});

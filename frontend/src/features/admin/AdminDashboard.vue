@@ -79,7 +79,7 @@ function filterAudit(params: string) {
 }
 const showAudit = computed(() => section.value === "任务与审计");
 const maintenance = ref<{ app: AppEntry; action: MaintenanceAction; plan?: DeploymentPlan }>();
-const registration = ref<{ mode: RegistrationMode; app?: AppEntry; template?: Template }>();
+const registration = ref<{ mode: RegistrationMode; refresh?: boolean; app?: AppEntry; template?: Template }>();
 function registered(plan: Pick<AppEntry, "name" | "id">, job: Job) {
   registration.value = undefined;
   if (job.terminal) terminal.value = job;
@@ -366,7 +366,7 @@ onBeforeUnmount(() => {
             v-if="section === '应用管理'"
             :apps="apps" :busy="busy" :loading="loading" :failed="!!catalogError" :batching="batching"
             @action="action" @maintenance="beginMaintenance" @batch="batch"
-            @edit="(app, mode) => registration = { app, mode }"
+            @edit="(app, mode, refresh) => registration = { app, mode, refresh }"
           />
           <ProjectManager
             v-if="visitedEditor"
@@ -404,7 +404,7 @@ onBeforeUnmount(() => {
     <ConfirmDialog ref="confirmation" />
     <DeploymentTerminal v-if="terminal" :job="terminal" :token="token" @expired="emit('expired')"
       @close="terminal = undefined; if (showAudit) refreshAudit()" />
-    <RegistrationPanel v-if="registration" :apps="apps" :mode="registration.mode" :app="registration.app" :preset="registration.template"
+    <RegistrationPanel v-if="registration" :apps="apps" :mode="registration.mode" :app="registration.app" :preset="registration.template" :refresh="registration.refresh"
       :token="token" @close="registration = undefined" @expired="emit('expired')" @submitted="registered" />
     <MaintenancePanel
       v-if="maintenance"

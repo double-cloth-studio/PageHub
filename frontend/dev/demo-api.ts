@@ -1,7 +1,8 @@
 import { appType, applicationTypes } from "../src/features/admin/applications";
 import { registrationAction, type Registration } from "../src/features/admin/registration";
 import { draftKey } from "../src/features/admin/project-order";
-import type { AppEntry, Job, MaintenanceAction } from "../src/models/app";
+import { githubProblem, sourceSpec } from "../src/features/admin/registration-form";
+import type { AppEntry, GitHubSource, GitHubVersion, Job, MaintenanceAction } from "../src/models/app";
 import {
   defaultPresentation,
   imagePrefix,
@@ -69,6 +70,8 @@ export function createDemoApi({
     },
     {
       id: "gallery",
+      github: { kind: "git", repository: "example/gallery", ref: "main", directory: "dist",
+        revision: "2ba8d1c876e069482c6c88bb48d2d015ff29ac4a", sha256: "a".repeat(64) },
       name: "影像档案",
       description: "日常片段的私人收藏",
       path: "/gallery/",
@@ -169,6 +172,7 @@ export function createDemoApi({
     for (const app of apps) app.publicUrl = "?project=" + encodeURIComponent(app.id);
   }
   let settings = structuredClone(defaultPresentation);
+  const remoteFiles = new Map<string, GitHubVersion>();
   const uploads = new Map<string, ImageUpload>();
   const images = new Set([
     settings.profile.avatarPath,
@@ -292,7 +296,24 @@ export function createDemoApi({
     if (url === "/admin/api/session/logout" && method === "POST")
       return Response.json({ ok: true });
 
-    if (method === "POST" && url === "/admin/api/archives/discard") return Response.json({ ok: true });
+    if (method === "POST" && url === "/admin/api/archives/discard") {
+      remoteFiles.delete(String(payload.token));
+      return Response.json({ ok: true });
+    }
+    if (method === "POST" && url === "/admin/api/github/resolve") {
+      const g = payload.source as GitHubSource;
+      const type = payload.type as Registration["type"];
+      if (!g || githubProblem(g,type)) return failure(400,"请核对 GitHub 来源");
+      const token = crypto.randomUUID();
+      const sha256 = "ba25fdd127ae59c10cd1144fd05183e3064037191bfa0ceadcb19dc8ba9023e7";
+      const revision = g.kind === "release" ? g.ref || "v1.2.0" : g.kind === "git" ? sha256.slice(0,40) : "sha256:" + sha256;
+      const github = { ...sourceSpec(g), revision, sha256, filename: g.asset?.replace("*", revision) };
+      remoteFiles.set(token,github);
+      return Response.json({ token, github, sha256, bytes: 125440,
+        ...(g.package && { kind: type, id: g.repository.split("/").pop()!.toLowerCase() }),
+        ...(type === "node" && { scripts: ["dev","start","start:prod"] }),
+        ...(g.kind === "ghcr" && { image: "ghcr.io/" + g.repository + "@" + revision }) });
+    }
     if (method === "POST" && ["/admin/api/registrations/preview", "/admin/api/registrations/apply"].includes(url)) {
       const c = payload.change as Registration;
       if (!c || !/^[a-z][a-z0-9-]{1,47}$/.test(c.id) || ["self", "pagehub"].includes(c.id)
@@ -302,6 +323,14 @@ export function createDemoApi({
       if (Array.from(jobs.values()).some(job => job.terminal && job.state === "running" && job.app_id === c.id))
         return failure(409, "该应用有未完成任务");
       const remove = c.mode === "remove";
+      const github = c.archive ? remoteFiles.get(c.archive) : undefined;
+      if (c.refresh) {
+        if (!github || !current?.github || JSON.stringify(sourceSpec(github)) !== JSON.stringify(sourceSpec(current.github)))
+          return failure(409, "来源已变更或已过期，请重新获取");
+        if (github.sha256 === current.github.sha256) return failure(409, "该版本已经登记，无需重复提交");
+        Object.assign(c, { name: current.name, path: current.path, startup: current.startup,
+          visibility: privateApps.has(current.id) ? "private" : "public", script: current.npmScript });
+      }
       if ((c.mode === "create") === !!current) return failure(409, current ? "此应用 ID 已登记" : "应用不存在");
       if (current && (appType(current) !== c.type || (remove && current.managed)))
         return failure(409, "不能改变应用类型，托管项目请使用卸载");
@@ -326,16 +355,17 @@ export function createDemoApi({
       if (payload.initialInput !== undefined || payload.diaryPassword !== undefined)
         return failure(400, "请在启动后通过部署终端回答");
       if (url.endsWith("/preview"))
-        return Response.json({ id: c.id, name, path, actions, startup, visibility, sha256, version: c.version || "示例版本",
+        return Response.json({ id: c.id, name, path, actions, startup, visibility, sha256, github, version: c.version || "示例版本",
           reviewFields, configSha256: reviewFields.length ? sha256 : undefined });
       if (JSON.stringify(payload.reviewed ?? []) !== JSON.stringify(reviewFields))
         return failure(409, "请逐项确认既有工程权限");
       if (payload.confirm_id !== c.id || !payload.password || payload.approved_plan_sha256 !== sha256)
         return failure(409, "请重新核对应用 ID、密码和计划");
+      if (c.archive) remoteFiles.delete(c.archive);
       if (remove) unregister(current!);
       else {
         const next: AppEntry = {
-          ...current, id: c.id, name, path, kind, managed, actions, startup,
+          ...current, id: c.id, name, path, kind, managed, actions, startup, github,
           description: c.description, offlineReady: visibility === "public",
           template: {
             version:c.version, port:c.port ? String(c.port) : undefined, health:c.health,
@@ -448,12 +478,12 @@ export function createDemoApi({
       });
     if (get && ["/admin/api/apps", "/_pagehub/api/apps", "/_pagehub/catalog.json"].includes(url)) {
       return Response.json(
-        apps.filter((a) => admin || !privateApps.has(a.id)).map(({ managed, commit, driver, image, npmScript, template, actions, ...app }) => ({
+        apps.filter((a) => admin || !privateApps.has(a.id)).map(({ managed, commit, driver, image, npmScript, template, github, actions, ...app }) => ({
           ...app,
           state: "unknown",
           displayReady: !privateApps.has(app.id),
           actions: admin && managed ? ["start", "stop", "restart"] : actions,
-          ...(admin ? { managed, commit, driver, image, npmScript, template, visibility: privateApps.has(app.id) ? "private" : "public" } : {}),
+          ...(admin ? { managed, commit, driver, image, npmScript, template, github, visibility: privateApps.has(app.id) ? "private" : "public" } : {}),
         })),
       );
     }

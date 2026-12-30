@@ -110,6 +110,15 @@ dialog.registration {
 .registration .sample button { flex: none; color: var(--fg); margin-left: -10px; }
 .registration .sample span { font-size: 12px; }
 .registration.reviewing .registration-scroll { flex: 1 1 auto; overflow-wrap: anywhere; }
+.registration .check-source {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  align-items: center;
+  gap: 16px;
+  padding-block: 8px;
+}
+.check-source code { font-size: 13px; color: var(--muted); }
+.check-source p { grid-column: 1/-1; border-top: 1px solid var(--line); padding-top: 16px; font-size: 14px; }
 .registration-summary { gap: 16px; margin-bottom: 20px; }
 .registration-summary h3 { font-size: 18px; }
 .registration-summary span { font-size: 13px; color: var(--muted); }

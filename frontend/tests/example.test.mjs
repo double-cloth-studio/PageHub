@@ -22,12 +22,21 @@ test("静态示例在标签页内完成管理、展示和弹幕操作，刷新�
   for (const app of apps) {
     assert.equal(app.publicUrl, "?project=" + app.id);
     assert.ok(!app.iconPath, app.id + " 应使用统一的像素图标");
-    for (const key of ["managed", "commit", "driver", "image", "npmScript", "visibility"]) assert.ok(!(key in app));
+    for (const key of ["managed", "commit", "driver", "image", "npmScript", "visibility", "github"]) assert.ok(!(key in app));
   }
   await assert.rejects(request("/admin/api/apps"), { status: 401 });
   const { csrf } = await request("/admin/api/session", "", "POST", signal, { password: "example" });
   const auth = "session:" + csrf;
   const { entries } = await loadCatalog(auth, signal);
+  const gallery = entries.find(a => a.id === "gallery");
+  assert.equal(gallery.github.repository, "example/gallery");
+  const source = {kind:"git",repository:"example/gallery",ref:"main",directory:"dist"};
+  const resolved = await request("/admin/api/github/resolve",auth,"POST",signal,{type:"static",source});
+  const changeGit = { id:"gallery", type:"static", mode:"replace", refresh:true, archive:resolved.token };
+  const previewGit = await request("/admin/api/registrations/preview",auth,"POST",signal,{change:changeGit});
+  assert.notEqual(previewGit.github.revision, gallery.github.revision);
+  await request("/admin/api/archives/discard",auth,"POST",signal,{token:resolved.token});
+  await assert.rejects(request("/admin/api/registrations/preview",auth,"POST",signal,{change:changeGit}),{status:409});
   const diary = entries.find((app) => app.id === "travel-diary");
   assert.equal(diary.driver, "managed-compose");
   const plan = await request("/admin/api/apps/travel-diary/plan", auth);

@@ -31,7 +31,21 @@ export interface DeploymentPlan {
     path: string;
   }[];
 }
+export interface GitHubSource {
+  kind: "git" | "release" | "ghcr";
+  repository: string;
+  ref?: string;
+  directory?: string;
+  asset?: string;
+  package?: boolean;
+}
+export interface GitHubVersion extends GitHubSource {
+  revision: string;
+  sha256: string;
+  filename?: string;
+}
 export interface AppEntry {
+  github?: GitHubVersion;
   id: string;
   name: string;
   description?: string;
@@ -47,7 +61,7 @@ export interface AppEntry {
   iconPath?: string;
   visibility?: "public" | "private";
   npmScript?: string;
-  template?: Partial<Record<"branch" | "version" | "port" | "health" | "webService" | "image" | "fallback", string>> & {
+  template?: Partial<Record<"branch" | "version" | "port" | "health" | "webService" | "composeFile" | "image" | "fallback", string>> & {
     routeMode?: "strip_prefix" | "preserve_prefix";
   };
   managed?: boolean;

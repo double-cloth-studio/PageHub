@@ -224,6 +224,24 @@
             "type": "string",
             "maxLength": 512
           },
+          "github": {
+            "type": "object",
+            "description": "仅保存可重新获取的公开来源，版本与摘要由目标 Runner 重新解析。",
+            "additionalProperties": false,
+            "required": ["kind", "repository"],
+            "properties": {
+              "kind": { "enum": ["git", "release", "ghcr"] },
+              "repository": { "type": "string", "maxLength": 220, "pattern": "^[a-zA-Z0-9][a-zA-Z0-9-]{0,38}/[a-zA-Z0-9._/-]+$" },
+              "ref": { "type": "string", "maxLength": 199, "pattern": "^[a-zA-Z0-9_][a-zA-Z0-9_./+-]*$" },
+              "directory": { "type": "string", "maxLength": 250, "pattern": "^[a-zA-Z0-9_.-][a-zA-Z0-9_./-]*$" },
+              "asset": { "type": "string", "maxLength": 200, "pattern": "^[a-zA-Z0-9_.*+-]+$" },
+              "package": { "type": "boolean" }
+            },
+            "allOf": [
+              { "if": { "properties": { "kind": { "const": "release" } } }, "then": { "required": ["asset"] } },
+              { "if": { "properties": { "kind": { "const": "ghcr" } } }, "then": { "required": ["ref"] } }
+            ]
+          },
           "script": {
             "type": "string",
             "maxLength": 512

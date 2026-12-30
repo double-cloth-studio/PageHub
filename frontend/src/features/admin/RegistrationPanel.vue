@@ -8,23 +8,32 @@ import SelectMenu from "../../ui/SelectMenu.vue";
 import ToastStack from "../../ui/ToastStack.vue";
 import { applicationTypes, appType, icons, typeOptions, type ApplicationType } from "./applications";
 import { checkLabels, registrationAction, typeGroups, type Approval, type Preview, type Registration, type RegistrationMode } from "./registration";
-import { initialForm, registrationData, route, uploadKind, validateForm, type Form, type InputMode, type Problem, type Upload } from "./registration-form";
+import { initialForm, sourceSpec, normalizeGitHub, githubProblem, isPackage, registrationData, route, uploadKind, validateForm, type Form, type InputMode, type Problem, type Upload } from "./registration-form";
 import { downloadSettings, emptyFile, maxTransferBytes, parseSettings, templateOf, type Template } from "./settings-file";
 import ConfirmDialog from "../../ui/ConfirmDialog.vue";
+import GitHubReview from "./GitHubReview.vue";
 import RegistrationFields from "./RegistrationFields.vue";
 import "./registration.css";
 
-const props = defineProps<{ mode: RegistrationMode; app?: AppEntry; preset?: Template; token: string; apps: AppEntry[] }>();
+const props = defineProps<{ mode: RegistrationMode; refresh?: boolean; app?: AppEntry; preset?: Template; token: string; apps: AppEntry[] }>();
 const emit = defineEmits<{ close: []; expired: []; submitted: [plan: Preview, job: Job] }>();
 const demo = isExample || import.meta.env.MODE === "ui";
 const remove = props.mode === "remove";
 const create = props.mode === "create";
-const title = create ? "新增应用" : remove ? "移除应用" : "编辑应用";
+const refresh = !!props.refresh && !!props.app?.github && props.mode === "replace";
+const refreshError = ref("");
+const title = refresh ? "从 GitHub 更新" : create ? "新增应用" : remove ? "移除应用" : "编辑应用";
 const area = ref<HTMLElement>();
 const feedback = ref<InstanceType<typeof ToastStack>>();
 const picker = ref<HTMLInputElement>();
 const confirm = ref<InstanceType<typeof ConfirmDialog>>();
-const f = ref<Form>({ ...initialForm(props.app ? appType(props.app) : props.preset?.type || "static", props.app), ...props.preset });
+function makeForm(preset?: Template): Form {
+  const form = initialForm(props.app ? appType(props.app) : preset?.type || "static", props.app);
+  if (preset) Object.assign(form, preset, { input: preset.github ? "github" : "form",
+    github: preset.github ? sourceSpec(preset.github) : form.github });
+  return form;
+}
+const f = ref<Form>(makeForm(props.preset));
 const drafts = new Map<ApplicationType, Form>();
 const type = computed({ get: () => f.value.type, set: choose });
 const controller = new AbortController();
@@ -34,14 +43,15 @@ const problem = ref<Problem>();
 const approval = reactive({ id: "", password: "", fields: [] as string[] });
 const plan = ref<Preview>();
 const change = ref<Registration>();
-const review = computed(() => !!plan.value || remove);
+const review = computed(() => !!plan.value || remove || refresh);
 const disabled = computed(() => !!pending.value || (!!plan.value && (
   approval.id !== plan.value.id || (!isExample && !approval.password) ||
   plan.value.reviewFields?.some(field => !approval.fields.includes(field)))));
 const submitLabel = computed(() => {
   if (pending.value) return pending.value;
   if (!review.value) return "预览变更";
-  if (!plan.value) return "重新预览";
+  if (!plan.value) return refresh ? "重新检查" : "重新预览";
+  if (refresh) return "确认更新";
   return remove ? "确认移除" : create ? "确认新增" : "确认修改";
 });
 const displayPath = computed(() => plan.value?.path || (f.value.input !== "package" && route(f.value)));
@@ -67,7 +77,7 @@ async function loadTemplate(file: File) {
     if (type.value !== item.type) drafts.set(type.value, f.value);
     discard(type.value === item.type ? f.value.upload : drafts.get(item.type)?.upload);
     drafts.delete(item.type);
-    f.value = { ...initialForm(item.type, props.app), ...item };
+    f.value = makeForm(item);
     focusArea();
     feedback.value?.show("已载入模板，请核对内容并补齐安装文件");
   } catch (cause) { fail(cause); }
@@ -94,7 +104,7 @@ function resetSecrets() {
   approval.password = "";
 }
 function back() {
-  if (!plan.value || remove) return close();
+  if (!plan.value || remove || refresh) return close();
   plan.value = undefined;
   approval.id = "";
   approval.fields = [];
@@ -120,15 +130,15 @@ function fail(cause: unknown) {
   warn(cause instanceof Error ? cause.message : "请求失败，请稍后重试");
 }
 function discard(upload?: Upload) {
-  if (!upload?.token || demo) return;
+  if (!upload?.token) return;
   // 已交给任务的文件由 Runner 清理，其他暂存凭据随弹窗释放，离线时仍有过期保护。
   void request("/admin/api/archives/discard", props.token, "POST", undefined, { token: upload.token }).catch(() => {});
 }
 function clear() {
   discard(f.value.upload);
   f.value.upload = undefined;
-  if (f.value.input === "package" && create) f.value.id = "";
-  if (type.value === "node") f.value.script = "";
+  if (isPackage(f.value) && create) f.value.id = "";
+  if (type.value === "node" && f.value.input !== "github") f.value.script = "";
 }
 function source(mode: InputMode) {
   if (pending.value || f.value.input === mode) return;
@@ -138,6 +148,53 @@ function source(mode: InputMode) {
   focusArea();
 }
 
+async function readGitHub() {
+  if (pending.value) return false;
+  const data = f.value;
+  normalizeGitHub(data.github);
+  const source = sourceSpec(data.github);
+  const message = githubProblem(source, data.type);
+  if (message) {
+    if (refresh) refreshError.value = message;
+    else invalid(["github", message]);
+    return false;
+  }
+  const script = data.script;
+  problem.value = undefined;
+  feedback.value?.dismiss("form");
+  refreshError.value = "";
+  pending.value = "正在读取 GitHub…";
+  try {
+    const receipt = await request<Upload>("/admin/api/github/resolve", props.token, "POST", signal, { type: data.type, source });
+    const g = receipt.github;
+    if (!receipt.token || !g?.revision || !g.sha256 ||
+        (source.package && (!receipt.id || receipt.kind !== data.type || (!create && receipt.id !== data.id))) ||
+        (data.type === "node" && !receipt.scripts?.length)) {
+      discard(receipt);
+      throw new Error("读取的来源与当前应用不匹配，请核对仓库、应用 ID 和类型");
+    }
+    const filename = g.filename || (g.kind === "ghcr" ? "ghcr.io/" : "github.com/") + g.repository;
+    data.upload = { ...receipt, filename };
+    if (create) {
+      const short = g.repository.split("/").pop()!;
+      if (source.package) data.id = receipt.id!;
+      else if (!data.id) data.id = short.toLowerCase().replace(/[^a-z0-9-]+/g,"-").slice(0,48);
+      if (!data.name) data.name = short;
+    }
+    if (data.type === "node" && !refresh) {
+      const scripts = receipt.scripts!;
+      data.script = scripts.includes(script) ? script : scripts.includes("start") ? "start" : scripts.length === 1 ? scripts[0]! : "";
+    }
+    if (/\.ya?ml$/i.test(filename)) data.composeFile = "compose.yaml";
+    return true;
+  } catch (cause) {
+    if (refresh && !sessionExpired(cause)) refreshError.value = cause instanceof Error ? cause.message : "暂时无法连接 GitHub";
+    else fail(cause);
+    return false;
+  } finally {
+    pending.value = "";
+  }
+}
 async function upload(file: File) {
   if (pending.value) return;
   const data = f.value;
@@ -188,6 +245,14 @@ async function upload(file: File) {
 }
 function sample() {
   const data = f.value;
+  if (data.input === "github") {
+    clear();
+    const spec = data.github;
+    spec.repository = "example/" + data.type + "-site";
+    if (spec.kind === "release") spec.asset = "web-*.zip";
+    void readGitHub();
+    return;
+  }
   const stem = "sample-" + data.type;
   let id = stem, index = 2;
   while (props.apps.some(app => app.id === id || app.path === "/" + id + "/")) id = stem + "-" + index++;
@@ -214,7 +279,7 @@ function check(): Problem | undefined {
   if (issue) return issue;
   if (create && props.apps.some(app => app.id === f.value.id)) return ["id", "此应用 ID 已登记，请更换 ID"];
   const path = route(f.value);
-  if (f.value.input !== "package" && props.apps.some(app => app.id !== props.app?.id &&
+  if (!isPackage(f.value) && props.apps.some(app => app.id !== props.app?.id &&
     (path.startsWith(app.path) || app.path.startsWith(path)))) return ["path", "访问路径与已登记应用重叠，请更换路径"];
 }
 let submitted = false;
@@ -223,13 +288,18 @@ async function submit() {
   feedback.value?.dismiss("form");
   try {
     if (!plan.value || !change.value) {
-      if (!remove) {
+      if (refresh) {
+        if (f.value.upload) clear();
+        if (!await readGitHub() || signal.aborted) return;
+      } else if (!remove) {
+        if (f.value.input === "github" && !f.value.upload && !await readGitHub()) return;
         const issue = check();
         if (issue) return invalid(issue);
         if (f.value.input === "editor" && !await upload(new File([f.value.yaml], "compose.yaml"))) return;
       }
       pending.value = "正在预检…";
       change.value = registrationData(f.value, props.mode, demo);
+      if (refresh) change.value.refresh = true;
       plan.value = await request<Preview>("/admin/api/registrations/preview",
         props.token, "POST", signal, { change: change.value });
       focusArea();
@@ -245,7 +315,11 @@ async function submit() {
       if (!signal.aborted) emit("submitted", plan.value, job);
     }
   } catch (cause) {
-    fail(cause);
+    if (refresh && !plan.value && !sessionExpired(cause)) {
+      const message = cause instanceof Error ? cause.message : "";
+      refreshError.value = message.includes("无需重复") ? "已是最新版本，部署内容没有变化。" : message || "暂时无法检查更新";
+    }
+    else fail(cause);
   } finally {
     resetSecrets();
     pending.value = "";
@@ -257,7 +331,7 @@ watch(() => problem.value && [problem.value[0], f.value[problem.value[0]]], (cur
     feedback.value?.dismiss("form");
   }
 });
-onMounted(() => { if (remove) void submit(); });
+onMounted(() => { if (remove || refresh) void submit(); });
 onBeforeUnmount(() => {
   controller.abort();
   resetSecrets();
@@ -271,7 +345,7 @@ onBeforeUnmount(() => {
     <form novalidate @submit.prevent="submit">
       <header>
         <h2>{{ title }}</h2>
-        <template v-if="!remove">
+        <template v-if="!remove && !refresh">
           <span class="step" :class="{ current: !review }">填写配置</span><Icon name="arrow" :size="15" />
           <span class="step" :class="{ current: review }">核对变更</span>
         </template>
@@ -301,12 +375,13 @@ onBeforeUnmount(() => {
         </div>
         <div ref="area" class="registration-scroll" tabindex="-1">
           <RegistrationFields v-if="!review" :key="type" v-model="f" :create="create" :demo="demo" :pending="pending"
-            :problem="problem" @source="source" @invalid="warn" @upload="upload" @clear="clear" />
+            :problem="problem" @resolve="readGitHub" @source="source" @invalid="warn" @upload="upload" @clear="clear" />
           <template v-else-if="plan">
             <div class="registration-summary">
               <Icon :name="icons[type]" :size="23" />
               <div><h3>{{ plan.name }}</h3><span>{{ applicationTypes[type] }} · {{ plan.id }}</span></div>
             </div>
+            <GitHubReview v-if="plan.github" :target="plan.github" :current="refresh ? app?.github : undefined" :demo="demo" />
             <dl v-if="!remove">
               <dt>访问路径</dt><dd><s v-if="app && app.path !== plan.path">{{ app.path }}</s> <code>{{ plan.path }}</code></dd>
               <dt>访问权限</dt><dd>{{ plan.visibility === "public" ? "公开访问" : "私有" }}</dd>
@@ -315,11 +390,13 @@ onBeforeUnmount(() => {
               <template v-if="plan.actions?.length"><dt>允许操作</dt>
                 <dd>{{ plan.actions.map((op) => actionLabels[op]).join("、") }}</dd></template>
               <template v-if="plan.version"><dt>应用版本</dt><dd><code>{{ plan.version }}</code></dd></template>
-              <template v-if="f.upload"><dt>所选文件</dt><dd>{{ f.upload.filename }}</dd></template>
+              <template v-if="f.upload && !plan.github"><dt>所选文件</dt><dd>{{ f.upload.filename }}</dd></template>
             </dl>
             <details v-if="!demo && !remove" class="digests">
-              <summary>查看 SHA-256 摘要</summary>
-              <template v-if="f.upload">上传文件<code>{{ f.upload.sha256 }}</code></template>
+              <summary>{{ plan.github ? '查看完整版本和 SHA-256 摘要' : '查看 SHA-256 摘要' }}</summary>
+              <template v-if="refresh && app?.github">当前版本<code>{{ app.github.revision }}</code></template>
+              <template v-if="plan.github">目标版本<code>{{ plan.github.revision }}</code></template>
+              <template v-if="f.upload">{{ plan.github ? "GitHub 产物" : "上传文件" }}<code>{{ f.upload.sha256 }}</code></template>
               <template v-if="plan.source">变更来源<code>{{ plan.source }}</code></template>
               审批计划<code>{{ plan.sha256 }}</code>
             </details>
@@ -353,6 +430,11 @@ onBeforeUnmount(() => {
               </label>
             </div>
           </template>
+          <div v-else-if="refresh" class="check-source" aria-live="polite">
+            <Icon name="github" :size="28" />
+            <div><h3>{{ app?.name }}</h3><code>{{ app?.github?.repository }}</code></div>
+            <p>{{ pending || refreshError || "正在检查版本…" }}</p>
+          </div>
           <p v-else class="registration-hint">{{ pending || "暂时无法取得移除计划" }}</p>
         </div>
       </div>
@@ -366,7 +448,7 @@ onBeforeUnmount(() => {
         </div>
         <code v-else-if="!remove && displayPath" class="route-copy" :title="displayPath">{{ displayPath }}</code>
         <button type="button" class="text-button" :disabled="!!pending" @click="back">
-          {{ review && !remove ? '上一步' : '取消' }}
+          {{ refresh ? '关闭' : review && !remove ? '上一步' : '取消' }}
         </button>
         <button type="submit" class="button" :class="remove ? 'danger' : 'primary'" :disabled="disabled">
           {{ submitLabel }}<Icon v-if="!pending" :name="remove ? 'trash' : plan ? 'check' : 'arrow'" :size="16" />

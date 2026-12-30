@@ -6,13 +6,14 @@ import SelectMenu from "../../ui/SelectMenu.vue";
 import { actionLabels } from "../../models/app";
 import { applicationTypes, icons, operations } from "./applications";
 import { typeSummary } from "./registration";
-import { route, uploadKind, type Form, type InputMode, type Problem } from "./registration-form";
+import GitHubSource from "./GitHubSource.vue";
+import { isPackage, route, uploadKind, type Form, type InputMode, type Problem } from "./registration-form";
 import RegistrationUpload from "./RegistrationUpload.vue";
 
 const props = defineProps<{ demo: boolean; create: boolean; pending: string; problem?: Problem }>();
 const f = defineModel<Form>({ required: true });
 const emit = defineEmits<{
-  source: [mode: InputMode]; upload: [file: File]; clear: []; invalid: [message: string];
+  source: [mode: InputMode]; resolve: []; upload: [file: File]; clear: []; invalid: [message: string];
 }>();
 const type = computed(() => f.value.type);
 const node = computed(() => type.value === "node");
@@ -50,9 +51,10 @@ const scripts = computed(() => {
   return items;
 });
 const targets = computed(() => [
-  { value: "form" as const, label: type.value === "static" ? "站点文件" : compose.value ? "上传工程" : "填写参数" },
+  { value: "form" as const, label: type.value === "static" ? "站点文件" : compose.value ? "上传工程" : node.value ? "上传源码" : "填写参数" },
   ...(compose.value ? [{ value: "editor" as const, label: "在线编写" }] : []),
-  { value: "package" as const, label: "完整安装包" },
+  ...(!external.value ? [{ value: "github" as const, label: "GitHub" }] : []),
+  ...(!node.value ? [{ value: "package" as const, label: "完整安装包" }] : []),
 ]);
 const routeExample = computed(() => (route(f.value) || "/app/") + "index");
 const invalid = (field: keyof Form) => props.problem?.[0] === field || undefined;
@@ -67,9 +69,9 @@ const portPlaceholder = computed(() => props.create ? "例如 8080" : "留空保
       <span>{{ typeSummary[type] }}</span>
     </div>
     <section class="source">
-      <div v-if="!git && !node" class="source-tabs" role="group" aria-label="配置来源">
+      <div v-if="!git" class="source-tabs" :class="{ four: targets.length === 4 }" role="group" aria-label="配置来源">
         <button v-for="item in targets" :key="item.value" type="button" :aria-pressed="f.input === item.value"
-          @click="emit('source',item.value)">{{ item.label }}</button>
+          @click="emit('source',item.value)"><Icon v-if="item.value === 'github'" name="github" :size="15" />{{ item.label }}</button>
       </div>
       <div v-if="git" class="repo">
         <Icon name="github" :size="20" />
@@ -78,12 +80,14 @@ const portPlaceholder = computed(() => props.create ? "例如 8080" : "留空保
         </div>
         <Icon name="lock" :size="15" />
       </div>
-      <RegistrationUpload v-if="files" :kind="files" :file="f.upload" :demo="demo" :busy="pending === '正在上传…'"
+      <GitHubSource v-if="f.input === 'github'" v-model="f" :busy="!!pending" :invalid="invalid('github')"
+        @resolve="emit('resolve')" @clear="emit('clear')" />
+      <RegistrationUpload v-else-if="files" :kind="files" :file="f.upload" :demo="demo" :busy="pending === '正在上传…'"
         :aria-invalid="invalid('upload')" @choose="emit('upload',$event)" @invalid="emit('invalid',$event)" @clear="emit('clear')" />
       <TextEditor v-else-if="f.input === 'editor'" v-model="f.yaml" title="compose.yaml" label="Compose YAML" code
         help="仅填写 Compose 定义，请勿粘贴密钥" :invalid="invalid('yaml')" :rows="6"
         placeholder="services:&#10;  web:&#10;    image: registry.example.org/web@sha256:…" />
-      <div v-if="f.input === 'package'" class="fields">
+      <div v-if="isPackage(f)" class="fields">
         <label class="span-all">应用 ID
           <input v-model.trim="f.id" aria-label="应用 ID" :readonly="!create || (!demo && !!f.upload)" :aria-invalid="invalid('id')"
             :placeholder="demo ? 'my-app' : '选择安装包后自动读取'" />
@@ -102,7 +106,7 @@ const portPlaceholder = computed(() => props.create ? "例如 8080" : "留空保
         <template v-if="node">
           <div class="field">npm 脚本
             <SelectMenu v-model="scriptChoice" label="npm 脚本" :options="scripts" icon="npm" :aria-invalid="!customScript && invalid('script')"
-              :placeholder="f.upload || demo ? '选择启动脚本' : '请先上传源码'" />
+              :placeholder="f.upload || demo ? '选择启动脚本' : f.input === 'github' ? '请先读取来源' : '请先上传源码'" />
           </div>
           <label>容器端口<input v-model.trim="f.port" inputmode="numeric" :placeholder="portPlaceholder" :aria-invalid="invalid('port')" /></label>
           <label v-if="customScript" class="span-all">自定义脚本名
@@ -111,16 +115,16 @@ const portPlaceholder = computed(() => props.create ? "例如 8080" : "留空保
           <small class="span-all">运行环境为 Node.js 22。服务需监听 0.0.0.0，可读取 PORT 和 BASE_PATH。</small>
         </template>
         <template v-if="type === 'static'">
-          <label v-if="!single">发布目录
+          <label v-if="!single && f.input !== 'github'">发布目录
             <input v-model.trim="f.staticDir" :aria-invalid="invalid('staticDir')" placeholder="根目录，或填写 dist" />
           </label>
-          <div class="field" :class="{ 'span-all': single }">前端路由
+          <div class="field" :class="{ 'span-all': single || f.input === 'github' }">前端路由
             <SelectMenu v-model="f.fallback" label="前端路由" :options="[
               { value:'', title:'按文件访问', icon:'folder' }, { value:'index.html', title:'单页应用回退', icon:'site' }]" />
           </div>
           <small class="span-all">{{ f.fallback ? "找不到文件时返回 index.html，适用于前端路由。" : single ? "单个 HTML 文件将作为 index.html 发布。" : "只发布所选目录下的文件，首页为 index.html。" }}</small>
         </template>
-        <TextEditor v-if="type === 'image'" v-model="f.image" class="span-all" title="镜像与 SHA-256 摘要"
+        <TextEditor v-if="type === 'image' && f.input !== 'github'" v-model="f.image" class="span-all" title="镜像与 SHA-256 摘要"
           :rows="2" :invalid="invalid('image')" :placeholder="create ? 'registry.example.org/web@sha256:…' : '留空保留原镜像'"
           help="支持固定摘要或本地镜像 ID" />
         <template v-if="existing && create">
@@ -130,7 +134,7 @@ const portPlaceholder = computed(() => props.create ? "例如 8080" : "留空保
           </label>
           <label>原工程名<input v-model.trim="f.project" placeholder="existing" :aria-invalid="invalid('project')" /></label>
         </template>
-        <label v-if="(existing && create) || (compose && !single && f.input === 'form')" :class="{ 'span-all': compose }">Compose 文件
+        <label v-if="(existing && create) || (compose && !single && f.input !== 'editor')" :class="{ 'span-all': compose }">Compose 文件
           <input v-model.trim="f.composeFile" :aria-invalid="invalid('composeFile')" placeholder="compose.yaml" />
         </label>
         <label v-if="compose">Web 服务名<input v-model.trim="f.webService" placeholder="web" :aria-invalid="invalid('webService')" /></label>
@@ -155,7 +159,7 @@ const portPlaceholder = computed(() => props.create ? "例如 8080" : "留空保
         </div>
       </div>
     </section>
-    <template v-if="f.input !== 'package'">
+    <template v-if="!isPackage(f)">
       <section>
         <h4>应用信息</h4>
         <div class="fields">
@@ -221,6 +225,7 @@ h4 small, label span small, .field span small { margin-left: 8px; }
 }
 .source-tabs { gap: 4px; background: var(--sheet); padding: 4px; border-radius: var(--radius); margin-bottom: 14px; }
 .source-tabs button {
+  display: inline-flex; align-items: center; justify-content: center; gap: 6px;
   padding: 6px 8px; border-radius: 6px; color: var(--muted);
   font-size: 13px; font-weight: 500; flex: 1; min-height: 32px;
 }
@@ -242,7 +247,11 @@ h4 small, label span small, .field span small { margin-left: 8px; }
 @media(max-width: 680px) {
   .type-intro.compact { display: none; }
   .fields { grid-template-columns: minmax(0,1fr); gap: 12px; }
-  .source-tabs button { min-height: 40px; padding: 4px; }
+  .source-tabs button { min-height: 40px; padding: 4px; white-space: nowrap; font-size: 12px; gap: 4px; }
+  .source-tabs.four { display: grid; grid-template-columns: 1fr 1fr; }
   .permissions { gap: 16px; }
+}
+@media(max-width:385px) {
+  .source-tabs button svg { display: none; }
 }
 </style>

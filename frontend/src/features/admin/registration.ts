@@ -1,4 +1,4 @@
-import type { AppEntry, RegistrationAction } from "../../models/app";
+import type { AppEntry, GitHubVersion, RegistrationAction } from "../../models/app";
 import type { ApplicationType } from "./applications";
 
 export type RegistrationMode = "create" | "replace" | "remove";
@@ -10,6 +10,7 @@ export interface Registration {
   path?: string;
   description?: string;
   archive?: string;
+  refresh?: boolean;
   files?: boolean;
   version?: string;
   staticDir?: string;
@@ -30,6 +31,7 @@ export interface Registration {
   routeMode?: "strip_prefix" | "preserve_prefix";
 }
 export interface Preview {
+  github?: GitHubVersion;
   id: string;
   name: string;
   path: string;
@@ -60,9 +62,9 @@ export const typeGroups: { title: string; types: ApplicationType[] }[] = [
 ];
 export const typeSummary: Record<ApplicationType, string> = {
   static: "发布单个网页或完整的静态站点",
-  image: "从固定摘要的容器镜像运行",
-  compose: "上传工程，或直接编写 Compose 配置",
-  node: "上传源码，选择 npm 启动脚本",
+  image: "使用镜像摘要或跟踪 GHCR 标签",
+  compose: "从工程、YAML 或 GitHub 部署多服务应用",
+  node: "从源码读取 package.json 并选择启动脚本",
   external: "为运行中的 HTTP 服务添加入口",
   "external-compose": "连接原工程，沿用容器与数据卷",
   "managed-static": "从受审仓库发布静态页面",

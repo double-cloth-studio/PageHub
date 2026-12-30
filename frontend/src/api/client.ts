@@ -23,7 +23,7 @@ export async function request<T>(
   signal?: AbortSignal,
   body?: unknown,
 ): Promise<T> {
-  const timeout = AbortSignal.timeout(25_000);
+  const timeout = AbortSignal.timeout(path === "/admin/api/github/resolve" ? 115_000 : 25_000);
   const lifetime = signal ? AbortSignal.any([signal, timeout]) : timeout;
   lifetime.throwIfAborted();
   const send = isExample ? (await import("../../dev/example-api")).exampleRequest : fetch;
