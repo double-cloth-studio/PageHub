@@ -67,6 +67,17 @@ test("背景按亮度换算，透明区域保留原色，资料区和反色时�
   assert.ok(range(0) < range(1));
 });
 
+test("手动游戏取消资料区压暗，保留图片本身的明暗和反色阶段的对比度", () => {
+  for (const strength of [1, 0.1]) {
+    for (const level of [0, 96, 180, 255]) {
+      assert.equal(tileShade(null, level, strength), tileShade(1, level, strength));
+    }
+    assert.ok(tileShade(null, 0, strength) > tileShade(null, 255, strength));
+  }
+  assert.equal(tileShade(null), 0);
+  assert.ok(tileShade(0) > tileShade(null));
+});
+
 test("闭合回路覆盖偶数列棋盘，每一步均相邻", () => {
   for (const [columns, rows] of [
     [4, 4],

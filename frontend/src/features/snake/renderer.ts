@@ -18,7 +18,7 @@ import {
   wave,
 } from "./effects";
 
-// 背景只在图片、尺寸、配色或被项目取走的格子发生变化时重画。前景移步时单独清除。
+// 背景只在图片、尺寸、配色、操控模式或被项目取走的格子发生变化时重画。前景移步时单独清除。
 export function createSnakeRenderer(
   host: HTMLElement,
   engine: SnakeEngine,
@@ -269,10 +269,11 @@ export function createSnakeRenderer(
     return 6 * dx * dx + 3 * dy * dy;
   }
   const shades = new Map<number, string>();
+  let shadeProfile = engine.isAutomatic;
 
   function tileColor(x: number, y: number, dx = 1, dy = 1) {
     const index = (y * samples + dy) * engine.columns * samples + x * samples + dx;
-    const shade = tileShade(distance(x, y), levels?.[index], colors.detail);
+    const shade = tileShade(shadeProfile ? distance(x, y) : null, levels?.[index], colors.detail);
     if (!shades.has(shade))
       shades.set(shade, gsap.utils.interpolate(colors.tile, color("page"), shade / 32));
     return shades.get(shade)!;
@@ -318,6 +319,12 @@ export function createSnakeRenderer(
     for (const rect of dirty) ctx.clearRect(rect.x, rect.y, rect.width, rect.height);
     dirty.length = 0;
     const auto = engine.isAutomatic;
+    if (shadeProfile !== auto) {
+      // 切换控制权时移除带旧明暗效果的轮播快照，复用当前图片的取样。
+      transition?.kill();
+      shadeProfile = auto;
+      drawGrid();
+    }
     if (reducedMotion.matches || (crashStart !== -Infinity && engine.mode !== "dead")) clearEffects();
     if (!auto && trail.size) {
       trail.clear();

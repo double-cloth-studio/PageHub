@@ -53,9 +53,9 @@ export function sampleBackground(image: HTMLImageElement, columns: number, rows:
   return levels;
 }
 
-// 亮部比暗部多留几级，避免山体和倒影都压成黑色。资料后方与反色阶段收窄色差。
-export function tileShade(distance: number, level = neutral, strength = 1) {
-  const center = Math.max(0, 1 - distance * 1.4);
+// 只有首页需要压暗资料区。手动游戏没有资料遮挡，整张图使用相同的明暗映射。
+export function tileShade(profileDistance: number | null, level = neutral, strength = 1) {
+  const center = profileDistance === null ? 0 : Math.max(0, 1 - profileDistance * 1.4);
   const detail =
     (neutral - level) * (level > neutral ? 0.57 : 0.26) * (1 - 0.8 * center * center) * strength;
   return Math.min(26, Math.round(16 * center + detail));
