@@ -9,10 +9,12 @@ import ToastStack from "../../ui/ToastStack.vue";
 import { applicationTypes, appType, icons, typeOptions, type ApplicationType } from "./applications";
 import { checkLabels, registrationAction, typeGroups, type Approval, type Preview, type Registration, type RegistrationMode } from "./registration";
 import { initialForm, registrationData, route, uploadKind, validateForm, type Form, type InputMode, type Problem, type Upload } from "./registration-form";
+import { downloadSettings, emptyFile, maxTransferBytes, parseSettings, templateOf, type Template } from "./settings-file";
+import ConfirmDialog from "../../ui/ConfirmDialog.vue";
 import RegistrationFields from "./RegistrationFields.vue";
 import "./registration.css";
 
-const props = defineProps<{ mode: RegistrationMode; app?: AppEntry; token: string; apps: AppEntry[] }>();
+const props = defineProps<{ mode: RegistrationMode; app?: AppEntry; preset?: Template; token: string; apps: AppEntry[] }>();
 const emit = defineEmits<{ close: []; expired: []; submitted: [plan: Preview, job: Job] }>();
 const demo = isExample || import.meta.env.MODE === "ui";
 const remove = props.mode === "remove";
@@ -20,7 +22,9 @@ const create = props.mode === "create";
 const title = create ? "新增应用" : remove ? "移除应用" : "编辑应用";
 const area = ref<HTMLElement>();
 const feedback = ref<InstanceType<typeof ToastStack>>();
-const f = ref(initialForm(props.app ? appType(props.app) : "static", props.app));
+const picker = ref<HTMLInputElement>();
+const confirm = ref<InstanceType<typeof ConfirmDialog>>();
+const f = ref<Form>({ ...initialForm(props.app ? appType(props.app) : props.preset?.type || "static", props.app), ...props.preset });
 const drafts = new Map<ApplicationType, Form>();
 const type = computed({ get: () => f.value.type, set: choose });
 const controller = new AbortController();
@@ -42,6 +46,33 @@ const submitLabel = computed(() => {
 });
 const displayPath = computed(() => plan.value?.path || (f.value.input !== "package" && route(f.value)));
 const exampleFile = computed(() => uploadKind(f.value) && !f.value.upload);
+function exportTemplate() {
+  try {
+    if (!f.value.name || !f.value.id) return warn("请先填写应用名称和 ID");
+    downloadSettings({ ...emptyFile(), applications: [templateOf(f.value,true)] }, f.value.id);
+    feedback.value?.show("已导出表单配置，不含安装文件、YAML 正文、主机目录和凭据");
+  } catch (cause) { fail(cause); }
+}
+async function loadTemplate(file: File) {
+  if (pending.value) return;
+  pending.value = "正在读取…";
+  try {
+    if (file.size > maxTransferBytes) return warn("配置不能超过 16 MiB");
+    const data = parseSettings(await file.text());
+    if (data.applications?.length !== 1) return warn("请选择单个应用模板，多个应用请通过配置迁移导入");
+    const item = data.applications[0]!;
+    if (!create && (props.app?.id !== item.id || type.value !== item.type)) return warn("模板的类型或 ID 与当前应用不符");
+    if (!await confirm.value?.ask("载入应用配置？", applicationTypes[item.type] + " · " + item.name + " · " + item.path +
+      "。将替换这一类型的表单草稿，请重新选择安装文件。", "载入配置", [], true) || signal.aborted) return;
+    if (type.value !== item.type) drafts.set(type.value, f.value);
+    discard(type.value === item.type ? f.value.upload : drafts.get(item.type)?.upload);
+    drafts.delete(item.type);
+    f.value = { ...initialForm(item.type, props.app), ...item };
+    focusArea();
+    feedback.value?.show("已载入模板，请核对内容并补齐安装文件");
+  } catch (cause) { fail(cause); }
+  finally { pending.value = ""; }
+}
 function choose(value: ApplicationType) {
   if (pending.value || !create || type.value === value) return;
   drafts.set(f.value.type, f.value);
@@ -244,6 +275,15 @@ onBeforeUnmount(() => {
           <span class="step" :class="{ current: !review }">填写配置</span><Icon name="arrow" :size="15" />
           <span class="step" :class="{ current: review }">核对变更</span>
         </template>
+        <div v-if="!review" class="template-actions">
+          <input ref="picker" hidden type="file" accept=".json,application/json" aria-label="选择应用模板"
+            @change="if (picker?.files?.[0]) loadTemplate(picker.files[0]); if (picker) picker.value = ''" />
+          <button class="icon-button" type="button" :disabled="!!pending" aria-label="导入应用配置" title="导入应用配置" @click="picker?.click()">
+            <Icon name="upload" :size="17" />
+          </button>
+          <button class="icon-button" type="button" :disabled="!!pending || f.input === 'package'" aria-label="导出应用配置" title="导出应用配置"
+            @click="exportTemplate"><Icon name="restore" :size="17" /></button>
+        </div>
         <button type="button" class="icon-button" aria-label="关闭" @click="close"><Icon name="close" /></button>
       </header>
       <div class="registration-layout">
@@ -334,5 +374,6 @@ onBeforeUnmount(() => {
       </footer>
     </form>
     <ToastStack ref="feedback" />
+    <ConfirmDialog ref="confirm" />
   </Modal>
 </template>

@@ -101,6 +101,7 @@ test("静态示例在标签页内完成管理、展示和弹幕操作，刷新�
       assert.equal((await loadCatalog(auth, signal)).entries.find((a) => a.id === id).npmScript, "start:prod");
       const publicApp = (await loadCatalog("", signal)).entries.find((a) => a.id === id);
       assert.ok(!("npmScript" in publicApp));
+      assert.ok(!("template" in publicApp));
       const link = new URL(publicApp.publicUrl, "https://example.org/");
       assert.equal(link.searchParams.get("project"), id);
       assert.deepEqual(Object.fromEntries(new URLSearchParams(link.hash.slice(1))), {

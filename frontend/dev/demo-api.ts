@@ -337,6 +337,10 @@ export function createDemoApi({
         const next: AppEntry = {
           ...current, id: c.id, name, path, kind, managed, actions, startup,
           description: c.description, offlineReady: visibility === "public",
+          template: {
+            version:c.version, port:c.port ? String(c.port) : undefined, health:c.health,
+            webService:c.webService, image:c.image, fallback:c.fallback, routeMode:c.routeMode, branch:c.branch,
+          },
           npmScript: c.type === "node" ? c.script ?? "start" : undefined,
           driver: c.type === "node" || managed ? c.type : undefined,
           state: startup === "always" ? "healthy" : current?.state ?? "stopped",
@@ -444,12 +448,12 @@ export function createDemoApi({
       });
     if (get && ["/admin/api/apps", "/_pagehub/api/apps", "/_pagehub/catalog.json"].includes(url)) {
       return Response.json(
-        apps.filter((a) => admin || !privateApps.has(a.id)).map(({ managed, commit, driver, image, npmScript, actions, ...app }) => ({
+        apps.filter((a) => admin || !privateApps.has(a.id)).map(({ managed, commit, driver, image, npmScript, template, actions, ...app }) => ({
           ...app,
           state: "unknown",
           displayReady: !privateApps.has(app.id),
           actions: admin && managed ? ["start", "stop", "restart"] : actions,
-          ...(admin ? { managed, commit, driver, image, npmScript, visibility: privateApps.has(app.id) ? "private" : "public" } : {}),
+          ...(admin ? { managed, commit, driver, image, npmScript, template, visibility: privateApps.has(app.id) ? "private" : "public" } : {}),
         })),
       );
     }

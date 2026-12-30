@@ -43,6 +43,7 @@ export function initialForm(type: ApplicationType, app?: AppEntry) {
     actions: (app?.actions || []).filter((action): action is Operation => ["start", "stop", "restart"].includes(action)),
     script: app?.npmScript ?? "",
     upload: undefined as Upload | undefined,
+    ...app?.template,
   };
 }
 export type Form = ReturnType<typeof initialForm>;

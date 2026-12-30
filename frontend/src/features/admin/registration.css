@@ -25,7 +25,16 @@ dialog.registration {
   flex: none;
 }
 .registration header h2 { font-size: 19px; margin-right: 10px; }
-.registration header .icon-button { margin: 0 -10px 0 auto; }
+.registration header > .icon-button { margin: 0 -10px 0 auto; }
+.registration .template-actions { display: flex; align-items: center; margin-left: auto; gap: 2px; }
+.registration .template-actions + .icon-button { margin-left: 0; }
+@media(max-width: 466px) {
+  .registration header:has(.template-actions) .step:not(.current),
+  .registration header:has(.template-actions) > svg { display: none; }
+}
+@media(max-width: 340px) {
+  .registration header:has(.template-actions) .step { display: none; }
+}
 .registration header > svg, .registration .step { color: var(--muted); font-size: 13px; }
 .registration .step.current { color: var(--fg); font-weight: 600; }
 .registration .sample .sample-mobile { display: none; }

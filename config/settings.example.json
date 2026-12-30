@@ -1,0 +1,38 @@
+{
+  "format": "pagehub-settings",
+  "version": 1,
+  "profile": {
+    "name": "Double Cloth",
+    "signature": "Explore. Build. Create",
+    "avatarPath": "/assets/avatar.webp",
+    "githubUrl": "https://github.com/double-cloth-studio"
+  },
+  "projects": [
+    {
+      "id": "portfolio",
+      "appId": "portfolio",
+      "titleOverride": "作品集",
+      "displayEnabled": true,
+      "displayOrder": 0,
+      "keywords": [
+        "摄影"
+      ]
+    }
+  ],
+  "social": {
+    "enabled": true
+  },
+  "applications": [
+    {
+      "id": "portfolio",
+      "type": "static",
+      "name": "作品集",
+      "description": "最近的影像",
+      "path": "/portfolio/",
+      "visibility": "public",
+      "startup": "always",
+      "staticDir": "dist",
+      "fallback": "index.html"
+    }
+  ]
+}

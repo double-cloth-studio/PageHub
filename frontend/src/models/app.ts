@@ -47,6 +47,9 @@ export interface AppEntry {
   iconPath?: string;
   visibility?: "public" | "private";
   npmScript?: string;
+  template?: Partial<Record<"branch" | "version" | "port" | "health" | "webService" | "image" | "fallback", string>> & {
+    routeMode?: "strip_prefix" | "preserve_prefix";
+  };
   managed?: boolean;
   commit?: string;
   image?: string;

@@ -1,0 +1,293 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "PageHub 工作台配置迁移",
+  "description": "仅用于工作台导入导出。项目顺序以数组为准，当前版本号由目标工作台提供。应用模板须重新预览和审批。",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "format",
+    "version"
+  ],
+  "properties": {
+    "format": {
+      "const": "pagehub-settings"
+    },
+    "version": {
+      "const": 1
+    },
+    "profile": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "name",
+        "signature",
+        "avatarPath",
+        "githubUrl"
+      ],
+      "properties": {
+        "name": {
+          "type": "string",
+          "maxLength": 60,
+          "minLength": 1
+        },
+        "signature": {
+          "type": "string",
+          "maxLength": 140
+        },
+        "avatarPath": {
+          "type": "string",
+          "maxLength": 300,
+          "pattern": "^(?:/assets/(?!.*\\.\\.)[a-zA-Z0-9_./-]+|/_pagehub/api/portal/images/(?:avatar|project-[a-z][a-z0-9-]{1,47})-[a-f0-9]{64}\\.png)$"
+        },
+        "githubUrl": {
+          "type": "string",
+          "maxLength": 512,
+          "pattern": "^https://github\\.com(?:/[a-zA-Z0-9_./-]*)?$"
+        }
+      }
+    },
+    "projects": {
+      "type": "array",
+      "maxItems": 500,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "appId",
+          "displayEnabled",
+          "titleOverride",
+          "keywords"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "pattern": "^[a-z0-9_-]{1,80}$"
+          },
+          "appId": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9-]{1,47}$",
+            "not": {
+              "enum": [
+                "self",
+                "pagehub"
+              ]
+            }
+          },
+          "sourceType": {
+            "const": "app"
+          },
+          "displayOrder": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "displayEnabled": {
+            "type": "boolean"
+          },
+          "titleOverride": {
+            "type": "string",
+            "maxLength": 80
+          },
+          "descriptionOverride": {
+            "type": "string",
+            "maxLength": 200
+          },
+          "iconPath": {
+            "anyOf": [
+              {
+                "const": ""
+              },
+              {
+                "type": "string",
+                "maxLength": 300,
+                "pattern": "^(?:/assets/(?!.*\\.\\.)[a-zA-Z0-9_./-]+|/_pagehub/api/portal/images/(?:avatar|project-[a-z][a-z0-9-]{1,47})-[a-f0-9]{64}\\.png)$"
+              }
+            ]
+          },
+          "keywords": {
+            "type": "array",
+            "maxItems": 20,
+            "items": {
+              "type": "string",
+              "maxLength": 60
+            }
+          }
+        }
+      }
+    },
+    "social": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "enabled"
+      ],
+      "properties": {
+        "enabled": {
+          "type": "boolean"
+        }
+      }
+    },
+    "applications": {
+      "type": "array",
+      "maxItems": 5000,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "type",
+          "name",
+          "description",
+          "path",
+          "visibility",
+          "startup"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9-]{1,47}$",
+            "not": {
+              "enum": [
+                "self",
+                "pagehub"
+              ]
+            }
+          },
+          "type": {
+            "enum": [
+              "static",
+              "image",
+              "compose",
+              "node",
+              "external",
+              "external-compose",
+              "managed-static",
+              "managed-compose"
+            ]
+          },
+          "name": {
+            "type": "string",
+            "maxLength": 100,
+            "minLength": 1
+          },
+          "description": {
+            "type": "string",
+            "maxLength": 500
+          },
+          "path": {
+            "type": "string",
+            "pattern": "^/(?!admin/|_pagehub/|healthz/)(?:[a-zA-Z0-9_-]+/)+$"
+          },
+          "visibility": {
+            "enum": [
+              "private",
+              "public"
+            ]
+          },
+          "startup": {
+            "enum": [
+              "always",
+              "manual"
+            ]
+          },
+          "routeMode": {
+            "enum": [
+              "",
+              "strip_prefix",
+              "preserve_prefix"
+            ]
+          },
+          "actions": {
+            "type": "array",
+            "maxItems": 3,
+            "items": {
+              "enum": [
+                "start",
+                "stop",
+                "restart"
+              ]
+            }
+          },
+          "version": {
+            "type": "string",
+            "maxLength": 512
+          },
+          "port": {
+            "type": "string",
+            "maxLength": 512
+          },
+          "branch": {
+            "type": "string",
+            "maxLength": 512
+          },
+          "health": {
+            "type": "string",
+            "maxLength": 512
+          },
+          "script": {
+            "type": "string",
+            "maxLength": 512
+          },
+          "fallback": {
+            "type": "string",
+            "maxLength": 512
+          },
+          "staticDir": {
+            "type": "string",
+            "maxLength": 512
+          },
+          "image": {
+            "type": "string",
+            "maxLength": 512
+          },
+          "composeFile": {
+            "type": "string",
+            "maxLength": 512
+          },
+          "webService": {
+            "type": "string",
+            "maxLength": 512
+          },
+          "project": {
+            "type": "string",
+            "maxLength": 512
+          },
+          "upstream": {
+            "type": "string",
+            "maxLength": 512
+          }
+        }
+      }
+    },
+    "images": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "string",
+        "pattern": "^iVBORw0KGgo[A-Za-z0-9+/]*={0,2}$",
+        "maxLength": 2097151
+      }
+    }
+  },
+  "anyOf": [
+    {
+      "required": [
+        "profile"
+      ]
+    },
+    {
+      "required": [
+        "projects"
+      ]
+    },
+    {
+      "required": [
+        "applications"
+      ]
+    },
+    {
+      "required": [
+        "social"
+      ]
+    }
+  ]
+}

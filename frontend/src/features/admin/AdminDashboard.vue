@@ -18,6 +18,8 @@ import Brand from "../../ui/Brand.vue";
 import type { Operation } from "./applications";
 import { pageSize } from "./record-filters";
 import DeploymentTerminal from "./DeploymentTerminal.vue";
+import SettingsTransfer from "./SettingsTransfer.vue";
+import type { Template } from "./settings-file";
 import AuditList from "./AuditList.vue";
 import DanmakuPanel from "../social/DanmakuPanel.vue";
 import "./admin.css";
@@ -54,6 +56,7 @@ const sections = [
   { title: "弹幕管理", icon: "message" },
   { title: "任务与审计", icon: "tasks" },
   { title: "平台维护", icon: "tools" },
+  { title: "配置迁移", icon: "archive" },
 ] as const;
 type Section = (typeof sections)[number]["title"];
 const section = ref<Section>("应用管理");
@@ -76,7 +79,7 @@ function filterAudit(params: string) {
 }
 const showAudit = computed(() => section.value === "任务与审计");
 const maintenance = ref<{ app: AppEntry; action: MaintenanceAction; plan?: DeploymentPlan }>();
-const registration = ref<{ mode: RegistrationMode; app?: AppEntry }>();
+const registration = ref<{ mode: RegistrationMode; app?: AppEntry; template?: Template }>();
 function registered(plan: Pick<AppEntry, "name" | "id">, job: Job) {
   registration.value = undefined;
   if (job.terminal) terminal.value = job;
@@ -387,6 +390,11 @@ onBeforeUnmount(() => {
             :token="token"
             @expired="emit('expired')"
           />
+          <SettingsTransfer v-if="section === '配置迁移'" :settings="settings" :apps="apps" :token="token"
+            :unavailable="!!catalogError || loading" :dirty="!!editor?.dirty"
+            @notify="(message, tone) => notify(message, tone, 'transfer')" @dismiss="feedback?.dismiss('transfer')"
+            @expired="emit('expired')" @saved="settings = $event"
+            @review="(template, app) => registration = { template, app, mode: app ? 'replace' : 'create' }" />
           <PlatformMaintenance @notify="notify" v-if="section === '平台维护'" :token="token" :busy="!!busy.self"
             @expired="emit('expired')" @review="beginPlatformUpdate" @audit="section = '任务与审计'" />
         </div>
@@ -396,7 +404,7 @@ onBeforeUnmount(() => {
     <ConfirmDialog ref="confirmation" />
     <DeploymentTerminal v-if="terminal" :job="terminal" :token="token" @expired="emit('expired')"
       @close="terminal = undefined; if (showAudit) refreshAudit()" />
-    <RegistrationPanel v-if="registration" :apps="apps" :mode="registration.mode" :app="registration.app"
+    <RegistrationPanel v-if="registration" :apps="apps" :mode="registration.mode" :app="registration.app" :preset="registration.template"
       :token="token" @close="registration = undefined" @expired="emit('expired')" @submitted="registered" />
     <MaintenancePanel
       v-if="maintenance"
