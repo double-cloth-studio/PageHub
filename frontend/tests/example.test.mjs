@@ -78,6 +78,10 @@ test("静态示例在标签页内完成管理、展示和弹幕操作，刷新�
   assert.equal(notes.state, "healthy");
 
   const draft = await request("/admin/api/portal", auth);
+  for (const projects of [null, undefined, Array(501).fill(draft.projects[0])]) {
+    await assert.rejects(request("/admin/api/portal", auth, "PUT", signal, { ...draft, projects }), { status: 400 });
+  }
+  assert.deepEqual(await request("/admin/api/portal", auth), draft);
   draft.profile.name = "另一间工作室";
   const png =
     "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=";

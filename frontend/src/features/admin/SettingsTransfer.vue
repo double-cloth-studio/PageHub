@@ -2,7 +2,7 @@
 import { computed, onBeforeUnmount, onMounted, ref, shallowRef, watch } from "vue";
 import { request, sessionExpired } from "../../api/client";
 import type { AppEntry } from "../../models/app";
-import { imagePrefix, type ImageUpload, type Presentation } from "../../models/presentation";
+import { imagePrefix, maxProjects, type ImageUpload, type Presentation } from "../../models/presentation";
 import { uploadImage } from "./project-images";
 import Icon from "../../ui/Icon.vue";
 import SearchField from "../../ui/SearchField.vue";
@@ -74,6 +74,8 @@ const blocked = computed(() => {
   if (props.unavailable && (subset.value.projects || subset.value.applications)) return "应用目录暂不可用，请先刷新应用管理。";
   if (subset.value.social && enabled.value === undefined) return socialFailed.value ? "弹幕服务不可用，可取消勾选这一项。" : "正在读取弹幕开关…";
   if (includePortal.value && props.dirty) return "展示配置还有未保存的修改。请先保存或撤销，再处理展示内容。";
+  if (importing.value && includePortal.value && plan.value.next.projects.length > maxProjects)
+    return `导入后将超过 ${maxProjects} 个展示项目，请减少所选项目或先移除部分展示项。`;
   return "";
 });
 function toggleMatches() {

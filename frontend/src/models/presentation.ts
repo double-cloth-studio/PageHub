@@ -17,6 +17,7 @@ export const landscapeFocus: Record<string, number> = {
 };
 export const defaultBackgrounds = Object.keys(landscapeFocus);
 export const maxBackgrounds = 8;
+export const maxProjects = 500;
 export interface ImageUpload {
   appId?: string;
   background?: boolean;

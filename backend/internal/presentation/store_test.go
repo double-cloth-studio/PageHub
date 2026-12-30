@@ -77,6 +77,25 @@ func TestSettingsRevisionConflict(t *testing.T) {
 	}
 }
 
+func TestSettingsRequireProjectList(t *testing.T) {
+	store := registry.Store{Root: t.TempDir()}
+	settings, err := Load(store)
+	if err != nil || settings.Projects == nil || validate(store, settings) != nil {
+		t.Fatalf("空展示列表应有效 %v %v", settings, err)
+	}
+	settings.Projects = nil
+	if validate(store, settings) == nil {
+		t.Error("缺失项目列表时不应允许覆盖展示配置")
+	}
+	if err := registry.WriteJSON(store.Path("state", "portal", "ui-settings.json"), settings, 0600); err != nil {
+		t.Fatal(err)
+	}
+	loaded, err := Load(store)
+	if err != nil || loaded.Projects == nil || len(loaded.Projects) != 0 {
+		t.Fatalf("读取缺少列表的配置时应返回空数组 %v %v", loaded.Projects, err)
+	}
+}
+
 func TestDisplayAndCatalogStayConsistent(t *testing.T) {
 	store := registry.Store{Root: t.TempDir()}
 	r := registry.Registry{SchemaVersion: 1}

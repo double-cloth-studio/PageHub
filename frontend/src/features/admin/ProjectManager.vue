@@ -6,6 +6,7 @@ import {
   defaultPresentation,
   imagePrefix,
   maxBackgrounds,
+  maxProjects,
   type DisplayProject,
   type Presentation,
 } from "../../models/presentation";
@@ -217,6 +218,8 @@ function showPicked(shown: boolean) {
   for (const p of picked.value) p.displayEnabled = shown;
 }
 function add(app: AppEntry) {
+  if (draft.value.projects.length >= maxProjects)
+    return emit("notify", `最多展示 ${maxProjects} 个项目，请先移除部分展示项`, "error");
   draft.value.projects.push({
     id: app.id,
     appId: app.id,

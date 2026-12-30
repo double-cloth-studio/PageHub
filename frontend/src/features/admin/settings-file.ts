@@ -1,6 +1,6 @@
 import type { AppEntry } from "../../models/app";
 import type { DisplayProject, Presentation } from "../../models/presentation";
-import { imagePrefix, maxBackgrounds } from "../../models/presentation";
+import { imagePrefix, maxBackgrounds, maxProjects } from "../../models/presentation";
 import { appType, applicationTypes, operations } from "./applications";
 import { githubProblem, initialForm, sourceSpec, type Form } from "./registration-form";
 import { draftKey } from "./project-order";
@@ -124,7 +124,7 @@ export function parseSettings(text: string): SettingsFile {
     check(typeof data.social.enabled === "boolean");
   }
   if (data.projects !== undefined) {
-    check(Array.isArray(data.projects) && data.projects.length <= 500, "最多导入 500 个展示项目");
+    check(Array.isArray(data.projects) && data.projects.length <= maxProjects, `最多导入 ${maxProjects} 个展示项目`);
     const ids = new Set(), apps = new Set();
     for (const [index,p] of data.projects.entries()) {
       fields(p, ["id","appId","sourceType","descriptionOverride","iconPath","displayOrder","displayEnabled","titleOverride","keywords"]);

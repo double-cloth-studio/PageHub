@@ -42,6 +42,11 @@ call(admin, "/admin/api/session", "POST", {"password": "incorrect"}, expected=40
 csrf = call(admin, "/admin/api/session", "POST", {"password": password})["csrf"]
 call(admin, "/admin/api/portal", expected=401)
 portal = call(admin, "/admin/api/portal", csrf=csrf)
+incomplete = {key: value for key, value in portal.items() if key != "projects"}
+incomplete["profile"] = {**portal["profile"], "name": "不应写入"}
+for invalid in (incomplete, {**incomplete, "projects": None}):
+    call(admin, "/admin/api/portal", "PUT", invalid, csrf=csrf, expected=400)
+assert call(admin, "/admin/api/portal", csrf=csrf) == portal
 portal["profile"]["signature"] = "UI integration verified."
 saved = call(admin, "/admin/api/portal", "PUT", portal, csrf=csrf)
 assert saved["revision"] == portal["revision"] + 1

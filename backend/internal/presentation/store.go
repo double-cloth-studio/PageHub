@@ -79,6 +79,9 @@ func readSettings(store registry.Store) (Settings, error) {
 	if settings.Profile.BackgroundPaths == nil {
 		settings.Profile.BackgroundPaths = []string{}
 	}
+	if settings.Projects == nil {
+		settings.Projects = []Project{}
+	}
 	return settings, nil
 }
 
@@ -126,9 +129,6 @@ func Public(store registry.Store) (Settings, error) {
 		app := byID[project.AppID]
 		return !project.DisplayEnabled || app == nil || !DisplayReady(store, *app)
 	})
-	if settings.Projects == nil {
-		settings.Projects = []Project{}
-	}
 	return settings, nil
 }
 
@@ -192,7 +192,10 @@ func localAsset(value string) bool {
 	return err == nil && parsed.Scheme == "" && parsed.Host == "" && strings.HasPrefix(parsed.Path, "/assets/") && !strings.Contains(parsed.Path, "..") && !strings.Contains(parsed.Path, "\\") && strings.HasPrefix(value, "/assets/") && filepath.Ext(parsed.Path) != ""
 }
 func validate(store registry.Store, settings Settings) error {
-	if settings.SchemaVersion != 1 || len(settings.Projects) > 500 || utf8.RuneCountInString(strings.TrimSpace(settings.Profile.Name)) < 1 || utf8.RuneCountInString(settings.Profile.Name) > 60 || utf8.RuneCountInString(settings.Profile.Signature) > 140 {
+	if settings.Projects == nil || len(settings.Projects) > 500 {
+		return errors.New("请提供完整的展示项目列表，最多 500 项")
+	}
+	if settings.SchemaVersion != 1 || utf8.RuneCountInString(strings.TrimSpace(settings.Profile.Name)) < 1 || utf8.RuneCountInString(settings.Profile.Name) > 60 || utf8.RuneCountInString(settings.Profile.Signature) > 140 {
 		return errors.New("资料无效，请检查显示名称和签名")
 	}
 	if !validImage(store, settings.Profile.AvatarPath, "avatar") {

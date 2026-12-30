@@ -39,7 +39,7 @@
 | `GET /admin/api/portal` | 完整展示配置 |
 | `POST /admin/api/portal/images` | 上传一张头像、背景图或项目图标，JSON 最大 2 MiB。成功返回 201 和 `{"path":"/_pagehub/api/portal/images/…png"}`，保留当前修订号 |
 | `GET /admin/api/portal/images/{name}` | 已保存配置中包含的图片，含隐藏项目。返回 `{"png":"…"}`，内容为 Base64 |
-| `PUT /admin/api/portal` | 提交完整展示配置，最大 256 KiB。校验准入和连续排序，内容有变化时 `revision` 加一并记录审计，原样提交不写盘。修订冲突返回 409，客户端保留草稿，重新加载前提示确认 |
+| `PUT /admin/api/portal` | 提交完整展示配置，最大 256 KiB。`projects` 必须是数组，最多 500 项。清空时提交 `[]`，省略或传 `null` 返回 400。校验准入和连续排序，内容有变化时 `revision` 加一并记录审计，原样提交不写盘。修订冲突返回 409，客户端保留草稿，重新加载前提示确认 |
 
 上传头像传 `{"png":"…"}`，背景图传 `{"background":true,"png":"…"}`，项目图标传 `{"appId":"travel-diary","png":"…"}`。背景图不能指定项目。`png` 是不带 Data URL 前缀的 Base64。服务端限制头像最长边 512 像素，背景图和图标最长边 256 像素。图片解码后重新编码为 PNG，背景图统一转为不透明灰度图。文件名包含用途、图标对应的应用 ID 和内容摘要。将返回路径填入 `profile.avatarPath`、`profile.backgroundPaths` 数组或对应项目的 `iconPath`，随配置一起保存。不能跨项目或跨用途引用托管图片。原有 `/assets/` 路径继续有效。
 

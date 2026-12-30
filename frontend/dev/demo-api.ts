@@ -6,6 +6,7 @@ import type { AppEntry, GitHubSource, GitHubVersion, Job, MaintenanceAction } fr
 import {
   defaultBackgrounds,
   maxBackgrounds,
+  maxProjects,
   defaultPresentation,
   imagePrefix,
   type ImageUpload,
@@ -467,6 +468,7 @@ export function createDemoApi({
         !profile ||
         typeof profile.name !== "string" ||
         !Array.isArray(projects) ||
+        projects.length > maxProjects ||
         projects.some((p) => typeof p?.appId !== "string")
       )
         return failure(400, "展示配置格式无效");
