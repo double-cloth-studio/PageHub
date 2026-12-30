@@ -406,7 +406,7 @@ onBeforeUnmount(() => {
     </main>
     <ToastStack ref="feedback" />
     <ConfirmDialog ref="confirmation" />
-    <DeploymentTerminal v-if="terminal" :job="terminal" :token="token" @expired="emit('expired')"
+    <DeploymentTerminal v-if="terminal" :key="terminal.id" :job="terminal" :token="token" @expired="emit('expired')"
       @close="terminal = undefined; if (showAudit) refreshAudit()" />
     <RegistrationPanel v-if="registration" :apps="apps" :mode="registration.mode" :app="registration.app" :preset="registration.template" :refresh="registration.refresh"
       :token="token" @close="registration = undefined" @expired="emit('expired')" @submitted="registered" />

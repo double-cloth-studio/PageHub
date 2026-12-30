@@ -29,9 +29,12 @@ const status = computed(() => disconnected.value ? "重新连接中" : done.valu
   screen.value.ready ? "已连接" : screen.value.state === "queued" ? "排队中" : "正在部署");
 let timer: ReturnType<typeof setTimeout>;
 let generation = 0;
+let polling = false;
 async function refresh(payload?: { line: string } | { finish: true }) {
+  if (!payload && (document.hidden || polling || sending.value || done.value)) return;
   clearTimeout(timer);
   const serial = ++generation;
+  polling = !payload;
   if (payload) sending.value = true;
   try {
     const next = await request<Screen>(url, props.token, payload ? "POST" : "GET", signal,
@@ -53,8 +56,10 @@ async function refresh(payload?: { line: string } | { finish: true }) {
     if (payload) feedback.value?.show("未确认送达，请核对最新提示。不会自动重发。","error","reply");
   } finally {
     if (!signal.aborted && serial === generation) {
+      polling = false;
       sending.value = false;
-      if (!done.value) timer = setTimeout(() => refresh(), disconnected.value ? 2500 : screen.value.ready ? 550 : 1100);
+      if (!done.value && !document.hidden)
+        timer = setTimeout(() => refresh(), disconnected.value ? 2500 : screen.value.ready ? 550 : 1100);
     }
   }
 }
@@ -68,8 +73,17 @@ function send() {
   answer.value = "";
   hidden.value = true;
 }
-onMounted(() => refresh());
+function syncVisibility() {
+  // 只暂停读取，已提交的回答仍等待原请求确认，回到前台时不重发。
+  if (document.hidden) clearTimeout(timer);
+  else void refresh();
+}
+onMounted(() => {
+  document.addEventListener("visibilitychange", syncVisibility);
+  syncVisibility();
+});
 onBeforeUnmount(() => {
+  document.removeEventListener("visibilitychange", syncVisibility);
   controller.abort();
   clearTimeout(timer);
   answer.value = "";
