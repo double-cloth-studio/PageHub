@@ -12,6 +12,7 @@ import { ApiError, isExample, request, sessionExpired } from "../../api/client";
 import SearchField from "../../ui/SearchField.vue";
 import SelectMenu from "../../ui/SelectMenu.vue";
 import SelectionBar from "./SelectionBar.vue";
+import { applicationTypes, appType, icons } from "./applications";
 import { draftKey, mergeOrder, reorder, shiftSelected } from "./project-order";
 import { useProjectSort } from "./project-sort";
 import { uploadImage } from "./project-images";
@@ -333,15 +334,19 @@ onBeforeUnmount(() => {
         <SearchField v-model="query" label="搜索项目、路径或关键词" />
         <SelectMenu v-model="visibility" :options="filters" label="展示状态" />
       </div>
-      <SelectionBar v-model="selected" :ids="visible.map((p) => p.id)" :disabled="!!dragged">
-        <button class="text-button" @click="pin(true)"><Icon name="top" :size="16" />置顶</button>
-        <button class="text-button" @click="shift(-1)"><Icon name="arrowUp" :size="16" />上移所选</button>
-        <button class="text-button" @click="shift(1)"><Icon name="arrowDown" :size="16" />下移所选</button>
-        <button class="text-button" @click="pin(false)"><Icon name="bottom" :size="16" />置底</button>
-        <button class="text-button" @click="showPicked(true)"><Icon name="eye" :size="16" />显示</button>
-        <button class="text-button" @click="showPicked(false)"><Icon name="hidden" :size="16" />隐藏</button>
-        <button class="text-button danger" @click="remove(picked)"><Icon name="trash" :size="16" />移除所选</button>
-      </SelectionBar>
+      <div class="collection-tools">
+        <SelectionBar v-if="visible.length" v-model="selected" :ids="visible.map((p) => p.id)"
+          :disabled="!!dragged" actions-target=".project-selection">
+          <button class="text-button" @click="pin(true)"><Icon name="top" :size="16" />置顶</button>
+          <button class="text-button" aria-label="上移所选" @click="shift(-1)"><Icon name="arrowUp" :size="16" />上移</button>
+          <button class="text-button" aria-label="下移所选" @click="shift(1)"><Icon name="arrowDown" :size="16" />下移</button>
+          <button class="text-button" @click="pin(false)"><Icon name="bottom" :size="16" />置底</button>
+          <button class="text-button" @click="showPicked(true)"><Icon name="eye" :size="16" />显示</button>
+          <button class="text-button" @click="showPicked(false)"><Icon name="hidden" :size="16" />隐藏</button>
+          <button class="text-button danger" aria-label="移除所选" @click="remove(picked)"><Icon name="trash" :size="16" />移除</button>
+        </SelectionBar>
+        <span role="status">共 {{ visible.length }} 项</span>
+      </div>
       <p v-if="!visible.length" class="empty-copy">
         {{ draft.projects.length ? "没有匹配的项目" : "尚未添加展示项目" }}
       </p>
@@ -466,20 +471,30 @@ onBeforeUnmount(() => {
       <div v-if="unlisted.length" class="add-projects">
         <h3>添加已登记项目</h3>
         <p class="muted">可添加已启用的公开托管应用，其他应用须先通过当前版本的离线审核。</p>
-        <button
-          v-for="app in unlisted"
-          :key="app.id"
-          class="button"
-          :disabled="!(app.displayReady ?? app.offlineReady)"
-          @click="add(app)"
-        >
-          <Icon name="plus" :size="16" />{{ app.name }}
-          <span>{{ (app.displayReady ?? app.offlineReady) ? "添加" : "暂不可展示" }}</span>
-        </button>
+        <ul class="app-table app-list" aria-label="未添加的已登记项目">
+          <li v-for="app in unlisted" :key="app.id">
+            <ProjectIcon :src="preview(app.iconPath)" :id="app.id" :name="app.name" />
+            <div class="candidate-name">
+              <strong>{{ app.name }}</strong>
+              <code>{{ app.id }}</code>
+            </div>
+            <span class="candidate-type">
+              <Icon :name="icons[appType(app)]" :size="16" />{{ applicationTypes[appType(app)] }}
+            </span>
+            <code v-if="app.path" class="candidate-path">{{ app.path }}</code>
+            <button v-if="app.displayReady ?? app.offlineReady" class="button" :aria-label="'添加 ' + app.name" @click="add(app)">
+              <Icon name="plus" :size="16" />添加
+            </button>
+            <span v-else class="candidate-unavailable">
+              <Icon name="lock" :size="15" />{{ app.visibility === "private" ? "私有应用" : "暂不可展示" }}
+            </span>
+          </li>
+        </ul>
       </div>
     </div>
-    <footer v-show="dirty || busy || conflict" class="editor-footer">
-      <div>
+    <footer class="editor-footer">
+      <div class="project-selection" :inert="busy || !!dragged"></div>
+      <div v-show="dirty || busy || conflict" class="editor-save">
         <button v-if="conflict" class="text-button" :disabled="busy" @click="reload">重新加载最新版本</button>
         <span role="status" :class="dirty ? 'unsaved' : 'muted'"
           >{{ uploading ? "图片上传中…" : dirty ? "未保存" : "已同步" }}</span
