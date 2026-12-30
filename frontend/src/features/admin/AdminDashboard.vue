@@ -303,8 +303,12 @@ onBeforeUnmount(() => {
 <template>
   <div class="admin-dashboard" :class="{ 'editing-projects': section === '展示配置' && editor?.dirty }">
     <nav aria-label="管理导航">
+      <a v-if="isExample" href="./" class="admin-brand" aria-label="返回 PageHub 首页" @click.exact.prevent="logout">
+        <Brand />
+      </a>
       <a
-        :href="isExample ? './' : '/'"
+        v-else
+        href="/"
         class="admin-brand"
         target="_blank"
         rel="noopener"

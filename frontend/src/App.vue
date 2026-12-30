@@ -181,6 +181,7 @@ async function login() {
     tokenInput.value = "";
     panel.value = "";
     mode.value = "ADMIN_PROJECTS";
+    if (isExample) history.replaceState(null, "", "?manage=1");
     void refresh(true);
   } catch (cause) {
     if (disposed) return;
@@ -259,7 +260,7 @@ function avatarClick() {
     clicks = [];
     transition?.kill();
     panel.value = "";
-    if (isExample) window.open("?manage=1", "_blank", "noopener,noreferrer");
+    if (isExample) void login();
     else mode.value = "ADMIN_AUTH_ENTRY";
   }
 }
@@ -525,10 +526,10 @@ onBeforeUnmount(() => {
       />
       <div ref="flights" class="danmaku-layer" aria-hidden="true"></div>
       <header v-if="!isGame && !inProjects" class="site-header">
-        <a :href="homeUrl" target="_blank" rel="noopener noreferrer" aria-label="PageHub 首页"><Brand /></a>
+        <a :href="homeUrl" aria-label="PageHub 首页" @click.exact.prevent="hero?.scrollIntoView()"><Brand /></a>
         <div v-if="isExample" class="example-controls">
           <span class="muted">演示数据 · 刷新还原</span>
-          <a class="button" href="?manage=1" target="_blank" rel="noopener noreferrer">
+          <a class="button" href="?manage=1" @click.exact.prevent="login">
             <Icon name="settings" :size="16" />管理演示
           </a>
         </div>
@@ -639,7 +640,7 @@ onBeforeUnmount(() => {
     </template>
     <main v-else-if="authOpen" class="login-stage">
       <section class="auth-panel">
-        <a :href="homeUrl" target="_blank" rel="noopener noreferrer" aria-label="PageHub 首页"><Brand /></a>
+        <a :href="homeUrl" aria-label="PageHub 首页"><Brand /></a>
         <h1>管理员登录</h1>
         <p>通过本机入口连接，凭据仅用于当前页面。</p>
         <form autocomplete="off" @submit.prevent="login">

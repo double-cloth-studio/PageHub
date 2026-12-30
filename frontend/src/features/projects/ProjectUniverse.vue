@@ -398,8 +398,7 @@ onBeforeUnmount(() => {
         class="project-brand"
         :href="homeUrl"
         aria-label="PageHub 首页"
-        target="_blank"
-        rel="noopener noreferrer"
+        @click.exact.prevent="emit('close')"
         ><Brand
       /></a>
       <button class="text-button back-button" aria-label="返回首页" @click="emit('close')">首页</button>

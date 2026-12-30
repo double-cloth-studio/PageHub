@@ -40,7 +40,7 @@ onMounted(async () => {
 <template>
   <main class="login-stage">
     <section class="auth-panel">
-      <a target="_blank" rel="noopener noreferrer" href="./" aria-label="PageHub 首页"><Brand /></a>
+      <a href="./" aria-label="PageHub 首页"><Brand /></a>
       <template v-if="app">
         <h1><ProjectIcon :src="app.iconPath" :name="app.name" :id="app.id" />{{ app.name }}</h1>
         <p v-if="app.description">{{ app.description }}</p>
@@ -62,7 +62,7 @@ onMounted(async () => {
         <p>演示版仅在原管理标签页显示此应用的详细信息。</p>
       </template>
       <h1 v-else-if="!loading"><Icon name="search" />未找到示例项目</h1>
-      <a target="_blank" rel="noopener noreferrer" class="button" href="./"><Icon name="back" :size="16" />返回示例首页</a>
+      <a class="button" href="./"><Icon name="back" :size="16" />返回示例首页</a>
     </section>
   </main>
 </template>
