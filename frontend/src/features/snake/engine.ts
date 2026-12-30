@@ -8,7 +8,7 @@ const vectors: Record<Direction, Cell> = {
   right: { x: 1, y: 0 },
 };
 const directions = Object.values(vectors);
-const automaticRestartDelay = 12;
+export const automaticSpeed = 6;
 export const same = (a: Cell, b: Cell) => a.x === b.x && a.y === b.y;
 
 // 偶数列棋盘的闭合回路，预留最上行作为返回通道。
@@ -131,12 +131,12 @@ export class SnakeEngine {
     this.placeFood(mode === "auto");
   }
 
-  manual(direction: Direction) {
+  manual(direction?: Direction) {
     this.restartTicks = 0;
     this.mode = "manual";
     this.plan = [];
     this.turned = false;
-    this.turn(direction);
+    if (direction) this.turn(direction);
   }
 
   automatic() {
@@ -361,7 +361,7 @@ export class SnakeEngine {
     const eating = !!this.food && same(next, this.food);
     const solid = this.cells.length - (eating && !this.recycling ? 0 : 1);
     if (!this.inside(next) || this.cells.some((cell, i) => i < solid && same(cell, next))) {
-      if (this.mode === "auto") this.restartTicks = automaticRestartDelay;
+      if (this.mode === "auto") this.restartTicks = automaticSpeed;
       this.mode = "dead";
       return;
     }

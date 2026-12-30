@@ -36,7 +36,7 @@ export const defaultPresentation: Presentation = {
   revision: 0,
   profile: {
     name: "Double Cloth",
-    signature: "Build. Explore. Create.",
+    signature: "Explore. Build. Create.",
     avatarPath: "/assets/avatar.webp",
     githubUrl: "https://github.com/double-cloth-studio",
   },

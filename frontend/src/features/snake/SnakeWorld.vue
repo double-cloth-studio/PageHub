@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { onMounted, onUnmounted, ref, watch } from "vue";
-import { SnakeEngine, type Direction } from "./engine";
+import { automaticSpeed, SnakeEngine, type Direction } from "./engine";
 import { createSnakeRenderer } from "./renderer";
 
 const props = defineProps<{ active: boolean }>();
@@ -95,7 +95,7 @@ function syncClock() {
     props.active &&
     !document.hidden &&
     (engine.isAutomatic || engine.mode === "manual");
-  const next = active ? 1000 / (engine.isAutomatic ? 12 : engine.speed) : 0;
+  const next = active ? 1000 / (engine.isAutomatic ? automaticSpeed : engine.speed) : 0;
   if (interval === next) return;
   const now = performance.now();
   if (interval) {
@@ -113,7 +113,7 @@ function interact(x: number, y: number) {
 function ripple(event: PointerEvent) {
   if (interval) renderer?.ripple(event);
 }
-function start(direction: Direction) {
+function start(direction?: Direction) {
   engine.manual(direction);
   renderer?.draw();
   syncClock();

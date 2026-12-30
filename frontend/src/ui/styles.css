@@ -510,10 +510,7 @@ button[aria-busy="true"] {
 }
 .message {
   animation: reveal var(--panel);
-  box-shadow: inset 3px 0 var(--edge);
-}
-.message.error {
-  box-shadow: inset 3px 0 var(--error);
+  overflow-wrap: anywhere;
 }
 :is(.service-list, .app-list, .project-list) > li {
   animation: reveal var(--panel) calc(var(--order) * 20ms) backwards;

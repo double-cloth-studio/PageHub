@@ -5,11 +5,12 @@ const highlightTime = 240;
 export const reactionDuration = travelTime + highlightTime;
 export const placementDuration = 420;
 
-// 光带按蛇节传播，长蛇也能在一秒内完成整次动画。
-export function wave(age: number, offset: number, length: number) {
-  const delay = Math.min(36, travelTime / length);
-  const t = (age - Math.abs(offset) * delay) / highlightTime;
-  return t > 0 && t < 1 ? Math.sin(Math.PI * t) ** 2 : 0;
+// 每节延迟固定，强度随传播距离衰减，长蛇也不会整条同时闪亮。
+export function wave(age: number, offset: number) {
+  const distance = Math.abs(offset);
+  const t = (age - distance * 30) / highlightTime;
+  if (t <= 0 || t >= 1 || distance * 30 >= travelTime) return 0;
+  return (Math.sin(Math.PI * t) * (1 - (distance * 30) / travelTime)) ** 2;
 }
 
 export function fillTile(ctx: CanvasRenderingContext2D, tile: Tile, scale: number) {

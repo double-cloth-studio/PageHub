@@ -12,6 +12,7 @@ const flying = defineModel<boolean>("flying", { default: false });
 const reconnecting = ref(false);
 const deleting = ref("");
 const messages = ref<Message[]>([]);
+const recent = computed(() => props.token ? messages.value : messages.value.slice(0, 5));
 const content = ref("");
 const error = ref("");
 const available = ref(false);
@@ -244,7 +245,7 @@ onMounted(() => {
       messages.value.length &&
       !document.hidden
     )
-      emit("message", messages.value[Math.floor(replay / 18) % messages.value.length]!);
+      emit("message", recent.value[Math.floor(replay / 18) % recent.value.length]!);
   }, 1000);
 });
 onBeforeUnmount(() => {
@@ -319,10 +320,10 @@ onBeforeUnmount(() => {
       {{ error }}<button v-if="!available" class="text-button" @click="load">重试</button>
     </p>
     <h3 class="history-heading">
-      最近弹幕 <span class="mono muted">{{ messages.length }}</span>
+      最近弹幕 <span class="mono muted">{{ recent.length }}</span>
     </h3>
     <TransitionGroup tag="ol" class="message-history" name="rows">
-      <li v-for="message in messages" :key="message.id">
+      <li v-for="message in recent" :key="message.id">
         <div>
           <p>{{ message.content }}</p>
           <time :datetime="message.created_at">{{

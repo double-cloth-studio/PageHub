@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { loadModule } from "./load-module.mjs";
 
-const { SnakeEngine, hamiltonian } = await loadModule(
+const { SnakeEngine, hamiltonian, automaticSpeed } = await loadModule(
   "../src/features/snake/engine.ts",
 );
 const { wave } = await loadModule("../src/features/snake/effects.ts");
@@ -193,7 +193,7 @@ test("自动蛇无路可走时等待后重启，手动死亡不重启", () => {
   engine.tick();
   assert.equal(engine.mode, "dead");
   assert.equal(engine.isAutomatic, true);
-  for (let step = 0; step < 11; step++) engine.tick();
+  for (let step = 0; step < automaticSpeed - 1; step++) engine.tick();
   assert.equal(engine.mode, "dead");
   engine.tick();
   assert.equal(engine.mode, "auto");
@@ -246,12 +246,25 @@ test("手动点击与键盘共用转向限制，暂停和终局忽略点击", ()
     assert.deepEqual(engine.food, food);
   }
 });
-test("进食光带从头到尾依次经过，摸蛇向两侧传播并在长蛇上及时消退", () => {
-  assert.equal(wave(120, 0, 36), 1);
-  assert.equal(wave(120, 10, 36), 0);
-  assert.equal(wave(420, 18, 36), 1);
-  assert.equal(wave(420, -18, 36), 1);
-  assert.equal(wave(840, 319, 320), 0);
+test("进食与摸蛇的反馈随距离衰减，长蛇尾端不再闪烁", () => {
+  assert.equal(wave(120, 0), 1);
+  assert.equal(wave(120, 10), 0);
+  for (let i = 1; i <= 20; i++) {
+    const age = 120 + i * 30;
+    assert.ok(wave(age, i) < wave(age - 30, i - 1));
+    assert.equal(wave(age, i), wave(age, -i));
+  }
+  assert.equal(wave(720, 20), 0);
+  assert.equal(wave(840, 319), 0);
+});
+test("按钮接管不消耗第一次转向", () => {
+  const engine = new SnakeEngine(12, 10);
+  engine.cells = [{ x: 4, y: 3 }, { x: 3, y: 3 }];
+  engine.direction = "right";
+  engine.manual();
+  assert.equal(engine.direction, "right");
+  engine.turn("down");
+  assert.equal(engine.direction, "down");
 });
 test("手动重开恰在回路拐点时，不能转向颈部", () => {
   const engine = new SnakeEngine(8, 8, () => 0);

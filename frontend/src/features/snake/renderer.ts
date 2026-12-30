@@ -231,7 +231,7 @@ export function createSnakeRenderer(
       if (index === 0 && engine.mode === "dead") ctx.fillStyle = color("error");
       ctx.fillRect(rect.x, rect.y, rect.width, rect.height);
       for (const reaction of reactions) {
-        const strength = wave(now - reaction.start, index - reaction.index, engine.cells.length);
+        const strength = wave(now - reaction.start, index - reaction.index);
         if (!strength) continue;
         ctx.globalAlpha = opacity(point) * strength;
         ctx.fillStyle = color(reaction.type === "bite" ? "error" : "manual-head");
@@ -240,8 +240,12 @@ export function createSnakeRenderer(
     }
     for (const { point, start, type } of reactions) {
       ctx.globalAlpha = opacity(point);
-      const paint = type === "bite" ? drawBite : drawHeart;
-      paint(ctx, mark(point, 4), now - start, color);
+      const rect = mark(point, 4);
+      if (type === "bite") {
+        drawBite(ctx, rect, now - start, color);
+        ctx.globalAlpha = opacity(point);
+      }
+      drawHeart(ctx, rect, now - start, color);
     }
     const head = engine.cells[0]!;
     ctx.globalAlpha = opacity(head);

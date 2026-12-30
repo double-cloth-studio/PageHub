@@ -359,6 +359,11 @@ function clickBoard(event: MouseEvent) {
     return;
   world.value?.interact(event.clientX, event.clientY);
 }
+function startGame(direction?: Direction) {
+  if (mode.value !== "HOME_AUTO" || panel.value || !world.value) return;
+  mode.value = "GAME_RUNNING";
+  world.value.start(direction);
+}
 function keyboard(event: KeyboardEvent) {
   if (adminMode.value || event.defaultPrevented) return;
   if (
@@ -403,10 +408,8 @@ function keyboard(event: KeyboardEvent) {
         world.value?.speed(direction === "up" ? 1 : -1);
       return;
     }
-    if (mode.value === "HOME_AUTO") {
-      mode.value = "GAME_RUNNING";
-      world.value?.start(direction);
-    } else if (mode.value === "GAME_RUNNING") world.value?.turn(direction);
+    if (mode.value === "HOME_AUTO") startGame(direction);
+    else if (mode.value === "GAME_RUNNING") world.value?.turn(direction);
     return;
   }
   if (
@@ -525,7 +528,7 @@ onBeforeUnmount(() => {
       />
       <div ref="flights" class="danmaku-layer" aria-hidden="true"></div>
       <header v-if="!isGame && !inProjects" class="site-header">
-        <a :href="homeUrl" aria-label="PageHub 首页" @click="navigateHome"><Brand /></a>
+        <a :href="homeUrl" target="_blank" rel="noopener noreferrer" aria-label="PageHub 首页" @click="navigateHome"><Brand /></a>
         <div v-if="isExample" class="example-controls">
           <span class="muted">演示数据 · 刷新还原</span>
           <button class="button" :disabled="loginBusy" @click="login">
@@ -559,11 +562,11 @@ onBeforeUnmount(() => {
             </button>
           </div>
           <div class="hero-group identity-group">
-            <h1 :class="{ 'long-name': settings.profile.name.length > 20 }">
-              {{ settings.profile.name
-              }}<svg class="name-dot" viewBox="0 0 10 10" aria-hidden="true">
-                <path fill="currentColor" d="M0 0h10v10H0z" />
-              </svg>
+            <h1 v-if="settings.profile.name === 'Double Cloth'" aria-label="Double Cloth">
+              Double<span class="name-dot" aria-hidden="true"></span>Cloth
+            </h1>
+            <h1 v-else :class="{ 'long-name': settings.profile.name.length > 20 }">
+              {{ settings.profile.name }}<span class="name-dot" aria-hidden="true"></span>
             </h1>
             <p v-if="settings.profile.signature">{{ settings.profile.signature }}</p>
           </div>
@@ -572,12 +575,15 @@ onBeforeUnmount(() => {
               <span>查看项目<small lang="en">Explore projects</small></span>
               <Icon name="arrow" :size="26" />
             </button>
-            <p v-if="desktop" class="keyboard-hint">
-              <kbd v-for="key in ['arrowUp', 'arrowDown', 'back', 'arrow']" :key="key"
-                ><Icon :name="key" :size="16"
-              /></kbd>
-              <span>方向键接管小蛇<template v-if="!paused"> · 点击棋盘投喂</template></span>
-            </p>
+            <button class="button keyboard-hint" aria-label="接管小蛇" @click="startGame()">
+              <template v-if="desktop">
+                <kbd v-for="key in ['arrowUp', 'arrowDown', 'back', 'arrow']" :key="key">
+                  <Icon :name="key" :size="16" />
+                </kbd>
+              </template>
+              <span>{{ desktop ? "方向键接管小蛇" : "接管小蛇" }}</span>
+              <Icon name="play" :size="16" />
+            </button>
           </div>
         </main>
       </div>
@@ -636,7 +642,7 @@ onBeforeUnmount(() => {
     </template>
     <main v-else-if="authOpen" class="login-stage">
       <section class="auth-panel">
-        <a :href="homeUrl" aria-label="PageHub 首页"><Brand /></a>
+        <a :href="homeUrl" target="_blank" rel="noopener noreferrer" aria-label="PageHub 首页"><Brand /></a>
         <h1>管理员登录</h1>
         <p>通过本机入口连接，凭据仅用于当前页面。</p>
         <form autocomplete="off" @submit.prevent="login">

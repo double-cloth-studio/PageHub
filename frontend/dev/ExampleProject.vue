@@ -25,7 +25,7 @@ onMounted(async () => {
 <template>
   <main class="login-stage">
     <section class="auth-panel">
-      <a href="./" aria-label="PageHub 首页"><Brand /></a>
+      <a target="_blank" rel="noopener noreferrer" href="./" aria-label="PageHub 首页"><Brand /></a>
       <template v-if="app">
         <h1><ProjectIcon :src="app.iconPath" :name="app.name" :id="app.id" />{{ app.name }}</h1>
         <p>{{ app.description }}</p>
@@ -38,12 +38,12 @@ onMounted(async () => {
           <strong>{{ app.path }}</strong>
           {{ app.kind === "static" ? "映射到站点的静态文件。" : "下的请求转发给应用服务。" }}
         </p>
-        <a v-if="online.has(project)" class="button primary" :href="online.get(project)">
+        <a target="_blank" rel="noopener noreferrer" v-if="online.has(project)" class="button primary" :href="online.get(project)">
           打开 {{ app.name }} 在线示例<Icon name="external" :size="16" />
         </a>
       </template>
       <h1 v-else-if="!loading"><Icon name="search" />未找到示例项目</h1>
-      <a class="button" href="./"><Icon name="back" :size="16" />返回示例首页</a>
+      <a target="_blank" rel="noopener noreferrer" class="button" href="./"><Icon name="back" :size="16" />返回示例首页</a>
     </section>
   </main>
 </template>

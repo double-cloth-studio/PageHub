@@ -4,7 +4,7 @@ defineProps<{ mode: string; score: number; speed: number; desktop: boolean }>();
 const emit = defineEmits<{ close: []; pause: []; reset: [] }>();
 </script>
 <template>
-  <section class="game-interface" aria-label="桌面贪吃蛇">
+  <section class="game-interface" aria-label="贪吃蛇">
     <div class="game-hud">
       <div>
         <Icon name="trophy" :size="16" />得分
@@ -52,7 +52,8 @@ const emit = defineEmits<{ close: []; pause: []; reset: [] }>();
         </button>
       </div>
     </div>
-    <p v-if="desktop" class="game-help">
+    <p v-if="!desktop" class="game-help">轻触棋盘转向</p>
+    <p v-else class="game-help">
       方向键或点击棋盘转向　 Shift + <Icon name="arrowUp" :size="16" /> /
       <Icon name="arrowDown" :size="16" /> 调速　 空格暂停　 Esc 退出
     </p>
