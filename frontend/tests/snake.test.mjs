@@ -249,12 +249,13 @@ test("手动点击与键盘共用转向限制，暂停和终局忽略点击", ()
 test("进食与摸蛇的反馈随距离衰减，长蛇尾端不再闪烁", () => {
   assert.equal(wave(120, 0), 1);
   assert.equal(wave(120, 10), 0);
-  for (let i = 1; i <= 20; i++) {
+  for (let i = 1; i <= 32; i++) {
     const age = 120 + i * 30;
     assert.ok(wave(age, i) < wave(age - 30, i - 1));
     assert.equal(wave(age, i), wave(age, -i));
   }
-  assert.equal(wave(720, 20), 0);
+  assert.ok(wave(720, 20) > 0.1);
+  assert.equal(wave(1080, 32), 0);
   assert.equal(wave(840, 319), 0);
 });
 test("按钮接管不消耗第一次转向", () => {

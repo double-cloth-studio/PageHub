@@ -317,7 +317,7 @@
 @media (max-width: 680px) and (min-height: 521px) {
   .universe-header {
     display: grid;
-    grid-template-columns: 1fr auto auto;
+    grid-template-columns: auto 1fr auto;
     padding: calc(8px + env(safe-area-inset-top)) var(--pad) 12px;
   }
   .universe-header .search kbd {

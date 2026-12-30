@@ -402,6 +402,7 @@ onBeforeUnmount(() => {
         rel="noopener noreferrer"
         ><Brand
       /></a>
+      <button class="text-button back-button" aria-label="返回首页" @click="emit('close')">首页</button>
       <h1>
         项目空间
         <span class="mono" aria-live="polite"
@@ -429,9 +430,6 @@ onBeforeUnmount(() => {
           <Icon name="list" />
         </button>
       </div>
-      <button class="button back-button" aria-label="返回首页" @click="emit('close')">
-        <Icon name="back" :size="17" />首页
-      </button>
     </header>
     <section
       ref="surface"

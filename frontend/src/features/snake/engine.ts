@@ -8,7 +8,7 @@ const vectors: Record<Direction, Cell> = {
   right: { x: 1, y: 0 },
 };
 const directions = Object.values(vectors);
-export const automaticSpeed = 6;
+export const automaticSpeed = 8;
 export const same = (a: Cell, b: Cell) => a.x === b.x && a.y === b.y;
 
 // 偶数列棋盘的闭合回路，预留最上行作为返回通道。

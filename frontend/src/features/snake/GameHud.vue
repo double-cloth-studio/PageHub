@@ -47,9 +47,7 @@ const emit = defineEmits<{ close: []; pause: []; reset: [] }>();
         <button class="button" :class="{ primary: mode !== 'GAME_PAUSED' }" @click="emit('reset')">
           <Icon name="reset" :size="16" />重新开始
         </button>
-        <button class="text-button" @click="emit('close')">
-          <Icon name="back" :size="16" />返回首页
-        </button>
+        <button class="text-button" @click="emit('close')">返回首页</button>
       </div>
     </div>
     <p v-if="!desktop" class="game-help">轻触棋盘转向</p>

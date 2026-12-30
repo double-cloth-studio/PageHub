@@ -118,7 +118,7 @@
   height: 0.165em;
   color: var(--brand);
   vertical-align: baseline;
-  margin-left: 0.05em;
+  margin-left: 0.115em;
 }
 .identity-group p {
   font-size: clamp(19px, 1.65vw, 25px);
