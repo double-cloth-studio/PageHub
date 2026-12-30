@@ -47,6 +47,7 @@ test("演示服务隔离公开与管理接口，并通过任务 ID 查询终态"
   const save = () =>
     call("/admin/api/portal", { headers, method: "PUT", body: JSON.stringify(draft) });
   draft.revision = (await (await save()).json()).revision;
+  assert.equal((await (await save()).json()).revision, draft.revision);
   const visible = await call(path);
   assert.equal(visible.headers.get("Content-Type"), "image/png");
   assert.deepEqual(Buffer.from(await visible.arrayBuffer()), Buffer.from(png, "base64"));

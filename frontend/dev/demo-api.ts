@@ -1,3 +1,4 @@
+import { draftKey } from "../src/features/admin/project-order";
 import type { AppEntry, Job, MaintenanceAction } from "../src/models/app";
 import {
   defaultPresentation,
@@ -329,7 +330,9 @@ export function createDemoApi({
         projects.some((p) => p.iconPath && !validImage(p.iconPath, p.appId))
       )
         return failure(400, "请检查显示名称、头像和项目图标");
-      settings = { schemaVersion, profile, projects, revision: revision + 1 };
+      const next = { schemaVersion, profile, projects, revision: revision + 1 };
+      if (draftKey(settings) === draftKey(next)) return Response.json(settings);
+      settings = next;
       record("portal", "portal.update");
       return Response.json(settings);
     }

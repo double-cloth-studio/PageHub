@@ -6,6 +6,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -141,8 +142,11 @@ func Save(store registry.Store, next Settings) (Settings, error) {
 	if err = validate(store, next); err != nil {
 		return next, err
 	}
-	next.Revision++
 	sort.Slice(next.Projects, func(i, j int) bool { return next.Projects[i].DisplayOrder < next.Projects[j].DisplayOrder })
+	if current.Profile == next.Profile && slices.EqualFunc(current.Projects, next.Projects, sameProject) {
+		return current, nil
+	}
+	next.Revision++
 	if err = registry.WriteJSON(store.Path("state", "portal", "ui-settings.previous.json"), current, 0600); err != nil {
 		return next, err
 	}
@@ -152,6 +156,14 @@ func Save(store registry.Store, next Settings) (Settings, error) {
 	}
 	return next, err
 }
+
+// 旧配置省略 sourceType 时也表示应用。可选关键词的空数组与 nil 等价。
+func sameProject(a, b Project) bool {
+	return a.ID == b.ID && a.AppID == b.AppID && a.DisplayOrder == b.DisplayOrder &&
+		a.TitleOverride == b.TitleOverride && a.DescriptionOverride == b.DescriptionOverride &&
+		a.DisplayEnabled == b.DisplayEnabled && a.IconPath == b.IconPath && slices.Equal(a.Keywords, b.Keywords)
+}
+
 func localAsset(value string) bool {
 	parsed, err := url.Parse(value)
 	return err == nil && parsed.Scheme == "" && parsed.Host == "" && strings.HasPrefix(parsed.Path, "/assets/") && !strings.Contains(parsed.Path, "..") && !strings.Contains(parsed.Path, "\\") && strings.HasPrefix(value, "/assets/") && filepath.Ext(parsed.Path) != ""

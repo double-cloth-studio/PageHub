@@ -77,12 +77,51 @@
   animation: turn 600ms ease-out;
 }
 .toolbar {
-  margin-bottom: 24px;
-  max-width: 724px;
-  gap: 16px;
+  margin: 16px 0;
+  flex-wrap: wrap;
+  gap: 12px;
 }
 .toolbar .select-field {
   flex: 0 0 184px;
+}
+.toolbar .search {
+  flex: 1 1 240px;
+  min-width: 0;
+}
+.selection-bar,
+.selection-bar label {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.selection-bar {
+  min-height: 42px;
+  margin-bottom: 8px;
+  flex-wrap: wrap;
+  color: var(--muted);
+  font-size: 13px;
+}
+.selection-bar label {
+  cursor: pointer;
+  padding: 8px 10px;
+}
+.selection-bar .text-button {
+  padding: 6px;
+  min-height: 36px;
+}
+.admin-dashboard input.select-row {
+  cursor: pointer;
+  margin: 0;
+  padding: 0;
+  width: 17px;
+  height: 17px;
+  min-height: 0;
+  flex: none;
+  justify-self: center;
+  accent-color: var(--success);
+}
+.admin-dashboard li.selected {
+  background: color-mix(in srgb, var(--success) 8%, var(--sheet));
 }
 .feedback {
   position: sticky;
@@ -323,7 +362,7 @@
   font-size: 12px;
   font-variant-numeric: tabular-nums;
 }
-.manager-panel :is(input:not([type="file"]), textarea) {
+.manager-panel :is(input:not([type="file"], [type="checkbox"], [type="search"]), textarea) {
   padding: 10px 14px;
   min-height: 44px;
   line-height: 1.5;
@@ -334,14 +373,14 @@
 .manager-panel :is(input, textarea):hover {
   border-color: var(--control);
 }
-.manager-panel :is(input:not([type="file"]), textarea):focus {
+.manager-panel :is(input:not([type="file"], [type="checkbox"], [type="search"]), textarea):focus {
   outline: none;
   background: var(--page);
   border-color: var(--muted);
   box-shadow: 0 0 0 3px #cad8e619;
 }
 .editor-list {
-  margin-top: 16px;
+  margin-top: 8px;
   position: relative;
   overflow-anchor: none;
 }
@@ -372,7 +411,7 @@
 }
 .edit-row {
   display: grid;
-  grid-template-columns: 36px auto minmax(0, 1fr) auto;
+  grid-template-columns: 24px 32px auto minmax(0, 1fr) auto;
   align-items: center;
   gap: 12px;
   padding: 12px 8px;
@@ -640,7 +679,7 @@
     margin-right: auto;
   }
   .edit-row {
-    grid-template-columns: 36px auto minmax(0, 1fr);
+    grid-template-columns: 24px 32px auto minmax(0, 1fr);
     gap: 4px 8px;
     padding: 12px 8px 4px;
   }
@@ -758,7 +797,7 @@
   }
   .toolbar {
     gap: 20px;
-    max-width: 784px;
+    flex-wrap: wrap;
     margin-bottom: 28px;
   }
   .toolbar .select-field {

@@ -54,6 +54,10 @@ func TestSettingsRevisionConflict(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	if unchanged, err := Save(store, first); err != nil || unchanged.Revision != 0 {
+		t.Fatalf("相同配置不应创建版本 %v %v", unchanged, err)
+	}
+	first.Profile.Signature = "已修改"
 	saved, err := Save(store, first)
 	if err != nil {
 		t.Fatal(err)
@@ -63,6 +67,9 @@ func TestSettingsRevisionConflict(t *testing.T) {
 	}
 	if _, err = Save(store, first); !errors.Is(err, ErrConflict) {
 		t.Fatalf("未拒绝并发覆盖 %v", err)
+	}
+	if unchanged, err := Save(store, saved); err != nil || unchanged.Revision != saved.Revision {
+		t.Fatalf("重复提交不应创建版本 %v %v", unchanged, err)
 	}
 	saved.Profile.AvatarPath = "https://remote/avatar.webp"
 	if _, err = Save(store, saved); err == nil {

@@ -1,16 +1,18 @@
 import { nextTick, onBeforeUnmount, ref, shallowRef } from "vue";
+import { reorder } from "./project-order";
 import type { DisplayProject } from "../../models/presentation";
 
 // 拖动时只预排列表。松手才写入草稿，取消时恢复原顺序。
-export function useProjectSort(commit: (from: number, to: number) => void) {
+export function useProjectSort(commit: (ordered: DisplayProject[]) => void) {
   const dragged = ref("");
   const order = shallowRef<DisplayProject[]>();
   let cancel: (() => void) | undefined;
   onBeforeUnmount(() => cancel?.());
 
-  function start(event: PointerEvent, projects: DisplayProject[], from: number) {
+  function start(event: PointerEvent, projects: DisplayProject[], from: number, selection: Set<string>) {
     if (!event.isPrimary || event.button !== 0 || cancel) return;
     event.preventDefault();
+    const ids = new Set(selection);
     const row = (event.currentTarget as HTMLElement).closest("li")!;
     const list = row.closest("ol")!;
     const workspace = list.closest<HTMLElement>(".workspace")!;
@@ -42,9 +44,7 @@ export function useProjectSort(commit: (from: number, to: number) => void) {
       while (next < centers.length - 1 && top + height > centers[next + 1]) next++;
       if (next !== target) {
         target = next;
-        const items = [...projects];
-        items.splice(target, 0, ...items.splice(from, 1));
-        order.value = items;
+        order.value = reorder(projects, from, target, ids);
       }
       nextTick(() => {
         if (dragged.value) row.style.translate = "0 " + (top - row.offsetTop) + "px";
@@ -53,7 +53,7 @@ export function useProjectSort(commit: (from: number, to: number) => void) {
     function tick() {
       frame = 0;
       const upper = workspace.getBoundingClientRect().top + 48;
-      const lower = footer.getBoundingClientRect().top - 48;
+      const lower = (footer.offsetHeight ? footer.getBoundingClientRect().top : workspace.getBoundingClientRect().bottom) - 48;
       const speed = Math.min(0, y - upper) + Math.max(0, y - lower);
       if (speed) {
         const before = workspace.scrollTop;
@@ -71,7 +71,7 @@ export function useProjectSort(commit: (from: number, to: number) => void) {
       if (event.pointerId !== pointer) return;
       y = event.clientY;
       update();
-      commit(from, target);
+      if (order.value) commit(order.value);
       finish();
     }
     function escape(event: KeyboardEvent) {

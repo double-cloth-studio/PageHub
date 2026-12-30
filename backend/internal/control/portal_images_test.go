@@ -138,6 +138,12 @@ func TestPortalImages(t *testing.T) {
 	if _, err := os.Stat(name); err != nil {
 		t.Fatal("未保留上一版本的图片")
 	}
+	revision := settings.Revision
+	save(200)
+	if _, err := os.Stat(name); err != nil || settings.Revision != revision {
+		t.Fatal("无变化提交不应替换上一版本或回收其图片")
+	}
+	settings.Profile.Signature = "新的展示版本"
 	save(200)
 	if _, err := os.Stat(name); !os.IsNotExist(err) {
 		t.Fatal("未清理已过期的无引用图片")

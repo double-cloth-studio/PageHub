@@ -103,7 +103,9 @@ func (m *Manager) portalRoutes(mux *http.ServeMux) {
 			httpapi.Fail(w, 400, err.Error())
 			return
 		}
-		m.recordPortalAudit("portal.update", "portal", "succeeded")
+		if result.Revision != settings.Revision {
+			m.recordPortalAudit("portal.update", "portal", "succeeded")
+		}
 		httpapi.JSON(w, 200, result)
 	})
 	socialURL, _ := url.Parse("http://social")

@@ -9,6 +9,10 @@ import {
   type Presentation,
 } from "../../models/presentation";
 import { ApiError, isExample, request, sessionExpired } from "../../api/client";
+import SearchField from "../../ui/SearchField.vue";
+import SelectMenu from "../../ui/SelectMenu.vue";
+import SelectionBar from "./SelectionBar.vue";
+import { draftKey, mergeOrder, reorder, shiftSelected } from "./project-order";
 import { useProjectSort } from "./project-sort";
 import { uploadImage } from "./project-images";
 import ImagePicker from "./ImagePicker.vue";
@@ -32,8 +36,9 @@ const draft = ref<Presentation>(structuredClone(toRaw(props.settings)));
 const error = ref("");
 const conflict = ref(false);
 const saving = ref(false);
-const dirty = ref(false);
-const { dragged, order, start } = useProjectSort(move);
+const savedKey = computed(() => draftKey(props.settings));
+const dirty = computed(() => draftKey(draft.value) !== savedKey.value);
+const { dragged, order, start } = useProjectSort(commitOrder);
 const expanded = ref("");
 const failedAvatar = ref("");
 const uploading = ref("");
@@ -103,7 +108,6 @@ function changeImage(path: string, project?: DisplayProject) {
     failedAvatar.value = "";
     draft.value.profile.avatarPath = path;
   }
-  dirty.value = true;
 }
 async function upload(file: File, project?: DisplayProject) {
   if (busy.value) return;
@@ -127,18 +131,44 @@ const unlisted = computed(() => {
   const ids = new Set(draft.value.projects.map((project) => project.appId));
   return props.apps.filter((app) => !ids.has(app.id));
 });
+const query = ref("");
+const visibility = ref("all");
+const filters = [
+  { title: "全部项目", value: "all", icon: "grid" },
+  { title: "已显示", value: "shown", icon: "check" },
+  { title: "已隐藏", value: "hidden", icon: "minus" },
+];
+const selected = ref(new Set<string>());
+const visible = computed(() => {
+  const q = query.value.trim().toLowerCase();
+  return draft.value.projects.filter((p) => {
+    const app = byId.value.get(p.appId);
+    return (visibility.value === "all" || p.displayEnabled === (visibility.value === "shown")) &&
+      (!q || [projectName(p), p.appId, p.descriptionOverride, app?.name, app?.path, ...(p.keywords || [])]
+        .some((value) => value?.toLowerCase().includes(q)));
+  });
+});
+const picked = computed(() => visible.value.filter((p) => selected.value.has(p.id)));
+watch([query, visibility], () => selected.value.clear());
+watch(visible, (rows) => {
+  const available = new Set(rows.map((p) => p.id));
+  for (const id of selected.value) if (!available.has(id)) selected.value.delete(id);
+});
+function commitOrder(rows: DisplayProject[]) {
+  draft.value.projects = mergeOrder(draft.value.projects, rows);
+}
 function move(from: number, to: number) {
-  if (
-    from < 0 ||
-    from >= draft.value.projects.length ||
-    from === to ||
-    to < 0 ||
-    to >= draft.value.projects.length
-  )
-    return;
-  const project = draft.value.projects.splice(from, 1)[0]!;
-  draft.value.projects.splice(to, 0, project);
-  dirty.value = true;
+  commitOrder(reorder(visible.value, from, to, new Set()));
+}
+function shift(step: -1 | 1) {
+  commitOrder(shiftSelected(visible.value, selected.value, step));
+}
+function pin(top: boolean) {
+  const rest = visible.value.filter((p) => !selected.value.has(p.id));
+  commitOrder(top ? [...picked.value, ...rest] : [...rest, ...picked.value]);
+}
+function showPicked(shown: boolean) {
+  for (const p of picked.value) p.displayEnabled = shown;
 }
 function add(app: AppEntry) {
   draft.value.projects.push({
@@ -150,22 +180,15 @@ function add(app: AppEntry) {
     titleOverride: "",
     keywords: [],
   });
-  dirty.value = true;
 }
-async function remove(project: DisplayProject) {
-  if (
-    !(await confirmation.value?.ask(
-      "移除展示项？",
-      `${project.titleOverride || project.appId} 将从主页移除，应用数据会保留。`,
-      "移除",
-    ))
-  )
-    return;
-  draft.value.projects = draft.value.projects.filter((item) => item.id !== project.id);
-  dirty.value = true;
+async function remove(rows: DisplayProject[]) {
+  const ids = new Set(rows.map((row) => row.id));
+  const subject = rows.length === 1 ? projectName(rows[0]) : `所选 ${rows.length} 个项目`;
+  if (!(await confirmation.value?.ask("移除展示项？", `${subject} 将从主页移除，应用数据会保留。`, "移除"))) return;
+  draft.value.projects = draft.value.projects.filter((item) => !ids.has(item.id));
 }
 async function save() {
-  if (busy.value || dragged.value) return;
+  if (busy.value || dragged.value || !dirty.value || conflict.value) return;
   saving.value = true;
   error.value = "";
   draft.value.projects.forEach((project, index) => {
@@ -180,7 +203,7 @@ async function save() {
       draft.value,
     );
     if (signal.aborted) return;
-    dirty.value = false;
+    selected.value.clear();
     imageErrors.value.clear();
     draft.value = structuredClone(result);
     conflict.value = false;
@@ -207,7 +230,7 @@ async function reload() {
     if (signal.aborted) return;
     draft.value = structuredClone(latest);
     imageErrors.value.clear();
-    dirty.value = false;
+    selected.value.clear();
     conflict.value = false;
     error.value = "";
     emit("reload", latest);
@@ -238,12 +261,11 @@ function keywords(project: DisplayProject, event: Event) {
     .split(/[,，]/)
     .map((word) => word.trim())
     .filter(Boolean);
-  dirty.value = true;
 }
 function undo() {
   draft.value = structuredClone(toRaw(props.settings));
   imageErrors.value.clear();
-  dirty.value = false;
+  selected.value.clear();
   conflict.value = false;
   error.value = "";
 }
@@ -262,7 +284,7 @@ onBeforeUnmount(() => {
 <template>
   <section class="manager-panel" aria-label="展示配置" :aria-busy="busy">
     <ConfirmDialog ref="confirmation" />
-    <div :inert="busy" @input="dirty = true">
+    <div :inert="busy">
       <h2>个人资料</h2>
       <div class="profile-fields">
         <ImagePicker
@@ -300,18 +322,36 @@ onBeforeUnmount(() => {
         </label>
       </div>
       <h2>项目排序</h2>
-      <p class="muted">拖动或用上下按钮调整顺序。排在前面的项目优先出现在首屏。</p>
+      <p class="muted">拖动手柄调整顺序。勾选后可成组拖动，筛选时只移动匹配的项目。</p>
+      <div class="toolbar">
+        <SearchField v-model="query" label="搜索项目、路径或关键词" />
+        <SelectMenu v-model="visibility" :options="filters" label="展示状态" />
+      </div>
+      <SelectionBar v-model="selected" :ids="visible.map((p) => p.id)" :disabled="!!dragged">
+        <button class="text-button" @click="pin(true)">置顶</button>
+        <button class="text-button" @click="shift(-1)">上移所选</button>
+        <button class="text-button" @click="shift(1)">下移所选</button>
+        <button class="text-button" @click="pin(false)">置底</button>
+        <button class="text-button" @click="showPicked(true)">显示</button>
+        <button class="text-button" @click="showPicked(false)">隐藏</button>
+        <button class="text-button danger" @click="remove(picked)">移除所选</button>
+      </SelectionBar>
+      <p v-if="!visible.length" class="empty-copy">
+        {{ draft.projects.length ? "没有匹配的项目" : "尚未添加展示项目" }}
+      </p>
       <TransitionGroup tag="ol" class="editor-list" :class="{ sorting: dragged }" name="rows">
         <li
-          v-for="(project, index) in order || draft.projects"
+          v-for="(project, index) in order || visible"
           :key="project.id"
-          :class="{ dragging: dragged === project.id, expanded: expanded === project.id }"
+          :class="{ selected: selected.has(project.id), dragging: dragged === project.id, expanded: expanded === project.id }"
         >
           <div class="edit-row">
+            <input v-model="selected" type="checkbox" class="select-row" :value="project.id"
+              :aria-label="'选择 ' + projectName(project)" />
             <span
               class="drag-handle"
               title="拖动排序"
-              @pointerdown="start($event, draft.projects, index)"
+              @pointerdown="start($event, visible, index, selected)"
             >
               <Icon name="grip" :size="17" />
             </span>
@@ -336,10 +376,7 @@ onBeforeUnmount(() => {
                 role="switch"
                 :aria-label="`显示 ${project.titleOverride || project.appId}`"
                 :aria-checked="project.displayEnabled"
-                @click="
-                  project.displayEnabled = !project.displayEnabled;
-                  dirty = true;
-                "
+                @click="project.displayEnabled = !project.displayEnabled"
               >
                 <span><Icon :name="project.displayEnabled ? 'check' : 'minus'" :size="12" /></span>
                 显示
@@ -354,13 +391,13 @@ onBeforeUnmount(() => {
               </button>
               <button
                 class="icon-button"
-                :disabled="index === draft.projects.length - 1"
+                :disabled="index === visible.length - 1"
                 aria-label="下移"
                 @click="move(index, index + 1)"
               >
                 <Icon name="arrowDown" :size="17" />
               </button>
-              <button class="text-button danger" @click="remove(project)">
+              <button class="text-button danger" @click="remove([project])">
                 <Icon name="trash" :size="16" />移除
               </button>
             </div>
@@ -444,7 +481,7 @@ onBeforeUnmount(() => {
         </button>
       </div>
     </div>
-    <footer class="editor-footer">
+    <footer v-show="dirty || busy || error" class="editor-footer">
       <p v-if="error" class="message error" role="alert">
         {{ error
         }}<button v-if="conflict" class="text-button" :disabled="busy" @click="reload">
@@ -453,8 +490,7 @@ onBeforeUnmount(() => {
       </p>
       <div>
         <span role="status" :class="dirty ? 'unsaved' : 'muted'"
-          >版本 {{ draft.revision }} ·
-          {{ uploading ? "图片上传中…" : dirty ? "未保存" : "已同步" }}</span
+          >{{ uploading ? "图片上传中…" : dirty ? "未保存" : "已同步" }}</span
         >
         <button class="text-button" :disabled="busy || !!dragged || !dirty" @click="undo">
           <Icon name="reset" :size="16" />撤销修改
