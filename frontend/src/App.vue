@@ -517,13 +517,16 @@ onBeforeUnmount(() => {
     :class="{ 'game-active': isGame, 'projects-active': inProjects }"
     @click="clickBoard"
   >
+    <!-- 管理演示和门户共用同一页，切换时隐藏棋盘并暂停计时，保留本局进度。 -->
+    <SnakeWorld
+      v-if="isExample || !adminMode"
+      v-show="!adminMode"
+      ref="world"
+      :active="isGame || (mode === 'HOME_AUTO' && !paused && !panel)"
+      @change="updateGame"
+      @layout="universe?.prepare()"
+    />
     <template v-if="!adminMode">
-      <SnakeWorld
-        ref="world"
-        :active="isGame || (mode === 'HOME_AUTO' && !paused && !panel)"
-        @change="updateGame"
-        @layout="universe?.prepare()"
-      />
       <div ref="flights" class="danmaku-layer" aria-hidden="true"></div>
       <header v-if="!isGame && !inProjects" class="site-header">
         <a :href="homeUrl" aria-label="PageHub 首页" @click.exact.prevent="hero?.scrollIntoView()"><Brand /></a>
