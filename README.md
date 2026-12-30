@@ -6,7 +6,7 @@ PageHub 是一个自托管的项目门户。用一个域名就能访问静态网
 
 [在线体验](https://double-cloth-studio.github.io/PageHub/) · [服务器部署](#服务器部署) · [WSL 部署](#wsl-部署) · [热切换与换机](#热切换与换机) · [接入项目](#接入项目) · [运维命令](#运维命令)
 
-![PageHub 项目空间实机截图，示例数据展示搜索、项目入口、运行状态和弹幕工具栏](docs/images/pagehub.png)
+![PageHub 首页实机截图，展示个人资料、自动贪吃蛇、项目入口和使用模拟数据的服务状态栏](docs/images/pagehub.png)
 
 ## 本地体验
 
@@ -273,3 +273,7 @@ sudo pagehub doctor
 - `bash scripts/go-version.sh` 显示构建工具链。使用 `go -C backend test ./...`、`go -C backend test -race ./...`、`go -C backend vet ./...` 和 `bash tests/integration/platform.sh` 检查后端与运维脚本。
 - [开发与联调](docs/DEVELOPMENT.md) · [测试与验收](docs/TESTING.md) · [项目规范](AGENTS.md) · [系统架构](docs/ARCHITECTURE.md) · [安全边界](docs/SECURITY.md)
 - [界面说明](docs/UI_IMPLEMENTATION.md) · [API](docs/API.md) · [应用适配器](docs/APP_ADAPTER.md) · [日常运维](docs/OPERATIONS.md) · [备份](docs/BACKUP_AND_RECOVERY.md) · [恢复](docs/RESTORE.md)
+
+## 许可证
+
+PageHub 采用 [MIT 许可证](LICENSE)。随项目分发的[字体](frontend/public/assets/fonts/)和[项目图标](frontend/public/assets/projects/LICENSE.txt)保留各自的许可与版权声明。

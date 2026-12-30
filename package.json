@@ -1,5 +1,6 @@
 {
   "name": "pagehub",
+  "license": "MIT",
   "private": true,
   "scripts": {
     "start": "node frontend/dev/example.mjs",
