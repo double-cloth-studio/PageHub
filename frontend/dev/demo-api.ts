@@ -329,8 +329,14 @@ export function createDemoApi({
           driver: c.type === "node" || managed ? c.type : undefined,
           state: startup === "always" ? "healthy" : current?.state ?? "stopped",
           ...(managed ? { commit: current?.commit || sha256.slice(0, 40) } : {}),
-          ...(example ? { publicUrl: "?project=" + c.id } : {}),
         };
+        // 新标签页没有当前演示目录，只传预览需要的公开文字，避免把管理字段带入链接。
+        if (example) {
+          const preview = visibility === "private" ? "private" : new URLSearchParams({
+            name, path, kind: c.type, startup, description: next.description ?? "",
+          });
+          next.publicUrl = "?project=" + c.id + "#" + preview;
+        }
         if (visibility === "private") privateApps.add(c.id);
         else privateApps.delete(c.id);
         if (current) apps.splice(apps.indexOf(current), 1, next);

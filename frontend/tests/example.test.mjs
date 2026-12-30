@@ -99,14 +99,22 @@ test("静态示例在标签页内完成管理、展示和弹幕操作，刷新�
     await submit("register", plan.sha256);
     if (type === "node") {
       assert.equal((await loadCatalog(auth, signal)).entries.find((a) => a.id === id).npmScript, "start:prod");
-      assert.ok(!("npmScript" in (await loadCatalog("", signal)).entries.find((a) => a.id === id)));
+      const publicApp = (await loadCatalog("", signal)).entries.find((a) => a.id === id);
+      assert.ok(!("npmScript" in publicApp));
+      const link = new URL(publicApp.publicUrl, "https://example.org/");
+      assert.equal(link.searchParams.get("project"), id);
+      assert.deepEqual(Object.fromEntries(new URLSearchParams(link.hash.slice(1))), {
+        name: change.name, path: change.path, kind: "node", startup: "always", description: "",
+      });
     }
     await assert.rejects(preview(change), { status: 409 });
     change.mode = "replace";
     change.name = "编辑应用";
     change.visibility = "private";
     await submit("replace", (await preview(change)).sha256);
-    assert.equal((await loadCatalog(auth, signal)).entries.find((a) => a.id === id).name, "编辑应用");
+    const edited = (await loadCatalog(auth, signal)).entries.find((a) => a.id === id);
+    assert.equal(edited.name, "编辑应用");
+    assert.equal(edited.publicUrl, "?project=" + id + "#private");
     assert.ok(!(await loadCatalog("", signal)).entries.some((a) => a.id === id));
     if (type.startsWith("managed-")) await runAction(id, "uninstall", auth, { confirm_id: id, password: "demo" });
     else {

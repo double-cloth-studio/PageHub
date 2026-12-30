@@ -40,7 +40,7 @@ Dock 在刷新、静态清单或读取失败时单独说明数据状态。已确
 
 ## 本地预览
 
-使用 `npm run example` 或[访问在线示例](https://double-cloth-studio.github.io/PageHub/)可体验十个项目。所有示例项目默认按类别显示像素图标，Travel Diary 和 Whalgebra 分别复用笔记与工具图标。首页右上角的「管理演示」在新标签页进入模拟管理端。点击「返回门户」在演示标签页内预览修改，点击站点标志打开新的门户标签页。维护操作仍需核对应用 ID，无需输入密码。上传的头像和项目图标只留在当前标签页，刷新恢复初始数据。
+使用 `npm run example` 或[访问在线示例](https://double-cloth-studio.github.io/PageHub/)可体验十个项目。所有示例项目默认按类别显示像素图标，Travel Diary 和 Whalgebra 分别复用笔记与工具图标。首页右上角的「管理演示」在新标签页进入模拟管理端。点击「返回门户」在演示标签页内预览修改，点击站点标志打开新的门户标签页。维护操作仍需核对应用 ID，无需输入密码。上传的头像和项目图标只留在当前标签页，刷新恢复初始数据。为便于在新标签页预览演示中新增或编辑的应用，链接片段只包含公开的名称、访问路径、类型、启动策略和描述，私有应用只显示访问提示。
 
 按[开发指南](DEVELOPMENT.md)运行 `dev:ui` 使用八个演示项目，或用 `dev` 连接测试服务器。默认资料采用 Double Cloth、Explore. Build. Create 与原始本地头像。英文姓名使用 [Fraunces](https://github.com/google/fonts/tree/main/ofl/fraunces) 的拉丁字形，其他英文保留 Barlow。中文界面使用 [Noto Sans SC](https://github.com/google/fonts/tree/main/ofl/notosanssc) 的界面文案子集，新增文案或自定义内容缺字时由系统中文字体补足。字体和对应 OFL 许可证都位于 `frontend/public/assets/fonts/`，页面运行时无需访问外部字体或图片服务。
 
