@@ -20,6 +20,7 @@ import { pageSize } from "./record-filters";
 import AuditList from "./AuditList.vue";
 import DanmakuPanel from "../social/DanmakuPanel.vue";
 import "./admin.css";
+import ToastStack from "../../ui/ToastStack.vue";
 import Applications from "./Applications.vue";
 import RegistrationPanel from "./RegistrationPanel.vue";
 import type { RegistrationMode } from "./registration";
@@ -36,16 +37,21 @@ const props = defineProps<{
 }>();
 const emit = defineEmits<{ logout: [message?: string]; expired: [] }>();
 const settings = defineModel<Presentation>("settings", { required: true });
-const error = defineModel<string>("error", { required: true });
-const notice = defineModel<string>("notice", { required: true });
+const feedback = ref<InstanceType<typeof ToastStack>>();
+const notify: InstanceType<typeof ToastStack>["show"] = (...args) => feedback.value?.show(...args);
+watch(() => [props.catalogError, props.loading] as const, ([message, loading]) => {
+  if (loading) return;
+  if (message) notify("无法读取应用清单", "error", "catalog", message, () => void props.refresh(true));
+  else feedback.value?.dismiss("catalog");
+}, { flush: "post" });
 const busy = defineModel<Record<string, boolean>>("busy", { required: true });
 const controller = new AbortController();
 const { signal } = controller;
 const sections = [
   { title: "应用管理", icon: "grid" },
   { title: "展示配置", icon: "settings" },
-  { title: "任务与审计", icon: "tasks" },
   { title: "弹幕管理", icon: "message" },
+  { title: "任务与审计", icon: "tasks" },
   { title: "平台维护", icon: "tools" },
 ] as const;
 type Section = (typeof sections)[number]["title"];
@@ -80,13 +86,11 @@ async function batch(apps: AppEntry[], op: Operation) {
   const label = actionLabels[op];
   if (!targets.length || !(await confirmation.value?.ask(
     `批量${label} ${targets.length} 个应用？`,
-    targets.map((app) => app.name).join("、") +
-      (apps.length > targets.length ? `。跳过 ${apps.length - targets.length} 个未授权或忙碌的应用` : "") +
-      (op === "start" ? "。" : "。现有连接可能中断。"),
-    "确认" + label,
+    (apps.length > targets.length ? `跳过 ${apps.length - targets.length} 个未授权或忙碌的应用。` : "") +
+      (op === "start" ? "按列表顺序依次启动。" : "执行期间，现有连接可能中断。"),
+    "确认" + label, targets, op === "start",
   )) || signal.aborted) return;
   batching.value = true;
-  error.value = "";
   const failures: string[] = [];
   let completed = 0;
   // Runner 的生命周期任务共享平台锁，逐项等待终态，最后统一刷新状态。
@@ -99,7 +103,7 @@ async function batch(apps: AppEntry[], op: Operation) {
         continue;
       }
       busy.value[app.id] = true;
-      notice.value = `${label} ${app.name} · ${completed + failures.length + 1} / ${targets.length}`;
+      notify(`正在${label} · ${completed + failures.length + 1} / ${targets.length}`, "pending", "batch", app.name);
       try {
         const job = await runAction(app.id, op, props.token, undefined, signal);
         await waitForJob(job, props.token, signal, () => {});
@@ -113,12 +117,10 @@ async function batch(apps: AppEntry[], op: Operation) {
       }
     }
     const skipped = apps.length - targets.length;
-    notice.value = [
-      `批量${label}完成 · 成功 ${completed} 项`,
-      failures.length ? `失败 ${failures.length} 项` : "",
-      skipped ? `跳过 ${skipped} 项` : "",
-    ].filter(Boolean).join("，");
-    error.value = failures.join("、");
+    const summary = [`成功 ${completed} 项`, failures.length ? `失败 ${failures.length} 项` : "",
+      skipped ? `跳过 ${skipped} 项` : ""].filter(Boolean).join("，");
+    notify(`批量${label}完成`, failures.length ? "error" : "success", "batch",
+      [summary, ...failures].join("\n"));
     await props.refresh(true);
     if (showAudit.value) void refreshAudit();
   } finally {
@@ -141,21 +143,20 @@ async function action(
   )
     return;
   busy.value[app.id] = true;
-  error.value = "";
-  notice.value = "";
   let job: Job | undefined;
-  notice.value = `${app.name} · 正在提交${actionLabels[operation]}任务…`;
+  const key = "app-" + app.id;
+  notify(app.name, "pending", key, `正在提交${actionLabels[operation]}任务…`);
   if (operation === "update-self") section.value = "任务与审计";
   try {
     job = submitted ?? await runAction(app.id, operation, props.token, approval, signal);
     if (signal.aborted) return;
-    notice.value = `${app.name} · 任务已排队`;
+    notify(app.name, "pending", key, "任务已排队");
     if (showAudit.value) void refreshAudit();
     if (operation === "stop") app.state = "stopping";
     if (operation === "start" || operation === "restart") app.state = "starting";
     job = await waitForJob(job, props.token, signal, (next) => {
       job = next;
-      notice.value = `${app.name} · ${next.state === "queued" ? "任务已排队" : next.state === "running" ? "任务执行中" : "正在确认运行状态"}`;
+      notify(app.name, "pending", key, next.state === "queued" ? "任务已排队" : next.state === "running" ? "任务执行中" : "正在确认运行状态");
     });
     if (signal.aborted) return;
     await props.refresh(true);
@@ -167,14 +168,14 @@ async function action(
       } catch (cause) {
         if (signal.aborted) return;
         if (sessionExpired(cause)) return emit("expired");
-        error.value = "应用任务已完成，展示配置读取失败，请重新加载";
+        notify("应用任务已完成", "error", key, "展示配置读取失败，请重新加载");
+        return;
       }
     }
-    const receipt = job.result?.backup ? ` · 已验证备份 ${job.result.backup}` : "";
-    notice.value = `${app.name} · ${actionLabels[operation]}任务已完成${receipt}`;
+    const receipt = job.result?.backup ? `已验证备份 ${job.result.backup}` : "";
+    notify(`${app.name} · ${actionLabels[operation]}任务已完成`, "success", key, receipt);
   } catch (cause) {
     if (signal.aborted) return;
-    notice.value = "";
     if (operation === "update-self" && job?.result?.request_id && job.state !== "error") {
       emit("logout", "平台更新已提交，管理服务重启后请重新登录并查看任务与审计。");
       return;
@@ -186,7 +187,7 @@ async function action(
     }
     await props.refresh(true);
     if (signal.aborted) return;
-    error.value = cause instanceof Error ? cause.message : "操作失败";
+    notify(app.name + " · " + actionLabels[operation] + "失败", "error", key, cause instanceof Error ? cause.message : "请查看任务与审计");
   } finally {
     if (!signal.aborted) {
       delete busy.value[app.id];
@@ -203,8 +204,6 @@ function submitMaintenance(approval: unknown) {
 }
 
 function beginMaintenance(app: AppEntry, operation: MaintenanceAction, plan?: DeploymentPlan) {
-  notice.value = "";
-  error.value = "";
   maintenance.value = { app, action: operation, plan };
 }
 
@@ -231,7 +230,6 @@ async function logout() {
 
 watch(section, async (next) => {
   refreshCount.value = 0;
-  if (!batching.value && !Object.keys(busy.value).length) notice.value = "";
   if (next === "展示配置") visitedEditor.value = true;
   if (showAudit.value) {
     auditQuery.value = "page=1&limit=" + pageSize;
@@ -257,7 +255,6 @@ function manualRefresh() {
   // 快速响应也让图标转完一圈，数据返回时立即更新。
   refreshCount.value++;
   if (showAudit.value) {
-    error.value = "";
     void refreshAudit();
   } else void props.refresh();
 }
@@ -272,6 +269,7 @@ async function refreshAudit() {
       "/admin/api/audit?" + auditQuery.value, props.token, "GET", auditSignal,
     );
     if (!auditSignal.aborted) {
+      feedback.value?.dismiss("audit");
       auditPartial.value = result.partial;
       audit.value = result.jobs;
       auditTotal.value = result.total;
@@ -280,7 +278,7 @@ async function refreshAudit() {
     if (auditSignal.aborted) return;
     auditFailed.value = true;
     if (sessionExpired(cause)) emit("expired");
-    else error.value = cause instanceof Error ? cause.message : "审计记录读取失败";
+    else notify("审计记录读取失败", "error", "audit", cause instanceof Error ? cause.message : "请稍后刷新");
   } finally {
     if (!auditSignal.aborted) auditLoading.value = false;
   }
@@ -306,24 +304,28 @@ onBeforeUnmount(() => {
         rel="noopener"
         aria-label="打开 PageHub 首页"
       >
-        <Brand />
+        <Brand /><Icon name="northeast" :size="15" />
       </a>
+      <template v-for="item in sections" :key="item.title">
+        <span v-if="item.title === '应用管理' || item.title === '任务与审计'" class="nav-heading">
+          {{ item.title === "应用管理" ? "工作区" : "运维" }}
+        </span>
       <button
-        v-for="item in sections"
-        :key="item.title"
         class="nav-item"
         :aria-current="section === item.title ? 'page' : undefined"
         @click="section = item.title"
       >
-        <Icon :name="item.icon" :size="19" />{{ item.title }}
+        <Icon :name="item.icon" :size="17" />{{ item.title }}
+        <span v-if="item.title === '应用管理'" class="nav-count">{{ apps.length }}</span>
       </button>
+      </template>
       <SelectMenu v-model="section" label="管理模块" :options="modules" />
       <p v-if="isExample" class="demo-hint">
         <Icon name="box" :size="16" />演示环境
-        <span>仅当前标签页生效，刷新还原</span>
+        <span>仅本页生效，刷新还原</span>
       </p>
       <button class="logout" :aria-label="exitLabel" :title="exitLabel" @click="logout">
-        <Icon :name="isExample ? 'back' : 'logout'" :size="18" /><span>{{ exitLabel }}</span>
+        <Icon :name="isExample ? 'home' : 'logout'" :size="17" /><span>{{ exitLabel }}</span>
       </button>
     </nav>
     <main ref="workspace" class="workspace">
@@ -353,23 +355,6 @@ onBeforeUnmount(() => {
             <Icon name="plus" :size="17" />新增应用
           </button>
         </header>
-        <div class="feedback">
-          <p v-if="catalogError" class="message error" role="alert">
-            {{ catalogError
-            }}<button class="text-button" :disabled="loading" @click="refresh(true)">重试</button>
-          </p>
-          <p v-if="error" class="message error" role="alert">
-            <Icon name="alert" :size="18" /><span>{{ error }}</span><button class="icon-button" aria-label="关闭错误提示" @click="error = ''">
-              <Icon name="close" />
-            </button>
-          </p>
-          <p v-if="notice" class="message" role="status">
-            <Icon :name="batching || Object.keys(busy).length ? 'clock' : 'check'" :size="18" />
-            <span>{{ notice }}</span><button class="icon-button" aria-label="关闭通知" @click="notice = ''">
-              <Icon name="close" />
-            </button>
-          </p>
-        </div>
         <div ref="content" class="admin-content">
           <Applications
             v-if="section === '应用管理'"
@@ -380,7 +365,7 @@ onBeforeUnmount(() => {
           <ProjectManager
             v-if="visitedEditor"
             v-show="section === '展示配置'"
-            ref="editor"
+            ref="editor" @notify="notify"
             :settings="settings"
             :apps="apps"
             :token="token"
@@ -388,22 +373,23 @@ onBeforeUnmount(() => {
             @reload="settings = $event"
             @saved="
               settings = $event;
-              notice = '展示配置已保存';
+              notify('展示配置已保存');
             "
           />
           <AuditList v-if="showAudit" :jobs="audit" :total="auditTotal" :loading="auditLoading"
             :failed="auditFailed" :partial="auditPartial" @filter="filterAudit" />
           <DanmakuPanel
             v-if="section === '弹幕管理'"
-            open
+            open @notify="notify"
             :token="token"
             @expired="emit('expired')"
           />
-          <PlatformMaintenance v-if="section === '平台维护'" :token="token" :busy="!!busy.self"
+          <PlatformMaintenance @notify="notify" v-if="section === '平台维护'" :token="token" :busy="!!busy.self"
             @expired="emit('expired')" @review="beginPlatformUpdate" @audit="section = '任务与审计'" />
         </div>
       </div>
     </main>
+    <ToastStack ref="feedback" />
     <ConfirmDialog ref="confirmation" />
     <RegistrationPanel v-if="registration" :mode="registration.mode" :app="registration.app"
       :token="token" @close="registration = undefined" @expired="emit('expired')" @submitted="registered" />

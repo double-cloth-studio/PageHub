@@ -690,8 +690,6 @@ onBeforeUnmount(() => {
     <AdminDashboard
       v-else-if="token"
       v-model:settings="settings"
-      v-model:error="error"
-      v-model:notice="notice"
       v-model:busy="busy"
       :apps="apps"
       :token="token"

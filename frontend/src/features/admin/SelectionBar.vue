@@ -27,10 +27,12 @@ function toggle() {
       />
       {{ paged ? "全选本页" : "全选" }}<span v-if="!paged && !selected.size" class="muted">{{ ids.length }} 项</span>
     </label>
-    <template v-if="selected.size">
-      <span role="status">已选 {{ selected.size }}</span>
+    <Teleport v-if="selected.size" to=".admin-dashboard" :disabled="!paged" defer>
+      <div class="selection-actions" :class="{ floating: paged }">
+      <span role="status">已选 <b>{{ selected.size }}</b> 项</span>
       <div class="batch-actions" role="group" aria-label="批量操作"><slot /></div>
       <button class="icon-button" title="取消选择" aria-label="取消选择" :disabled="disabled" @click="selected = new Set()"><Icon name="close" :size="16" /></button>
-    </template>
+      </div>
+    </Teleport>
   </div>
 </template>

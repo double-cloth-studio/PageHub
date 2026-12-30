@@ -31,7 +31,7 @@ const page = ref(1);
 const selected = ref(new Set<string>());
 const types = [{ title: "全部类型", value: "all", icon: "grid" }, ...typeOptions];
 const filtered = computed(() => searchProjects(props.apps.filter(
-  (app) => (kind.value === "all" || kind.value === appType(app) || kind.value === app.kind) &&
+  (app) => (kind.value === "all" || kind.value === appType(app)) &&
     (state.value === "all" || state.value === app.state),
 ), query.value));
 const rows = computed(() => filtered.value.slice((page.value - 1) * pageSize, page.value * pageSize));

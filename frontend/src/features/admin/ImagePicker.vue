@@ -74,9 +74,6 @@ function drop(event: DragEvent) {
         </button>
       </div>
       <p v-if="error && !hovering" class="error" role="alert">{{ error }}</p>
-      <p v-else-if="pending && !hovering && !uploading" class="image-ready" role="status">
-        <Icon name="check" :size="15" />已上传，保存后生效
-      </p>
       <p v-else class="image-hint">{{ hovering ? "将替换当前" + label : "点击选择或拖入图片" }}</p>
       <p :id="id" class="image-format">PNG / JPG / WebP · 最大 5 MB</p>
     </div>

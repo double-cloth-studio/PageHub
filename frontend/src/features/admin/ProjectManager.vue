@@ -26,6 +26,7 @@ const props = defineProps<{
   token: string;
 }>();
 const emit = defineEmits<{
+  notify: [message: string, tone?: "error"];
   saved: [settings: Presentation];
   reload: [settings: Presentation];
   expired: [];
@@ -33,7 +34,6 @@ const emit = defineEmits<{
 const controller = new AbortController();
 const { signal } = controller;
 const draft = ref<Presentation>(structuredClone(toRaw(props.settings)));
-const error = ref("");
 const conflict = ref(false);
 const saving = ref(false);
 watch(() => props.settings, (next, previous) => {
@@ -122,6 +122,7 @@ async function upload(file: File, project?: DisplayProject) {
     if (signal.aborted) return;
     previews.value.set(image.path, image.preview);
     changeImage(image.path, project);
+    emit("notify", (project ? "项目图标" : "头像") + "已上传，保存后生效");
   } catch (cause) {
     if (signal.aborted) return;
     if (sessionExpired(cause)) return emit("expired");
@@ -193,7 +194,6 @@ async function remove(rows: DisplayProject[]) {
 async function save() {
   if (busy.value || dragged.value || !dirty.value || conflict.value) return;
   saving.value = true;
-  error.value = "";
   draft.value.projects.forEach((project, index) => {
     project.displayOrder = index;
   });
@@ -215,7 +215,7 @@ async function save() {
     if (signal.aborted) return;
     if (sessionExpired(cause)) return emit("expired");
     conflict.value = cause instanceof ApiError && cause.status === 409;
-    error.value = cause instanceof Error ? cause.message : "保存失败";
+    emit("notify", cause instanceof Error ? cause.message : "保存失败", "error");
   } finally {
     saving.value = false;
   }
@@ -235,12 +235,12 @@ async function reload() {
     imageErrors.value.clear();
     selected.value.clear();
     conflict.value = false;
-    error.value = "";
     emit("reload", latest);
+    emit("notify", "已重新加载展示配置");
   } catch (cause) {
     if (signal.aborted) return;
     if (sessionExpired(cause)) return emit("expired");
-    error.value = cause instanceof Error ? cause.message : "重新加载失败";
+    emit("notify", cause instanceof Error ? cause.message : "重新加载失败", "error");
   } finally {
     saving.value = false;
   }
@@ -270,7 +270,6 @@ function undo() {
   imageErrors.value.clear();
   selected.value.clear();
   conflict.value = false;
-  error.value = "";
 }
 function preventLeave(event: BeforeUnloadEvent) {
   if (dirty.value || busy.value) event.preventDefault();
@@ -489,14 +488,9 @@ onBeforeUnmount(() => {
         </button>
       </div>
     </div>
-    <footer v-show="dirty || busy || error" class="editor-footer">
-      <p v-if="error" class="message error" role="alert">
-        {{ error
-        }}<button v-if="conflict" class="text-button" :disabled="busy" @click="reload">
-          重新加载最新版本
-        </button>
-      </p>
+    <footer v-show="dirty || busy || conflict" class="editor-footer">
       <div>
+        <button v-if="conflict" class="text-button" :disabled="busy" @click="reload">重新加载最新版本</button>
         <span role="status" :class="dirty ? 'unsaved' : 'muted'"
           >{{ uploading ? "图片上传中…" : dirty ? "未保存" : "已同步" }}</span
         >

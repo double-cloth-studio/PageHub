@@ -12,7 +12,7 @@ import Icon from "../../ui/Icon.vue";
 import { insertMessage, mergeHistory, type Message } from "./messages";
 const confirmation = ref<InstanceType<typeof ConfirmDialog>>();
 const props = defineProps<{ open: boolean; token: string }>();
-const emit = defineEmits<{ close: []; expired: []; message: [message: Message] }>();
+const emit = defineEmits<{ notify: [message: string, tone?: "error"]; close: []; expired: []; message: [message: Message] }>();
 const flying = defineModel<boolean>("flying", { default: false });
 const reconnecting = ref(false);
 const deleting = ref("");
@@ -169,12 +169,15 @@ async function send() {
     if (signal.aborted) return;
     receive(message);
     if (props.open && !props.token && flying.value) sentId = message.id;
+    if (props.token) emit("notify", "弹幕已发送");
     if (content.value === sent) content.value = "";
     cooldown.value = 15;
   } catch (cause) {
     if (signal.aborted) return;
     if (cause instanceof ApiError && cause.status === 429) cooldown.value = cause.retryAfter || 15;
-    error.value = cause instanceof Error ? cause.message : "发送失败";
+    const detail = cause instanceof Error ? cause.message : "发送失败";
+    if (props.token) emit("notify", detail, "error");
+    else error.value = detail;
   } finally {
     deletedWhileSending.clear();
     sending.value = false;
@@ -205,7 +208,9 @@ async function remove(rows: Message[]) {
   }
   deleting.value = "";
   await load();
-  if (failed) error.value = `${failed} 条弹幕删除失败，请核对列表后重试。`;
+  if (signal.aborted) return;
+  if (failed) emit("notify", `${failed} 条弹幕删除失败，请核对列表后重试。`, "error");
+  else emit("notify", `已删除 ${rows.length} 条弹幕`);
 }
 async function toggle() {
   if (changing.value) return;
@@ -222,10 +227,11 @@ async function toggle() {
     );
     // 同一修改也会通过 SSE 到达，不能再把已经更新的值反转一次。
     if (!signal.aborted && version === settingsVersion) setEnabled(result.enabled);
+    if (!signal.aborted) emit("notify", result.enabled ? "已恢复弹幕发布" : "已暂停弹幕发布");
   } catch (cause) {
     if (signal.aborted) return;
     if (sessionExpired(cause)) return emit("expired");
-    error.value = cause instanceof Error ? cause.message : "更新失败";
+    emit("notify", cause instanceof Error ? cause.message : "更新失败", "error");
   } finally {
     changing.value = false;
   }

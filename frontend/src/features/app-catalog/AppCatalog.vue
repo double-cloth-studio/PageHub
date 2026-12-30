@@ -95,7 +95,7 @@ onBeforeUnmount(() => {
 <template>
   <div class="app-table">
     <div class="app-columns" aria-hidden="true">
-      <span>应用</span><span>类型与路径</span><span>运行状态</span><span>操作</span>
+      <span>应用</span><span>部署方式</span><span>访问路径</span><span>运行状态</span><span>操作</span>
     </div>
     <ul class="app-list" aria-label="应用列表">
       <li
@@ -120,29 +120,31 @@ onBeforeUnmount(() => {
             </div>
           </div>
           <div class="app-path">
-            <p>{{ applicationTypes[appType(app)] }} · {{ app.startup === "always" ? "常驻" : "按需" }}</p>
-            <code>{{ app.path }}</code>
+            <p>{{ applicationTypes[appType(app)] }}</p>
+            <span class="muted">{{ app.kind.startsWith("external") ? "外部管理" : app.startup === "always" ? "常驻运行" : "按需启动" }}</span>
           </div>
+          <code class="app-route" :title="app.path">{{ app.path }}</code>
           <AppStatus :state="app.state" />
           <div class="app-actions">
             <button
               v-for="action in allowed(app)"
               :key="action"
               :disabled="batching || busy[app.id]"
-              class="text-button"
+              class="text-button app-command" :data-command="action"
+              :title="actionLabels[action]" :aria-label="actionLabels[action]"
               @click="$emit('action', app, action)"
             >
               <Icon
                 :name="action === 'start' ? 'play' : action === 'stop' ? 'stop' : 'reset'"
                 :size="16"
-              />{{ actionLabels[action] }}
+              /><span>{{ actionLabels[action] }}</span>
             </button>
-            <button class="text-button edit-app" :disabled="batching || busy[app.id]"
+            <button class="text-button edit-app" aria-label="编辑" title="编辑" :disabled="batching || busy[app.id]"
               @click="emit('edit', app, 'replace')">
-              <Icon name="edit" :size="16" />编辑
+              <Icon name="edit" :size="16" /><span>编辑</span>
             </button>
-            <button class="text-button" :popovertarget="id + app.id" :disabled="batching || busy[app.id]">
-                <Icon name="more" :size="16" />更多
+            <button class="text-button more-app" title="更多" aria-label="更多" :popovertarget="id + app.id" :disabled="batching || busy[app.id]">
+                <Icon name="more" :size="18" /><span>更多</span>
               </button>
             <div
                 :id="id + app.id"

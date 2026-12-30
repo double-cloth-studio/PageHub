@@ -7,7 +7,7 @@ import Icon from "../../ui/Icon.vue";
 import Brand from "../../ui/Brand.vue";
 
 const props = defineProps<{ token: string; busy: boolean }>();
-const emit = defineEmits<{ expired: []; review: [plan: DeploymentPlan]; audit: [] }>();
+const emit = defineEmits<{ notify: [message: string, tone: "error"]; expired: []; review: [plan: DeploymentPlan]; audit: [] }>();
 const controller = new AbortController();
 const { signal } = controller;
 const recent = ref<Job[]>([]);
@@ -15,14 +15,13 @@ const unavailable = ref(false);
 const loading = ref(false);
 const plan = ref<DeploymentPlan>();
 const checked = ref("");
-const error = ref("");
 const change = computed(() => plan.value?.changes.find((c) => c.id === "self"));
 const current = computed(() => change.value?.action === "noop");
 async function check() {
   if (loading.value || props.busy) return;
   loading.value = true;
   plan.value = undefined;
-  checked.value = error.value = "";
+  checked.value = "";
   try {
     const result = await request<DeploymentPlan>("/admin/api/apps/self/plan", props.token, "GET", signal);
     if (!result.sha256 || !result.changes.some((c) => c.id === "self"))
@@ -32,7 +31,7 @@ async function check() {
   } catch (cause) {
     if (signal.aborted) return;
     if (sessionExpired(cause)) return emit("expired");
-    error.value = cause instanceof Error ? cause.message : "更新计划读取失败";
+    emit("notify", cause instanceof Error ? cause.message : "更新计划读取失败", "error");
   } finally {
     loading.value = false;
   }
@@ -68,8 +67,7 @@ onBeforeUnmount(() => controller.abort());
           <Icon name="reset" :size="16" />{{ loading ? "检查中…" : checked ? "重新检查" : "检查更新" }}
         </button>
       </header>
-      <p v-if="error" class="message error" role="alert">{{ error }}</p>
-      <div v-else-if="checked && change" class="check-status" role="status">
+      <div v-if="checked && change" class="check-status" role="status">
         <h2 :class="{ latest: current }"><Icon :name="current ? 'check' : 'branch'" :size="19" />
           {{ current ? "已是最新版本" : "有可用更新" }}</h2>
         <span>最近检查 {{ checked }}</span>
