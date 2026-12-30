@@ -1,6 +1,7 @@
 <script setup lang="ts">
+import Icon from "../../ui/Icon.vue";
 import { computed } from "vue";
-const props = defineProps<{ ids: string[]; disabled?: boolean }>();
+const props = defineProps<{ ids: string[]; disabled?: boolean; paged?: boolean }>();
 const selected = defineModel<Set<string>>({ required: true });
 const checked = computed(() => props.ids.filter((id) => selected.value.has(id)).length);
 function toggle() {
@@ -14,7 +15,7 @@ function toggle() {
 </script>
 
 <template>
-  <div class="selection-bar">
+  <div class="selection-bar" :class="{ picking: selected.size }">
     <label>
       <input
         class="select-row"
@@ -24,12 +25,12 @@ function toggle() {
         :disabled="disabled || !ids.length"
         @change="toggle"
       />
-      全选 {{ ids.length }} 项
+      {{ paged ? "全选本页" : "全选" }}<span v-if="!paged && !selected.size" class="muted">{{ ids.length }} 项</span>
     </label>
     <template v-if="selected.size">
       <span role="status">已选 {{ selected.size }}</span>
-      <slot />
-      <button class="text-button muted" :disabled="disabled" @click="selected = new Set()">取消选择</button>
+      <div class="batch-actions" role="group" aria-label="批量操作"><slot /></div>
+      <button class="icon-button" title="取消选择" aria-label="取消选择" :disabled="disabled" @click="selected = new Set()"><Icon name="close" :size="16" /></button>
     </template>
   </div>
 </template>

@@ -57,12 +57,16 @@ function clear() {
     <SelectMenu v-model="kind" label="应用类型" :options="types" icon="filter" />
     <SelectMenu v-model="state" label="运行状态" :options="states" />
   </div>
-  <RecordPager v-model="page" :total="filtered.length" :limit="pageSize" :loading="loading" />
-  <SelectionBar v-if="rows.length" v-model="selected" :ids="rows.map((app) => app.id)" :disabled="batching">
+  <div class="collection-tools">
+  <SelectionBar v-if="rows.length" paged v-model="selected" :ids="rows.map((app) => app.id)" :disabled="batching">
     <button v-for="op in operations" :key="op" class="text-button"
       :disabled="batching || !picked.some((app) => app.actions?.includes(op) && !busy[app.id])"
-      @click="emit('batch', picked, op)">批量{{ actionLabels[op] }}</button>
+      @click="emit('batch', picked, op)">
+        <Icon :name="op === 'start' ? 'play' : op === 'stop' ? 'stop' : 'reset'" :size="16" />批量{{ actionLabels[op] }}
+      </button>
   </SelectionBar>
+    <RecordPager v-model="page" :total="filtered.length" :limit="pageSize" :loading="loading" />
+  </div>
   <AppCatalog v-if="rows.length" v-model:selected="selected" :apps="rows" :busy="busy"
     :batching="batching" @action="(app, op) => emit('action', app, op)"
     @maintenance="(app, op) => emit('maintenance', app, op)" />

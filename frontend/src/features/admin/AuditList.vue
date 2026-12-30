@@ -56,19 +56,26 @@ function formatTime(value?: string) {
       <SelectMenu v-model="action" label="任务操作" :options="actions" />
       <SelectMenu v-model="days" label="任务时间" :options="timeOptions" />
     </div>
-    <RecordPager v-model="page" :total="total" :limit="pageSize" :loading="loading" />
+    <div class="collection-tools">
+      <button v-if="query || state || action || days !== '0'" class="text-button muted" @click="clear">
+        <Icon name="close" :size="15" />清空筛选
+      </button>
+      <RecordPager v-model="page" :total="total" :limit="pageSize" :loading="loading" />
+    </div>
     <p v-if="!jobs.length && !failed" class="empty-copy" role="status">
       <Icon :name="loading ? 'clock' : 'tasks'" :size="28" />{{
         loading ? "正在读取任务…" : "没有匹配的任务记录。"
       }}
-      <button v-if="query || state || action || days !== '0'" class="text-button" @click="clear">清空筛选</button>
     </p>
     <div v-if="jobs.length" class="audit-table">
+      <div class="audit-columns" aria-hidden="true">
+        <span></span><span>操作</span><span>目标</span><span>结果</span><span>创建时间</span>
+      </div>
     <article v-for="job in jobs" :key="job.id">
       <button class="audit-summary" :aria-expanded="expanded.has(job.id)" @click="toggle(job.id)">
         <Icon name="down" :size="16" />
-        <strong>{{ job.app_id }}</strong>
-        <span>{{ labels[job.action] || job.action }}</span>
+        <strong>{{ labels[job.action] || job.action }}</strong>
+        <span>{{ job.app_id === "self" ? "PageHub" : job.app_id }}</span>
         <span
           class="status"
           :data-state="
@@ -85,7 +92,7 @@ function formatTime(value?: string) {
               : states[job.state] || job.state
           }}
         </span>
-        <time>{{ formatTime(job.created_at) }}</time>
+        <time :datetime="job.created_at">{{ formatTime(job.created_at) }}</time>
       </button>
       <Transition name="details">
         <div v-if="expanded.has(job.id)" class="project-details">

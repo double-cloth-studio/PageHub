@@ -1,6 +1,14 @@
 <script setup lang="ts">
 defineProps<{ name: string; size?: number }>();
 const paths: Record<string, string> = {
+  edit: "m15 5 4 4M4 20l4-1 13-13-4-4L4 15zM13 20h8",
+  top: "M4 4h16M12 21V9m-5 5 5-5 5 5",
+  bottom: "M4 20h16M12 3v12m-5-5 5 5 5-5",
+  eye: "M2 12q10-16 20 0-10 16-20 0ZM15 12a3 3 0 1 1-6 0 3 3 0 1 1 6 0",
+  hidden: "M3 3l18 18M5 7q-2 2-3 5 7 11 15 5M9 5q8-2 13 7l-2 3",
+  calendar: "M4 5h16v16H4zM8 3v4m8-4v4M4 10h16M8 14h2m4 0h2M8 17h2",
+  history: "M3 12a9 9 0 1 0 2-6L3 8m0-5v5h5m4-1v6l4 2",
+  branch: "M6 3v13m0 4a2 2 0 1 0 0-4 2 2 0 1 0 0 4Zm12-12a2 2 0 1 0 0-4 2 2 0 1 0 0 4Zm0 0c0 8-8 3-11 8",
   filter: "M3 4h18l-7 8v8l-4-2v-6z",
   key: "M14 13a5.5 5.5 0 1 0-3-3l-8 8v3h4v-3h3v-2zM16 7h.01",
   box: "m3 7 9-5 9 5v10l-9 5-9-5zM3 7l9 5 9-5M12 12v10",

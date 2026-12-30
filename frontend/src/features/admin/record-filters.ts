@@ -1,9 +1,9 @@
 export const pageSize = 20;
 export const timeOptions = [
-  { title: "全部时间", value: "0", icon: "clock" },
-  { title: "最近 24 小时", value: "1", icon: "clock" },
-  { title: "最近 7 天", value: "7", icon: "clock" },
-  { title: "最近 30 天", value: "30", icon: "clock" },
+  { title: "全部时间", value: "0", icon: "calendar" },
+  { title: "最近 24 小时", value: "1", icon: "calendar" },
+  { title: "最近 7 天", value: "7", icon: "calendar" },
+  { title: "最近 30 天", value: "30", icon: "calendar" },
 ];
 
 export const auditStates = {

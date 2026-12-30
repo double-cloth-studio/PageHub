@@ -321,17 +321,20 @@ onBeforeUnmount(() => {
     @close="emit('close')"
   >
     <div class="panel-heading">
+      <span v-if="token" class="publishing-mark" :class="{ paused: !enabled || !available }">
+        <Icon :name="enabled && available ? 'message' : 'pause'" :size="22" />
+      </span>
       <div>
-        <h2>{{ token ? "发布设置" : "弹幕" }}</h2>
+        <h2>{{ token ? "访客弹幕" : "弹幕" }}</h2>
         <p role="status">{{ connection }}</p>
       </div>
       <button v-if="!token" class="icon-button" aria-label="关闭弹幕" @click="emit('close')">
         <Icon name="close" />
       </button>
-      <button v-if="token" class="text-button" :aria-expanded="composing" @click="composing = !composing">
+      <button v-if="token" class="button" :aria-expanded="composing" @click="composing = !composing">
         <Icon name="message" :size="16" />{{ composing ? "收起" : "发弹幕" }}
       </button>
-      <button v-if="token" class="button" :disabled="changing || !available" @click="toggle">
+      <button v-if="token" class="button" :class="{ primary: !enabled }" :disabled="changing || !available" @click="toggle">
         <Icon :name="enabled ? 'pause' : 'play'" :size="16" />
         {{ changing ? "处理中…" : enabled ? "暂停发布" : "恢复发布" }}
       </button>
@@ -383,12 +386,14 @@ onBeforeUnmount(() => {
           <Icon name="reset" :size="16" />
         </button>
       </div>
-      <RecordPager v-model="page" :limit="pageSize" :total="total" :loading="loading" />
-      <SelectionBar v-if="messages.length" v-model="selected" :ids="messages.map(m => m.id)"
+      <div class="collection-tools">
+      <SelectionBar v-if="messages.length" paged v-model="selected" :ids="messages.map(m => m.id)"
         :disabled="!!deleting || loading || !available">
         <button class="text-button danger" :disabled="!!deleting || loading || !available"
-          @click="remove(messages.filter(m => selected.has(m.id)))">删除所选</button>
+          @click="remove(messages.filter(m => selected.has(m.id)))"><Icon name="trash" :size="16" />删除所选</button>
       </SelectionBar>
+      <RecordPager v-model="page" :limit="pageSize" :total="total" :loading="loading" />
+      </div>
     </template>
     <h3 v-else class="history-heading">
       最近弹幕 <span class="mono muted">{{ recent.length }}</span>
@@ -467,29 +472,79 @@ textarea {
   margin-bottom: 4px;
   font-size: 15px;
 }
+.publishing-mark {
+  width: 44px;
+  height: 44px;
+  border-radius: 10px;
+  display: grid;
+  place-items: center;
+  color: var(--success);
+  background: color-mix(in srgb, currentColor 10%, var(--sheet));
+}
+.publishing-mark.paused { color: var(--warning); }
 .social-management .panel-heading {
   align-items: center;
   gap: 8px;
   flex-wrap: wrap;
-  padding-bottom: 16px;
-  border-bottom: 1px solid var(--line);
+  background: var(--sheet);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  padding: 18px 20px;
+  margin-bottom: 24px;
+}
+.social-management .panel-heading h2 { font-size: 16px; }
+.social-management .panel-heading p { margin: 2px 0 0; }
+.social-management .panel-heading > .publishing-mark { margin-right: 6px; }
+.social-management .panel-heading:has([aria-expanded="true"]) {
+  margin-bottom: 0;
+  border-radius: 10px 10px 0 0;
+}
+.social-management form {
+  padding: 16px 20px 4px;
+  border: 1px solid var(--line);
+  border-top: none;
+  border-radius: 0 0 10px 10px;
+  background: var(--sheet);
 }
 .social-management .panel-heading > div {
   flex: 1 1 180px;
 }
 .social-management .message-history li {
-  padding: 12px 10px;
+  padding: 14px 16px;
   gap: 16px;
   border-top: 1px solid var(--line);
 }
+.social-management .message-history li:first-child { border-top: none; }
 .social-management .message-history li > div {
   flex: 1;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 170px;
+  align-items: center;
+  gap: 16px;
 }
-.social-management {
+.social-management .message-history p { margin: 0; }
+.social-management .message-history time { font-size: 13px; }
+.social-management .message-history:not(:empty) {
   background: var(--sheet);
-  padding: clamp(14px, 2vw, 24px);
   border: 1px solid var(--line);
   border-radius: 10px;
+  overflow: clip;
+}
+.social-management .message-history .danger:not(:hover) { color: var(--muted); }
+@media (max-width: 740px) {
+  .social-management .message-history li { gap: 12px; padding: 14px; }
+  .social-management .message-history li > div {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 4px;
+  }
+  .social-management .message-history time { font-size: 12px; }
+  .social-management .message-history .danger { padding: 6px; }
+  .social-management .panel-heading { padding: 16px; gap: 12px; }
+  .social-management .panel-heading button { flex: 1 1 40%; }
+  .social-management .panel-heading > div { flex-basis: calc(100% - 66px); }
+  .social-management .toolbar :deep(.select-field) { flex: 1 1 112px; }
+  .social-management .toolbar :deep(.select-trigger) { padding-inline: 8px; gap: 4px; }
+  .social-management .toolbar :deep(.select-trigger > svg:first-child) { display: none; }
 }
 .message-history li {
   transition: background-color var(--ease);

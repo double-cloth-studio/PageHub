@@ -300,17 +300,19 @@ onBeforeUnmount(() => {
         <Icon :name="item.icon" :size="19" />{{ item.title }}
       </button>
       <SelectMenu v-model="section" label="管理模块" :options="modules" />
+      <p v-if="isExample" class="demo-hint">
+        <Icon name="box" :size="16" />演示环境
+        <span>仅当前标签页生效，刷新还原</span>
+      </p>
       <button class="logout" :aria-label="exitLabel" :title="exitLabel" @click="logout">
         <Icon :name="isExample ? 'back' : 'logout'" :size="18" /><span>{{ exitLabel }}</span>
       </button>
     </nav>
     <main ref="workspace" class="workspace">
       <div class="admin-inner">
-        <p v-if="isExample" class="muted demo-hint">
-          管理演示 · 操作只在当前标签页生效，刷新即可还原。
-        </p>
         <header class="admin-heading">
           <h1>{{ section }}</h1>
+          <span v-if="isExample" class="demo-mobile">演示 · 刷新还原</span>
           <button
             v-if="section === '应用管理' || showAudit"
             class="button"
@@ -334,14 +336,13 @@ onBeforeUnmount(() => {
             }}<button class="text-button" :disabled="loading" @click="refresh(true)">重试</button>
           </p>
           <p v-if="error" class="message error" role="alert">
-            {{ error
-            }}<button class="icon-button" aria-label="关闭错误提示" @click="error = ''">
+            <Icon name="alert" :size="18" /><span>{{ error }}</span><button class="icon-button" aria-label="关闭错误提示" @click="error = ''">
               <Icon name="close" />
             </button>
           </p>
           <p v-if="notice" class="message" role="status">
-            {{ notice
-            }}<button class="icon-button" aria-label="关闭通知" @click="notice = ''">
+            <Icon :name="batching || Object.keys(busy).length ? 'clock' : 'check'" :size="18" />
+            <span>{{ notice }}</span><button class="icon-button" aria-label="关闭通知" @click="notice = ''">
               <Icon name="close" />
             </button>
           </p>

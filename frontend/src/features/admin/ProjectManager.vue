@@ -321,20 +321,23 @@ onBeforeUnmount(() => {
           <input v-model="draft.profile.signature" placeholder="用一句话介绍自己" maxlength="140" />
         </label>
       </div>
-      <h2>项目排序</h2>
-      <p class="muted">拖动手柄调整顺序。勾选后可成组拖动，筛选时只移动匹配的项目。</p>
+      <div class="section-heading">
+        <h2>项目排序</h2>
+        <span class="muted">{{ draft.projects.filter(p => p.displayEnabled).length }} 个项目在首页显示</span>
+      </div>
+      <p class="muted">{{ query || visibility !== 'all' ? "筛选时只调整匹配项目的位置。" : "勾选多个项目后，拖动任一选中行的手柄即可一起移动。" }}</p>
       <div class="toolbar">
         <SearchField v-model="query" label="搜索项目、路径或关键词" />
         <SelectMenu v-model="visibility" :options="filters" label="展示状态" />
       </div>
       <SelectionBar v-model="selected" :ids="visible.map((p) => p.id)" :disabled="!!dragged">
-        <button class="text-button" @click="pin(true)">置顶</button>
-        <button class="text-button" @click="shift(-1)">上移所选</button>
-        <button class="text-button" @click="shift(1)">下移所选</button>
-        <button class="text-button" @click="pin(false)">置底</button>
-        <button class="text-button" @click="showPicked(true)">显示</button>
-        <button class="text-button" @click="showPicked(false)">隐藏</button>
-        <button class="text-button danger" @click="remove(picked)">移除所选</button>
+        <button class="text-button" @click="pin(true)"><Icon name="top" :size="16" />置顶</button>
+        <button class="text-button" @click="shift(-1)"><Icon name="arrowUp" :size="16" />上移所选</button>
+        <button class="text-button" @click="shift(1)"><Icon name="arrowDown" :size="16" />下移所选</button>
+        <button class="text-button" @click="pin(false)"><Icon name="bottom" :size="16" />置底</button>
+        <button class="text-button" @click="showPicked(true)"><Icon name="eye" :size="16" />显示</button>
+        <button class="text-button" @click="showPicked(false)"><Icon name="hidden" :size="16" />隐藏</button>
+        <button class="text-button danger" @click="remove(picked)"><Icon name="trash" :size="16" />移除所选</button>
       </SelectionBar>
       <p v-if="!visible.length" class="empty-copy">
         {{ draft.projects.length ? "没有匹配的项目" : "尚未添加展示项目" }}

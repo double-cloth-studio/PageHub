@@ -62,29 +62,30 @@ onBeforeUnmount(() => controller.abort());
       <p v-else class="muted" role="status">
         {{ busy ? "已提交更新任务" : checked ? "最近检查 " + checked : "检查更新只会读取计划，不会重启服务。" }}
       </p>
-      <div class="versions">
+      <div v-if="change" class="versions">
         <div>当前版本<code :title="change?.current_commit">{{ change?.current_commit?.slice(0, 12) || (checked ? "未提供" : "等待检查") }}</code></div>
         <Icon name="arrow" :size="18" />
         <div>目标版本<code :title="change?.target_commit">{{ change?.target_commit?.slice(0, 12) || (checked ? "未提供" : "等待检查") }}</code></div>
       </div>
+      <p v-if="change" class="muted">确认时可查看完整提交号和计划摘要。</p>
       <button v-if="plan" class="button primary" :disabled="busy" @click="emit('review', plan)">
         核对计划并更新<Icon name="arrow" :size="16" />
       </button>
     </div>
     <aside>
-      <h2><Icon name="tools" />更新前确认</h2>
+      <h2>维护前准备</h2>
       <ul>
-        <li>保存展示草稿，核对可用备份。</li>
-        <li>确认目标提交，避开应用维护和备份时段。</li>
-        <li>更新会重启管理服务。重新登录后可在任务与审计中查看结果和收据。</li>
+        <li><Icon name="archive" :size="18" /><div><strong>保存与备份</strong>保存展示草稿，核对可用备份。</div></li>
+        <li><Icon name="calendar" :size="18" /><div><strong>选择维护时间</strong>避开应用更新和备份时段。</div></li>
+        <li><Icon name="logout" :size="18" /><div><strong>重新登录</strong>管理服务会重启，完成后可查任务收据。</div></li>
       </ul>
     </aside>
     <div class="history">
       <header>
-        <h2>最近的平台更新</h2>
+        <h2><Icon name="history" :size="18" />最近的平台更新</h2>
         <button class="text-button" @click="emit('audit')">任务与审计<Icon name="arrow" :size="16" /></button>
       </header>
-      <p v-if="!recent.length" class="muted">{{ unavailable ? "暂时无法读取记录" : "暂无平台更新记录" }}</p>
+      <p v-if="!recent.length" class="muted no-receipt">{{ unavailable ? "暂时无法读取记录" : "暂无平台更新记录" }}</p>
       <p v-for="job in recent" :key="job.id" class="receipt">
         <time>{{ new Date(job.created_at!).toLocaleString("zh-CN") }}</time>
         <code>{{ job.result?.request_id || job.id }}</code>
@@ -97,7 +98,8 @@ onBeforeUnmount(() => controller.abort());
 <style scoped>
 .platform {
   display: grid;
-  grid-template-columns: minmax(0, 1.8fr) minmax(260px, 1fr);
+  grid-template-columns: minmax(0, 1.8fr) minmax(280px, 1fr);
+  align-items: start;
   gap: 16px;
 }
 .platform > * {
@@ -107,7 +109,30 @@ onBeforeUnmount(() => controller.abort());
   border-radius: 10px;
 }
 .platform .release {
-  background: linear-gradient(120deg, var(--raised), var(--sheet) 75%);
+  position: relative;
+  background: var(--sheet);
+  overflow: clip;
+}
+.release header {
+  margin: calc(-1 * clamp(16px, 2vw, 28px));
+  margin-bottom: 20px;
+  min-height: 108px;
+  padding: clamp(16px, 2vw, 28px);
+  border-bottom: 1px solid var(--line);
+  background:
+    linear-gradient(90deg, var(--raised), transparent),
+    linear-gradient(var(--line) 1px, transparent 1px) center / 20px 20px,
+    linear-gradient(90deg, var(--line) 1px, transparent 1px) center / 20px 20px,
+    var(--surface);
+}
+.release header .button { background-color: var(--fg); color: var(--page); }
+.release header .button:hover { background-color: var(--strong); }
+.platform aside {
+  grid-column: 2;
+  grid-row: 1 / 3;
+  background: none;
+  border: none;
+  padding-block: 12px;
 }
 header, h2, .receipt, .versions {
   display: flex;
@@ -136,13 +161,17 @@ p, ul, .versions {
   margin-top: 6px;
 }
 .release .primary { margin-top: 20px; }
-ul { list-style: square; padding-left: 16px; }
-li + li { margin-top: 10px; }
-li::marker { color: var(--success); }
-.history { grid-column: 1 / -1; }
+li { display: flex; gap: 12px; padding-block: 16px; }
+li + li { border-top: 1px solid var(--line); }
+li svg { margin-top: 4px; }
+li strong { display: block; color: var(--fg); margin-bottom: 4px; }
+.history { grid-column: 1; }
+.no-receipt { border-top: 1px solid var(--line); padding-top: 20px; }
 .receipt { border-top: 1px solid var(--line); padding-top: 16px; flex-wrap: wrap; }
 @media (max-width: 800px) {
   .platform { grid-template-columns: minmax(0, 1fr); }
+  .platform aside { grid-column: 1; grid-row: 3; }
+  .release header { min-height: 88px; }
   header { flex-wrap: wrap; }
   .versions { display: grid; }
   .versions svg { transform: rotate(90deg); }
