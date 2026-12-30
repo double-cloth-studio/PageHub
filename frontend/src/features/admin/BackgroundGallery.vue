@@ -73,8 +73,7 @@ function move(from: number, step: number) {
     </div>
     <p v-if="error" class="error" role="alert">{{ error }}</p>
     <p :id="hintId" class="hint muted">
-      <span>可拖入 PNG / JPG / WebP · 最多 {{ maxBackgrounds }} 张 · 每张 ≤ 5 MB</span>
-      <span><Icon name="eye" :size="14" />保存后公开黑白缩略图</span>
+      可拖入 PNG / JPG / WebP · 最多 {{ maxBackgrounds }} 张 · 每张 ≤ 5 MB
     </p>
   </section>
 </template>
@@ -87,7 +86,7 @@ function move(from: number, step: number) {
   border-top: 1px solid var(--line);
   font-size: 13px;
 }
-.heading, .source, .actions, .hint, .hint span { display: flex; align-items: center; }
+.heading, .source, .actions { display: flex; align-items: center; }
 .heading { gap: 4px 12px; flex-wrap: wrap; }
 .source {
   gap: 5px;
@@ -147,8 +146,7 @@ function move(from: number, step: number) {
 }
 .add:hover, .hovering :is(.add, .button) { color: var(--fg); border-color: var(--muted); background: var(--raised); }
 .hovering > * { pointer-events: none; }
-.hint { justify-content: space-between; flex-wrap: wrap; gap: 4px 16px; font-size: 12px; }
-.hint span { gap: 6px; text-wrap: balance; }
+.hint { font-size: 12px; text-wrap: balance; }
 .error { margin-bottom: 6px; }
 @container (max-width: 840px) {
   .defaults { grid-template-columns: repeat(4, minmax(0, 1fr)); }
