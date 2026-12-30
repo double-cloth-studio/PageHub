@@ -7,6 +7,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - id: go
         run: |
           version="$(bash scripts/go-version.sh)"
@@ -29,6 +31,7 @@ jobs:
           go vet ./...
       - run: npm ci && npm test && npm run build
         working-directory: frontend
+      - run: npm run example:build
       - name: 检查脚本语法、发布内容和平台切换
         run: |
           git ls-files -z '*.sh' | xargs -0 -n 1 bash -n

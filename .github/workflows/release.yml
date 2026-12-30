@@ -9,6 +9,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - run: test "$GITHUB_REF_NAME" = "v$(cat VERSION)"
       - run: gh release create "$GITHUB_REF_NAME" --draft --title "PageHub $GITHUB_REF_NAME" --generate-notes
         env:
@@ -25,6 +27,8 @@ jobs:
     runs-on: ${{ matrix.runner }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - id: go
         run: |
           version="$(bash scripts/go-version.sh)"
@@ -62,7 +66,7 @@ jobs:
           docker build -t "$PAGEHUB_PORTAL_IMAGE" -f infrastructure/portal/Dockerfile .
           bash scripts/package-release.sh offline
           if [ '${{ matrix.arch }}' = amd64 ]; then bash scripts/package-release.sh source; fi
-          gh release upload "$GITHUB_REF_NAME" dist/*.tar.gz dist/*.sha256
+      - run: gh release upload "$GITHUB_REF_NAME" dist/*.tar.gz dist/*.sha256
         env:
           GH_TOKEN: ${{ github.token }}
   verify:
@@ -82,13 +86,21 @@ jobs:
     runs-on: ${{ matrix.runner }}
     steps:
       - uses: actions/checkout@v4
-      - name: 安装实际 Release 附件
+        with:
+          persist-credentials: false
+      - name: 下载 Release 附件
+        id: download
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           mkdir -p /tmp/release-attachment /tmp/release-install
           archive="pagehub-$(cat VERSION)-${{ matrix.mode }}-${{ matrix.arch }}.tar.gz"
           gh release download "$GITHUB_REF_NAME" --pattern "$archive*" --dir /tmp/release-attachment
+          echo "archive=$archive" >> "$GITHUB_OUTPUT"
+      - name: 校验并安装 Release 附件
+        env:
+          archive: ${{ steps.download.outputs.archive }}
+        run: |
           cd /tmp/release-attachment
           sha256sum -c "$archive.sha256"
           tar -xzf "$archive" -C /tmp/release-install
@@ -102,6 +114,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - run: gh release edit "$GITHUB_REF_NAME" --draft=false
         env:
           GH_TOKEN: ${{ github.token }}
