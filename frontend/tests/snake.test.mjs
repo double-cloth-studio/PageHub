@@ -5,7 +5,7 @@ import { loadModule } from "./load-module.mjs";
 const { SnakeEngine, hamiltonian, automaticSpeed } = await loadModule(
   "../src/features/snake/engine.ts",
 );
-const { crashDuration, drawCrash, impactHead, rippleDuration, rippleOpacity, wave } =
+const { crashDuration, crashProgress, drawCrash, impactHead, rippleDuration, rippleOpacity, wave } =
   await loadModule("../src/features/snake/effects.ts");
 const { createSlideClock, grayLevel, tileShade } = await loadModule("../src/features/snake/background.ts");
 const { limitProjectPan, projectLayout } = await loadModule(
@@ -323,6 +323,19 @@ test("进食与摸蛇的反馈随距离衰减，长蛇尾端不再闪烁", () =>
   assert.equal(wave(1080, 32), 0);
   assert.equal(wave(840, 319), 0);
 });
+test("撞击波纹按蛇身长度依次传到尾部，停止绘制前完成衰减", () => {
+  for (const length of [2, 12, 36, 320]) {
+    const tail = length - 1;
+    for (let i = 1; i <= tail; i++) {
+      assert.equal(crashProgress(0, i, length), 0);
+      assert.equal(crashProgress(crashDuration, i, length), 1);
+    }
+    const peak = Math.min(36 * tail, 400) + 100;
+    assert.equal(crashProgress(peak, tail, length), 0.5);
+    assert.ok(crashProgress(peak, tail - 1, length) > 0.5);
+    assert.equal(crashProgress(Infinity, tail, length), 1);
+  }
+});
 test("四个方向的撞击先贴边压缩再后退，蛇头与碎片在自动重开前复原", () => {
   const tile = { x: 80, y: 80, width: 20, height: 20 };
   assert.ok(crashDuration < 1000);
@@ -342,9 +355,12 @@ test("四个方向的撞击先贴边压缩再后退，蛇头与碎片在自动�
         globalAlpha: 0.8,
         fillRect(x, y, w, h) { fragments.push(horizontal ? x + w / 2 : y + h / 2); },
       };
-      drawCrash(ctx, tile, 180, horizontal, sign, (name) => name);
-      assert.ok(fragments.length > 0 && fragments.every((v) => (v - edge(tile)) * sign < 0));
-      assert.equal(ctx.globalAlpha, 0.8);
+      for (const age of [0, 50, 180, 390]) {
+        fragments.length = 0;
+        drawCrash(ctx, tile, age, horizontal, sign, (name) => name);
+        assert.ok(fragments.length > 0 && fragments.every((v) => (v - edge(tile)) * sign < 0));
+        assert.equal(ctx.globalAlpha, 0.8);
+      }
       fragments.length = 0;
       drawCrash(ctx, tile, crashDuration, horizontal, sign, (name) => name);
       assert.equal(fragments.length, 0);

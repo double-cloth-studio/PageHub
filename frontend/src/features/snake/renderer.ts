@@ -4,6 +4,7 @@ import { createSlideClock, sampleBackground, tileShade } from "./background";
 import type { Cell, SnakeEngine } from "./engine";
 import {
   crashDuration,
+  crashProgress,
   drawBite,
   drawCrash,
   drawFood,
@@ -353,21 +354,26 @@ export function createSnakeRenderer(
     const horizontal = engine.direction === "left" || engine.direction === "right";
     const sign = engine.direction === "left" || engine.direction === "up" ? -1 : 1;
     const age = now - crashStart;
-    const crashing = age < crashDuration;
+    const dead = engine.mode === "dead";
+    const crashing = dead && age < crashDuration;
     const tile = mark(head, crashing ? 4 : 0.15);
     const face = crashing ? impactHead(tile, age, horizontal, sign) : tile;
     for (const [index, point] of engine.cells.entries()) {
       const rect = index ? mark(point) : face;
       ctx.globalAlpha = opacity(point);
       ctx.fillStyle = ramp[index]!;
-      if (index === 0 && engine.mode === "dead") ctx.fillStyle = color("error");
-      // 撞击沿蛇身传得比进食更快，每节依次收缩、变红并恢复原位。
-      const shock = crashing && index ? wave(age * 2, index) : 0;
-      if (shock) {
-        fillTile(ctx, rect, 1 - shock * 0.36);
-        ctx.globalAlpha *= shock;
-        ctx.fillStyle = color("error");
-        fillTile(ctx, rect, 1 - shock * 0.36);
+      if (dead && index === 0) ctx.fillStyle = color("error");
+      if (dead && index > 0) {
+        // 冲击过后逐节暗下，保留行进路线并突出撞击位置。
+        const progress = crashProgress(age, index, engine.cells.length);
+        const shock = Math.sin(Math.PI * progress) ** 2;
+        ctx.globalAlpha *= 1 - 0.45 * progress;
+        fillTile(ctx, rect, 1 - 0.3 * shock);
+        if (progress > 0 && progress < 1) {
+          ctx.globalAlpha = opacity(point) * shock;
+          ctx.fillStyle = color("error");
+          fillTile(ctx, rect, 1 - 0.3 * shock);
+        }
       } else ctx.fillRect(rect.x, rect.y, rect.width, rect.height);
       for (const reaction of reactions) {
         const strength = wave(now - reaction.start, index - reaction.index);
@@ -395,12 +401,15 @@ export function createSnakeRenderer(
     const eyeHeight = blink && !horizontal ? Math.ceil(side / 3) : side;
     ctx.fillStyle = color("page");
     for (const eye of [0.3, 0.7]) {
-      ctx.fillRect(
-        Math.round(face.x + face.width * (horizontal ? front : eye) - eyeWidth / 2),
-        Math.round(face.y + face.height * (horizontal ? eye : front) - eyeHeight / 2),
-        eyeWidth,
-        eyeHeight,
-      );
+      const x = Math.round(face.x + face.width * (horizontal ? front : eye) - eyeWidth / 2);
+      const y = Math.round(face.y + face.height * (horizontal ? eye : front) - eyeHeight / 2);
+      if (dead && !blink && side >= 3) {
+        const unit = Math.round(side / 3);
+        for (let i = 0; i < 3; i++) {
+          ctx.fillRect(x + i * unit, y + i * unit, unit, unit);
+          if (i !== 1) ctx.fillRect(x + i * unit, y + (2 - i) * unit, unit, unit);
+        }
+      } else ctx.fillRect(x, y, eyeWidth, eyeHeight);
     }
     if (engine.food) {
       const food = mark(engine.food, 2);

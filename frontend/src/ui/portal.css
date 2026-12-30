@@ -626,7 +626,7 @@
 }
 .game-result.collision {
   /* 先露出棋盘上的撞击点，等待期间不让隐藏的按钮接收输入。 */
-  animation: show-result var(--panel) 380ms backwards;
+  animation: show-result var(--panel) 500ms backwards;
 }
 @keyframes show-result {
   from {
