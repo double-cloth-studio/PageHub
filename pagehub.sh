@@ -10,6 +10,7 @@ if [[ "$command" == uninstall && ( $# == 0 || "$1" == self || "$1" == --dry-run 
 fi
 require_install
 case "$command" in
+  export) bash "$PAGEHUB_ROOT/current/scripts/transfer.sh" export "$@" ;;
   mode|tunnel)
     [[ "${1:-}" != recover ]] || die '内部启动命令不可直接使用'
     platform_lock

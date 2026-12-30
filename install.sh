@@ -1,5 +1,8 @@
 #!/usr/bin/env bash
 set -Eeuo pipefail
+if [[ "${1:-}" == --restore ]]; then
+  exec bash "$(dirname -- "${BASH_SOURCE[0]}")/scripts/transfer.sh" "$@"
+fi
 source "$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)/scripts/lib/common.sh"
 require_root
 entry_mode=''

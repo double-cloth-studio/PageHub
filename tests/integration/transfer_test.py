@@ -1,0 +1,147 @@
+"""隔离测试迁移包，容器、隧道和生产目录均不会被访问。"""
+import io
+import json
+import os
+import sqlite3
+import sys
+import tarfile
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "scripts"))
+import transfer
+
+
+class TransferTest(unittest.TestCase):
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.tmp = Path(folder.name).resolve()
+        self.root = self.tmp / "root"
+        self.archive = self.tmp / "move.tar"
+        self.stage = self.tmp / "unpacked"
+        self.stage.mkdir()
+        self.release = self.root / "releases/v1"
+        self.release.mkdir(parents=True)
+        self.registry = self.root / "config/apps.yaml"
+        self.folder = Path("apps/demo/releases/" + "b" * 64)
+        self.calls = []
+        self.caddy = "sha256:" + "c" * 64
+        self.image = "sha256:" + "a" * 64
+        self.origin = "/srv/pagehub"
+        self.nonce = ""
+        self.labels = {"com.docker.compose.project": "pagehub-demo", "com.docker.compose.volume": "db"}
+        self.record = dict(manifest={"kind": "compose", "id": "demo"}, project="pagehub-demo",
+                           digest="b" * 64, directory=self.origin + "/" + self.folder.as_posix())
+        self.runtime = dict(services={"web": {"image": self.image}}, volumes={"db": {"name": "pagehub-demo_db"}})
+        files = {
+            "config/apps.yaml": json.dumps({"schema_version": 1, "apps": [self.record]}),
+            "config/pagehub.env": "PAGEHUB_ROOT=/srv/pagehub\n",
+            "secrets/admin.token": "fake",
+            "secrets/natfrp.env": "NATFRP_TOKEN=example",
+            "state/install-state.json": json.dumps({"root": self.origin}),
+            "state/portal/ui-settings.json": '{"schemaVersion":1,"revision":7}',
+            "state/offline/demo.json": "{}",
+            "state/social/messages.db": "mock",
+            "state/manager/audit/private.json": "do-not-include",
+            "backups/old": "do-not-include",
+            self.folder / "app.yaml": "id: demo",
+            self.folder / "pagehub.runtime.json": json.dumps(self.runtime),
+            "releases/v1/runtime.env": f"PAGEHUB_CADDY_IMAGE={self.caddy}\nPAGEHUB_PORTAL_IMAGE={self.image}\n",
+            "releases/v1/scripts/entrypoint.sh": "exit 0",
+        }
+        for name in ("manager", "runner", "social"):
+            files["releases/v1/bin/pagehub-" + name] = "fake"
+        for name, data in files.items():
+            dest = self.root / name
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            dest.write_text(data, encoding="utf-8")
+        self.source = self.tmp / "desired.yaml"
+        self.source.write_text("apps: []\n", encoding="utf-8")
+
+    def fake_docker(self, *args, **kwargs):
+        self.calls.append(args)
+        if args[:2] == ("image", "save"):
+            Path(args[3]).write_bytes(b"images")
+        elif args[:2] == ("volume", "inspect"):
+            return json.dumps([{"Labels": self.labels, "Driver": "local"}])
+        elif args[:2] == ("volume", "create"):
+            self.labels["pagehub.restore"] = args[-2].split("=")[1]
+        elif args[:2] == ("ps", "-aq") and args[-1].startswith("volume="):
+            return "demo-container"
+        elif args[0] == "inspect":
+            return json.dumps([{"Config": {"Labels": self.labels}, "State": {"Status": "running"}}])
+        elif args[0] == "run" and "-cpf" in args:
+            with tarfile.open(fileobj=kwargs["stdout"], mode="w") as archive:
+                item = tarfile.TarInfo("db.txt")
+                item.size = 3
+                archive.addfile(item, io.BytesIO(b"123"))
+        elif args[0] == "run" and "-xpf" in args:
+            with tarfile.open(fileobj=kwargs["stdin"]) as archive:
+                self.assertEqual(archive.extractfile("db.txt").read(), b"123")
+        return ""
+
+    @staticmethod
+    def social_backup(args, **kwargs):
+        db = sqlite3.connect(args[-1])
+        db.executescript("CREATE TABLE settings(id, enabled); INSERT INTO settings VALUES(1,1);"
+                         "CREATE TABLE messages(id,content,created_at,sender_hash,visible);")
+        db.close()
+
+    def pack(self):
+        (self.root / "current").symlink_to(self.release, target_is_directory=True)
+        origin = self.origin
+        as_posix = Path.as_posix
+        root = self.root
+        # 仅把测试主机临时路径映射成发行登记使用的 Linux 绝对路径。
+        with patch.object(Path, "as_posix", lambda p: origin if p == root else as_posix(p)), \
+             patch.object(transfer, "docker", self.fake_docker), patch.object(transfer, "lock"), \
+             patch.object(transfer.subprocess, "run", self.social_backup), \
+             patch.object(transfer, "ADMIN", self.source), patch.dict(os.environ, {"PAGEHUB_CONFIG_FILE": str(self.source)}):
+            transfer.export(self.root, self.archive)
+
+    def test_round_trip(self):
+        self.pack()
+        result = transfer.unpack(self.archive, transfer.digest(self.archive), self.stage)
+        self.assertEqual(result, self.origin)
+        self.assertEqual((self.stage / "desired.yaml").read_bytes(), self.source.read_bytes())
+        self.assertTrue((self.stage / "secrets/natfrp.env").is_file())
+        self.assertEqual(transfer.read_json(self.stage / "state/portal/ui-settings.json")["revision"], 7)
+        self.assertFalse((self.stage / "state/manager").exists())
+        self.assertFalse((self.stage / "backups").exists())
+        self.assertIn(("start", "demo-container"), self.calls)
+        with patch.object(transfer, "docker", self.fake_docker):
+            transfer.load_images_and_volumes(self.stage)
+        self.assertTrue(any("-xpf" in call for call in self.calls))
+
+    def test_reject_corrupt_and_wrong_architecture(self):
+        self.pack()
+        with self.assertRaisesRegex(ValueError, "摘要"):
+            transfer.unpack(self.archive, "0" * 64, self.stage)
+        self.assertFalse(list(self.stage.iterdir()))
+        with patch.object(transfer.platform, "machine", return_value="different"), self.assertRaisesRegex(ValueError, "架构"):
+            transfer.unpack(self.archive, transfer.digest(self.archive), self.stage)
+
+    def test_refuse_links_escape_and_occupied_volume(self):
+        with self.assertRaises(ValueError):
+            transfer.check_member(tarfile.TarInfo("../outside"))
+        link = tarfile.TarInfo("private")
+        link.type = tarfile.SYMTYPE
+        with self.assertRaises(ValueError):
+            transfer.check_member(link)
+        info = dict(projects=[], volumes={"occupied": []})
+        with patch.object(transfer, "query", side_effect=lambda *a: "occupied" if a == ("volume", "ls", "-q") else ""):
+            with self.assertRaisesRegex(ValueError, "同名卷"):
+                transfer.check_target(info)
+
+    def test_resume_on_failed_snapshot(self):
+        with patch.object(transfer, "volume_tar", side_effect=ValueError("模拟磁盘已满")), self.assertRaises(ValueError):
+            self.pack()
+        self.assertIn(("start", "demo-container"), self.calls)
+        self.assertFalse(self.archive.exists())
+
+
+if __name__ == "__main__":
+    unittest.main()
