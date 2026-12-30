@@ -301,7 +301,7 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <div class="admin-dashboard">
+  <div class="admin-dashboard" :class="{ 'editing-projects': section === '展示配置' && editor?.dirty }">
     <nav aria-label="管理导航">
       <a
         :href="isExample ? './' : '/'"

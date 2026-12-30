@@ -198,7 +198,10 @@
 }
 @keyframes show-selection { from { opacity: 0; } }
 .admin-dashboard:has(.floating) .admin-content { padding-bottom: 108px; }
-.admin-dashboard:has(.floating) .feedback { bottom: calc(96px + env(safe-area-inset-bottom)); }
+@media (min-width: 961px) {
+  .admin-dashboard.editing-projects .feedback,
+  .admin-dashboard:has(.floating) .feedback { bottom: calc(96px + env(safe-area-inset-bottom)); }
+}
 .selection-actions .icon-button { width: 34px; min-height: 34px; }
 .selection-actions button:active:not(:disabled) { transform: none; }
 .batch-actions { flex-wrap: wrap; margin-left: auto; gap: 4px; }
