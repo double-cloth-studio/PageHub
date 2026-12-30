@@ -83,10 +83,12 @@ function step() {
   const previousMode = engine.mode;
   const previousScore = engine.score;
   engine.tick();
-  renderer?.step(now, engine.score > previousScore);
+  if (engine.mode !== "dead") renderer?.step(now, engine.score > previousScore);
   if (engine.mode !== previousMode || engine.score !== previousScore) report();
   if (!engine.isAutomatic && engine.mode !== "manual") syncClock();
   else schedule();
+  // 先停下手动步进，再单独播放一次撞击。自动重开前的等待步不重复触发。
+  if (engine.mode === "dead" && previousMode !== "dead") renderer?.crash(now);
 }
 
 // 调速、暂停或交接控制权时保留当前一步的剩余比例。
@@ -97,7 +99,10 @@ function syncClock() {
     !document.hidden &&
     (engine.isAutomatic || engine.mode === "manual");
   const next = active ? 1000 / (engine.isAutomatic ? automaticSpeed : engine.speed) : 0;
-  if (interval === next) return;
+  if (interval === next) {
+    if (engine?.mode === "dead" && (!props.active || document.hidden)) renderer?.stop();
+    return;
+  }
   const now = performance.now();
   if (interval) {
     clearTimeout(timer);

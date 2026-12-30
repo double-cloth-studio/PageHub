@@ -4,6 +4,7 @@ const stepTime = 30;
 const travelTime = 32 * stepTime;
 const highlightTime = 240;
 export const reactionDuration = travelTime + highlightTime;
+export const crashDuration = reactionDuration / 2;
 export const placementDuration = 420;
 export const rippleDuration = 440;
 
@@ -26,6 +27,46 @@ export function fillTile(ctx: CanvasRenderingContext2D, tile: Tile, scale: numbe
   const dx = (tile.width * (scale - 1)) / 2;
   const dy = (tile.height * (scale - 1)) / 2;
   ctx.fillRect(tile.x - dx, tile.y - dy, tile.width + 2 * dx, tile.height + 2 * dy);
+}
+
+// 先贴着撞击面压扁，再沿来路弹回。眼睛和蛇头共用变形后的矩形。
+export function impactHead(tile: Tile, age: number, horizontal: boolean, sign: number) {
+  const crush = age < 150 ? Math.sin(Math.PI * age / 150) : 0;
+  const recoil = age > 75 && age < 295 ? Math.sin(Math.PI * (age - 75) / 220) : 0;
+  const length = 1 - 0.48 * crush + 0.12 * recoil;
+  const breadth = 1 + 0.28 * crush - 0.08 * recoil;
+  const shift = sign * (0.24 * crush - 0.22 * recoil);
+  const width = tile.width * (horizontal ? length : breadth);
+  const height = tile.height * (horizontal ? breadth : length);
+  return {
+    x: tile.x + (tile.width - width) / 2 + (horizontal ? shift * tile.width : 0),
+    y: tile.y + (tile.height - height) / 2 + (horizontal ? 0 : shift * tile.height),
+    width, height,
+  };
+}
+
+// 碎片从蛇头前缘向后散开，撞在棋盘边界时也能看到完整的冲击方向。
+export function drawCrash(
+  ctx: CanvasRenderingContext2D, tile: Tile, age: number,
+  horizontal: boolean, sign: number, color: Color,
+) {
+  const t = age / 440;
+  if (t >= 1) return;
+  const side = Math.min(tile.width, tile.height);
+  const alpha = ctx.globalAlpha;
+  for (let i = 0; i < 14; i++) {
+    const angle = (i / 13 - 0.5) * 2.9;
+    const radius = side * (i % 2 ? 2.2 : 3.6) * (1 - (1 - t) ** 3);
+    const along = sign * (side / 2 - Math.cos(angle) * radius);
+    const across = Math.sin(angle) * radius;
+    const size = Math.max(1, Math.round(side * (i % 2 ? 0.2 : 0.3) * (1 - t * t)));
+    const x = tile.x + (tile.width - size) / 2 + (horizontal ? along : across);
+    const y = tile.y + (tile.height - size) / 2 + (horizontal ? across : along);
+    ctx.globalAlpha = alpha * (1 - t * t);
+    ctx.fillStyle = color(i % 4 === 0 ? "manual-head" : i % 2 ? "error" : "brand");
+    ctx.fillRect(Math.round(x), Math.round(y), size, size);
+  }
+  ctx.globalAlpha = alpha;
 }
 
 // 投喂时四角向内收拢，食物略微放大后回弹到原来的格子。

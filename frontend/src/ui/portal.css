@@ -624,6 +624,17 @@
 .game-result {
   animation: settle var(--panel);
 }
+.game-result.collision {
+  /* 先露出棋盘上的撞击点，等待期间不让隐藏的按钮接收输入。 */
+  animation: show-result var(--panel) 380ms backwards;
+}
+@keyframes show-result {
+  from {
+    visibility: hidden;
+    opacity: 0;
+    scale: 0.93;
+  }
+}
 .game-result > svg {
   color: var(--success);
   margin-bottom: 8px;

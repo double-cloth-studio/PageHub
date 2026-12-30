@@ -229,6 +229,10 @@
 .zoom-controls {
   pointer-events: auto;
 }
+/* 拖动在禁用按钮上结束时，仍让容器收到松手事件。 */
+.zoom-controls button:disabled {
+  pointer-events: none;
+}
 .zoom-controls .mono {
   width: 56px;
   height: 40px;

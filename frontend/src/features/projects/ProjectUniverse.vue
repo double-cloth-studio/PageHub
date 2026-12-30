@@ -10,7 +10,7 @@ import SearchField from "../../ui/SearchField.vue";
 import "./projects.css";
 import Icon from "../../ui/Icon.vue";
 import ProjectIcon from "../../ui/ProjectIcon.vue";
-import { glide, limitProjectPan, projectLayout, type ProjectSource } from "./project-layout";
+import { glide, heldGlide, limitProjectPan, projectLayout, type ProjectSource } from "./project-layout";
 import { createDragMotion } from "./drag-motion";
 import { searchProjects } from "./project-search";
 
@@ -87,13 +87,48 @@ function stopPull() {
   pull = grip = undefined;
 }
 
+function grabCards(pointer?: { x: number; y: number }) {
+  const bounds = surface.value!.getBoundingClientRect();
+  const cx = width.value / 2, cy = layout.value.centerY;
+  // 回正时取全程最宽的可视范围，避免缩小过程中外围卡片突然出现。
+  const k = pointer ? camera.k : Math.min(camera.k, 1);
+  const left = (-bounds.left - cx) / k, top = (-bounds.top - cy) / k;
+  const margin = layout.value.size * 0.85;
+  viewport = {
+    left: left - margin,
+    right: left + window.innerWidth / k + margin,
+    top: top - margin,
+    bottom: top + window.innerHeight / k + margin,
+  };
+  if (!pull) {
+    // 筛选重排也使用卡片的 transform，接管前先结束重排。
+    if (animation && animation.progress() < 1) animation.progress(1);
+    slots = tiles();
+    pull = createDragMotion(
+      layout.value.points, layout.value.size,
+      camera.x + cx * (camera.k - 1), camera.y + cy * (camera.k - 1), camera.k,
+    );
+  }
+  pull.grab(pointer ? {
+    x: (pointer.x - bounds.left - camera.x) / camera.k - cx,
+    y: (pointer.y - bounds.top - camera.y) / camera.k - cy,
+  } : { x: 0, y: 0 });
+}
+
 function animatePull(time: number) {
   frame = 0;
   if (!pull) return;
+  // d3 从左上角缩放，物理模拟以画布中心为原点。
+  const baseX = width.value / 2 * (1 - camera.k);
+  const baseY = layout.value.centerY * (1 - camera.k);
+  const offsetX = camera.x - baseX;
+  const offsetY = camera.y - baseY;
+  const drift = heldGlide(samples, time);
   const moving = pull.step(
     lastFrame ? (time - lastFrame) / 1000 : 1 / 60,
-    (camera.x + edge.x) / camera.k,
-    (camera.y + edge.y) / camera.k,
+    offsetX + edge.x + (drift?.x ?? 0),
+    offsetY + edge.y + (drift?.y ?? 0),
+    camera.k,
   );
   draw();
   lastFrame = moving ? time : 0;
@@ -101,13 +136,12 @@ function animatePull(time: number) {
     clearPullStyles();
     return;
   }
-  const correction = limitProjectPan(0, 0, camera.k, width.value, height.value, layout.value, {
+  const correction = limitProjectPan(baseX, baseY, camera.k, width.value, height.value, layout.value, {
     offsets: pull.cards,
   });
-  const panX = camera.x / camera.k;
-  const panY = camera.y / camera.k;
-  const shiftX = correction.x / camera.k;
-  const shiftY = correction.y / camera.k;
+  const shiftX = (correction.x - baseX) / camera.k;
+  const shiftY = (correction.y - baseY) / camera.k;
+  const panX = offsetX / camera.k, panY = offsetY / camera.k;
   pull.cards.forEach(({ origin, x, y, stretch, shear }, i) => {
     const slot = slots[i]!;
     const dx = x + shiftX;
@@ -155,27 +189,13 @@ const behavior = zoom<HTMLElement, unknown>()
     const pointer = source.touches?.[0] ?? source;
     start = { x: pointer.clientX, y: pointer.clientY };
     startTransform = { ...camera };
-    if (!motion.matches && pan) {
-      const bounds = surface.value!.getBoundingClientRect();
-      // 平移期间比例不变。在抓取时一次换算整个窗口的范围，含工具栏空白和投影余量。
-      const left = -bounds.left / camera.k - width.value / 2;
-      const top = -bounds.top / camera.k - layout.value.centerY;
-      const margin = layout.value.size * 0.85;
-      viewport = {
-        left: left - margin,
-        right: left + window.innerWidth / camera.k + margin,
-        top: top - margin,
-        bottom: top + window.innerHeight / camera.k + margin,
-      };
-      grip = {
-        x: left + (start.x - camera.x) / camera.k,
-        y: top + (start.y - camera.y) / camera.k,
-      };
-    }
+    if (!motion.matches && pan) grip = start;
   })
   .on("zoom", (event: D3ZoomEvent<HTMLElement, unknown>) => {
     const position = event.transform;
-    const source = event.sourceEvent;
+    // 滚轮结束前调用 transform 时 d3 仍会附上旧事件，只让正在派发的输入打断回正。
+    const source = event.sourceEvent?.currentTarget ? event.sourceEvent : undefined;
+    if (source?.type === "wheel") cameraTween?.kill();
     if (source?.touches?.length > 1) samples = [];
     if (samples.length && (source?.type === "mousemove" || source?.type === "touchmove")) {
       samples.push({ x: position.x, y: position.y, time: source.timeStamp });
@@ -191,16 +211,10 @@ const behavior = zoom<HTMLElement, unknown>()
       Math.hypot(source.clientX - start.x, source.clientY - start.y) > 8
     )
       dragged = true;
-    if (position.k !== camera.k || source?.type === "wheel" || source?.touches?.length > 1 || motion.matches) {
+    if (motion.matches || source?.type === "wheel" || source?.touches?.length > 1) {
       stopPull();
     } else if (grip && source) {
-      if (!pull) {
-        // 筛选重排也使用卡片的 transform，拖动接管前先结束重排。
-        if (animation && animation.progress() < 1) animation.progress(1);
-        slots = tiles();
-        pull = createDragMotion(layout.value.points, layout.value.size, camera.x / camera.k, camera.y / camera.k);
-      }
-      pull.grab(grip);
+      grabCards(grip);
       grip = undefined;
     }
     Object.assign(camera, { x: position.x, y: position.y, k: position.k });
@@ -211,17 +225,17 @@ const behavior = zoom<HTMLElement, unknown>()
     }
   })
   .on("end", (event: D3ZoomEvent<HTMLElement, unknown>) => {
+    const source = event.sourceEvent;
+    if (!["mouseup", "touchend", "touchcancel"].includes(source?.type)) return;
     grip = undefined;
     if (edge.x || edge.y) {
       edge.x = edge.y = 0;
       if (pull && !frame) frame = requestAnimationFrame(animatePull);
     }
-    const source = event.sourceEvent;
-    if (source?.type !== "mouseup" && source?.type !== "touchend") return;
-    const drift = glide(samples, source.timeStamp);
+    const drift = source.type === "touchcancel" ? undefined : glide(samples, source.timeStamp);
     samples = [];
     if (!drift || !dragged || leaving || list.value || motion.matches || camera.k !== startTransform.k) return;
-    move(camera.x + drift.x, camera.y + drift.y, camera.k, drift.duration, true);
+    move(camera.x + drift.x, camera.y + drift.y, camera.k, drift.duration, "glide");
   });
 function draw() {
   scale.value = camera.k;
@@ -232,9 +246,10 @@ function constrained(x: number, y: number, k: number, coasting = false) {
   const position = limitProjectPan(x, y, k, width.value, height.value, layout.value, { coasting });
   return zoomIdentity.translate(position.x, position.y).scale(k);
 }
-function move(x: number, y: number, k = camera.k, duration = 0.32, coasting = false) {
+function move(x: number, y: number, k = camera.k, duration = 0.32, mode?: "glide" | "reset") {
   cameraTween?.kill();
-  if (!coasting) stopPull();
+  if (mode === "reset" && !motion.matches) grabCards();
+  else if (mode !== "glide") stopPull();
   // 补间使用独立对象，避免边界修正反过来修改补间目标。
   const to = { ...camera };
   cameraTween = gsap.to(to, {
@@ -242,10 +257,10 @@ function move(x: number, y: number, k = camera.k, duration = 0.32, coasting = fa
     y,
     k,
     duration: motion.matches ? 0 : duration,
-    ease: "power2.out",
+    ease: mode === "reset" ? "back.out(1.1)" : "power2.out",
     onUpdate: () => {
       if (surface.value)
-        select(surface.value).call(behavior.transform, constrained(to.x, to.y, to.k, coasting));
+        select(surface.value).call(behavior.transform, constrained(to.x, to.y, to.k, mode === "glide"));
     },
   });
 }
@@ -260,7 +275,7 @@ function changeScale(delta: number) {
   );
 }
 function resetView() {
-  move(0, 0, 1);
+  move(0, 0, 1, 0.46, "reset");
 }
 function visit(event: MouseEvent) {
   if (opening || (event.detail && dragged)) event.preventDefault();

@@ -3,10 +3,13 @@ import { assetUrl, defaultBackgrounds, landscapeFocus } from "../../models/prese
 import { createSlideClock, sampleBackground, tileShade } from "./background";
 import type { Cell, SnakeEngine } from "./engine";
 import {
+  crashDuration,
   drawBite,
+  drawCrash,
   drawFood,
   drawHeart,
   fillTile,
+  impactHead,
   placementDuration,
   reactionDuration,
   rippleDuration,
@@ -42,6 +45,7 @@ export function createSnakeRenderer(
   type Reaction = { type: "bite" | "pet"; point: Cell; index: number; start: number };
   let reactions: Reaction[] = [];
   let foodStart = -Infinity;
+  let crashStart = -Infinity;
   let placed = false;
 
   function clearEffects() {
@@ -50,7 +54,7 @@ export function createSnakeRenderer(
     trail.clear();
     lastHover = -1;
     reactions.length = 0;
-    foodStart = -Infinity;
+    foodStart = crashStart = -Infinity;
   }
 
   function interact(clientX: number, clientY: number) {
@@ -313,7 +317,7 @@ export function createSnakeRenderer(
     for (const rect of dirty) ctx.clearRect(rect.x, rect.y, rect.width, rect.height);
     dirty.length = 0;
     const auto = engine.isAutomatic;
-    if (reducedMotion.matches) clearEffects();
+    if (reducedMotion.matches || (crashStart !== -Infinity && engine.mode !== "dead")) clearEffects();
     if (!auto && trail.size) {
       trail.clear();
       lastHover = -1;
@@ -345,12 +349,26 @@ export function createSnakeRenderer(
       const mix = gsap.utils.interpolate(tail, headColor);
       ramp = engine.cells.map((_, i) => mix((1 - i / engine.cells.length) ** 3));
     }
+    const head = engine.cells[0]!;
+    const horizontal = engine.direction === "left" || engine.direction === "right";
+    const sign = engine.direction === "left" || engine.direction === "up" ? -1 : 1;
+    const age = now - crashStart;
+    const crashing = age < crashDuration;
+    const tile = mark(head, crashing ? 4 : 0.15);
+    const face = crashing ? impactHead(tile, age, horizontal, sign) : tile;
     for (const [index, point] of engine.cells.entries()) {
-      const rect = mark(point);
+      const rect = index ? mark(point) : face;
       ctx.globalAlpha = opacity(point);
       ctx.fillStyle = ramp[index]!;
       if (index === 0 && engine.mode === "dead") ctx.fillStyle = color("error");
-      ctx.fillRect(rect.x, rect.y, rect.width, rect.height);
+      // 撞击沿蛇身传得比进食更快，每节依次收缩、变红并恢复原位。
+      const shock = crashing && index ? wave(age * 2, index) : 0;
+      if (shock) {
+        fillTile(ctx, rect, 1 - shock * 0.36);
+        ctx.globalAlpha *= shock;
+        ctx.fillStyle = color("error");
+        fillTile(ctx, rect, 1 - shock * 0.36);
+      } else ctx.fillRect(rect.x, rect.y, rect.width, rect.height);
       for (const reaction of reactions) {
         const strength = wave(now - reaction.start, index - reaction.index);
         if (!strength) continue;
@@ -368,20 +386,18 @@ export function createSnakeRenderer(
       }
       drawHeart(ctx, rect, now - start, color);
     }
-    const head = engine.cells[0]!;
     ctx.globalAlpha = opacity(head);
-    const rect = box(head.x, head.y);
-    const horizontal = engine.direction === "left" || engine.direction === "right";
-    const front = engine.direction === "left" || engine.direction === "up" ? 0.28 : 0.72;
-    const side = Math.max(1, Math.round(0.16 * Math.min(rect.width, rect.height)));
-    const blink = reactions.some(({ start }) => now - start < 125);
+    if (crashing) drawCrash(ctx, tile, age, horizontal, sign, color);
+    const front = sign < 0 ? 0.28 : 0.72;
+    const side = Math.max(1, Math.round(0.16 * Math.min(face.width, face.height)));
+    const blink = age < 150 || reactions.some(({ start }) => now - start < 125);
     const eyeWidth = blink && horizontal ? Math.ceil(side / 3) : side;
     const eyeHeight = blink && !horizontal ? Math.ceil(side / 3) : side;
     ctx.fillStyle = color("page");
     for (const eye of [0.3, 0.7]) {
       ctx.fillRect(
-        Math.round(rect.x + rect.width * (horizontal ? front : eye) - eyeWidth / 2),
-        Math.round(rect.y + rect.height * (horizontal ? eye : front) - eyeHeight / 2),
+        Math.round(face.x + face.width * (horizontal ? front : eye) - eyeWidth / 2),
+        Math.round(face.y + face.height * (horizontal ? eye : front) - eyeHeight / 2),
         eyeWidth,
         eyeHeight,
       );
@@ -392,7 +408,7 @@ export function createSnakeRenderer(
       drawFood(ctx, food, now - foodStart, placed, color);
     }
     ctx.globalAlpha = 1;
-    if (trail.size || reactions.length || now - foodStart < placementDuration) requestEffect();
+    if (crashing || trail.size || reactions.length || now - foodStart < placementDuration) requestEffect();
   }
 
   function requestEffect() {
@@ -404,8 +420,13 @@ export function createSnakeRenderer(
       else draw(now);
     });
   }
+  function crash(now: number) {
+    clearEffects();
+    if (!reducedMotion.matches) crashStart = now;
+    draw(now);
+  }
   function step(now: number, ate: boolean) {
-    if (engine.mode === "dead" || engine.mode === "won") clearEffects();
+    if (engine.mode === "won") clearEffects();
     else if (ate && !reducedMotion.matches) {
       reactions.push({ type: "bite", point: engine.cells[0]!, index: 0, start: now });
       foodStart = now;
@@ -504,6 +525,7 @@ export function createSnakeRenderer(
     interact,
     ripple,
     draw,
+    crash,
     step,
     stop,
     sources,

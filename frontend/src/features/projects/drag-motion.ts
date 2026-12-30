@@ -109,13 +109,13 @@ function contact(pair: Pair, size: number, span: number, corner: number, dt: num
   return overlap;
 }
 
-// 在未缩放的画布坐标中模拟。每张卡片由阻尼弹簧牵向原格，牵引按距离延迟到达。
-export function createDragMotion(points: Point[], size: number, x: number, y: number) {
+// 轨迹记录相对画布中心的屏幕位移和比例，卡片的弹簧和碰撞始终在未缩放的坐标中计算。
+export function createDragMotion(points: Point[], size: number, x: number, y: number, scale = 1) {
   const cards: Card[] = points.map((origin) => ({
-    origin, x, y, vx: 0, vy: 0, delay: 0, mass: 1, stiffness: 0, damping: 0, bend: 0,
+    origin, x: x / scale, y: y / scale, vx: 0, vy: 0, delay: 0, mass: 1, stiffness: 0, damping: 0, bend: 0,
     stretch: 0, shear: 0, stretchSpeed: 0, shearSpeed: 0, pressure: 0, shearPressure: 0,
   }));
-  const path = [{ time: 0, x, y, vx: 0, vy: 0 }];
+  const path = [{ time: 0, x, y, k: scale, vx: 0, vy: 0, vk: 0 }];
   const center = { x, y };
   const limit = size * 0.44;
   const padding = Math.min(8, size * 0.04);
@@ -140,8 +140,8 @@ export function createDragMotion(points: Point[], size: number, x: number, y: nu
     // 中途重新抓取时丢弃旧轨迹，保留各卡片的位置和速度。
     path.splice(0, path.length - 1);
     const distances = cards.map((card) => Math.hypot(
-      card.origin.x + card.x - last.x - pointer.x,
-      card.origin.y + card.y - last.y - pointer.y,
+      card.origin.x + card.x - last.x / last.k - pointer.x,
+      card.origin.y + card.y - last.y / last.k - pointer.y,
     ));
     const nearest = Math.min(...distances);
     cards.forEach((card, i) => {
@@ -158,40 +158,59 @@ export function createDragMotion(points: Point[], size: number, x: number, y: nu
     for (const pair of pairs) pair.share = pair.b.mass / (pair.a.mass + pair.b.mass);
   }
 
-  function step(seconds: number, x: number, y: number) {
+  function step(seconds: number, x: number, y: number, k = 1) {
     const last = path[path.length - 1]!;
     const elapsed = Math.max(0.001, Math.min(0.05, seconds));
     const end = last.time + elapsed;
-    path.push({ time: end, x, y, vx: (x - last.x) / elapsed, vy: (y - last.y) / elapsed });
+    path.push({
+      time: end, x, y, k,
+      vx: (x - last.x) / elapsed, vy: (y - last.y) / elapsed, vk: (k - last.k) / elapsed,
+    });
     // 每步最多 6ms，让 60Hz 下交替出现的 16.6ms 和 16.7ms 都分成三步。
     const steps = Math.ceil(elapsed / 0.006);
     const dt = elapsed / steps;
     const follow = 1 - Math.exp(-26 * dt);
+    let previous = last.k;
     for (let i = 1; i <= steps; i++) {
       const time = last.time + i * dt;
+      const zoom = last.k + (k - last.k) * i / steps;
+      const ratio = previous / zoom;
+      previous = zoom;
       // 限位范围也要平滑跟进，快速甩动时远处卡片才不会被边界同时推走。
       center.x += (last.x + (x - last.x) * i / steps - center.x) * follow;
       center.y += (last.y + (y - last.y) * i / steps - center.y) * follow;
+      const cx = center.x / zoom, cy = center.y / zoom;
       for (const card of cards) {
+        const origin = card.origin;
+        if (ratio !== 1) {
+          // 比例改变时保留屏幕上的位置和速度，让外圈卡片也靠弹力跟随镜头。
+          card.x += (origin.x + card.x) * (ratio - 1);
+          card.y += (origin.y + card.y) * (ratio - 1);
+          card.vx *= ratio;
+          card.vy *= ratio;
+        }
         const target = time - card.delay;
         let index = path.length - 1;
         while (index > 1 && path[index - 1]!.time > target) index--;
         const a = path[index - 1]!, b = path[index]!;
         const offset = Math.max(0, target - a.time);
-        const tx = a.x + b.vx * offset;
-        const ty = a.y + b.vy * offset;
+        const lag = a.k + b.vk * offset - zoom;
+        const tx = (a.x + b.vx * offset + origin.x * lag) / zoom;
+        const ty = (a.y + b.vy * offset + origin.y * lag) / zoom;
         // 牵引点慢下来时让卡片多滑一段，低速时恢复原阻尼，避免反复摆动。
         const { vx, vy, bend } = card;
         const speedSquared = vx * vx + vy * vy;
-        const excess = Math.max(0, speedSquared - b.vx * b.vx - b.vy * b.vy);
+        const targetVX = (b.vx + origin.x * b.vk) / zoom;
+        const targetVY = (b.vy + origin.y * b.vk) / zoom;
+        const excess = Math.max(0, speedSquared - targetVX * targetVX - targetVY * targetVY);
         const coast = excess / (speedSquared + (size * 1.6) ** 2);
         const damping = card.damping * (1 - 0.45 * coast);
         // 侧向力垂直于当前速度，转弯和回弹时自然换向，静止时归零。
         card.vx += ((tx - card.x) * card.stiffness - (vx + vy * bend) * damping) * dt;
         card.vy += ((ty - card.y) * card.stiffness - (vy - vx * bend) * damping) * dt;
         // 快速甩动触及跟随范围时，以实际位移求速度，避免限位前的速度引发虚假撞击。
-        const dx = Math.max(center.x - limit - card.x, Math.min(center.x + limit - card.x, card.vx * dt));
-        const dy = Math.max(center.y - limit - card.y, Math.min(center.y + limit - card.y, card.vy * dt));
+        const dx = Math.max(cx - limit - card.x, Math.min(cx + limit - card.x, card.vx * dt));
+        const dy = Math.max(cy - limit - card.y, Math.min(cy + limit - card.y, card.vy * dt));
         card.vx = dx / dt;
         card.vy = dy / dt;
         card.x += dx;
@@ -208,8 +227,9 @@ export function createDragMotion(points: Point[], size: number, x: number, y: nu
       }
     }
     while (path.length > 2 && path[1]!.time <= end - maxDelay) path.shift();
-    const moving = path.some((p) => p.x !== x || p.y !== y) || cards.some((card) =>
-      Math.abs(card.x - x) + Math.abs(card.y - y) > 0.04 ||
+    const panX = x / k, panY = y / k;
+    const moving = path.some((p) => p.x !== x || p.y !== y || p.k !== k) || cards.some((card) =>
+      Math.abs(card.x - panX) + Math.abs(card.y - panY) > 0.04 ||
       Math.abs(card.vx) + Math.abs(card.vy) > 0.5 ||
       Math.abs(card.stretch) + Math.abs(card.shear) > 0.0002 ||
       Math.abs(card.stretchSpeed) + Math.abs(card.shearSpeed) > 0.005,
@@ -217,8 +237,8 @@ export function createDragMotion(points: Point[], size: number, x: number, y: nu
     if (moving) return true;
     // 与移除变换后的画面精确对齐，停稳再拖时不带入残余弹力。
     for (const card of cards) {
-      card.x = x;
-      card.y = y;
+      card.x = panX;
+      card.y = panY;
       card.vx = card.vy = card.stretch = card.shear = 0;
       card.stretchSpeed = card.shearSpeed = card.pressure = card.shearPressure = 0;
     }

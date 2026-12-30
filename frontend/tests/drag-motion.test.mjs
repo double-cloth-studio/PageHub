@@ -3,7 +3,7 @@ import test from "node:test";
 import { loadModule } from "./load-module.mjs";
 
 const { createDragMotion } = await loadModule("../src/features/projects/drag-motion.ts");
-const { limitProjectPan, projectLayout } = await loadModule("../src/features/projects/project-layout.ts");
+const { glide, heldGlide, limitProjectPan, projectLayout } = await loadModule("../src/features/projects/project-layout.ts");
 const row = [0, 1, 2, 3].map((i) => ({ x: -270 * i, y: 0 }));
 const straight = () => 0.5;
 
@@ -70,6 +70,70 @@ test("指针停住时整组短暂越过目标再收稳，抓取的卡片也保�
     assert.ok(peak > 10 && peak < 20);
     assert.ok(first > 4 && first < 12);
     assert.ok(motion.cards.every((card) => Math.abs(card.x - 320) < 0.05));
+  }
+});
+
+test("按住急停时单卡顺势滑出，换帧率或缩放后屏幕行程接近，停稳松手不再滑动", () => {
+  const samples = [{ x: 224, y: 0, time: 0 }, { x: 320, y: 0, time: 100 }];
+  for (const hz of [30, 60, 120]) {
+    for (const k of [0.6, 1, 2.2]) {
+      const motion = createDragMotion([row[0]], 250, 0, 0, k);
+      motion.grab(row[0], straight);
+      for (let i = 1; i <= hz / 3; i++) motion.step(1 / hz, 960 * i / hz, 0, k);
+      let peak = 0;
+      for (let i = 1; i <= hz; i++) {
+        const drift = heldGlide(samples, 100 + 1000 * i / hz);
+        motion.step(1 / hz, 320 + (drift?.x ?? 0), 0, k);
+        peak = Math.max(peak, motion.cards[0].x * k - 320);
+      }
+      assert.ok(peak > 28 && peak < 40);
+      assert.equal(motion.step(1 / hz, 320, 0, k), false);
+      assert.equal(motion.cards[0].x * k, 320);
+    }
+  }
+  assert.equal(glide(samples, 1100), undefined);
+});
+
+test("按住时的惯性跟随方向和速度，触边停稳、超过时限和重新抓取时归零", () => {
+  const start = { x: 0, y: 0, time: 0 };
+  const drag = (n) => [start, { x: -60 * n, y: 80 * n, time: 100 }];
+  const slow = heldGlide(drag(0.5), 188);
+  const fast = heldGlide(drag(5), 188);
+  assert.ok(fast.x < slow.x && slow.x < 0 && fast.y > slow.y && slow.y > 0);
+  assert.ok(Math.abs(fast.x / fast.y + 0.75) < 0.001);
+  assert.ok(Math.hypot(fast.x, fast.y) < 82);
+  assert.equal(heldGlide(drag(0), 188), undefined);
+  assert.equal(heldGlide(drag(1), 450), undefined);
+  assert.equal(heldGlide([start], 80), undefined);
+  assert.equal(heldGlide([], 80), undefined);
+  const reversal = [start, { x: 80, y: 0, time: 60 }, { ...start, time: 100 }];
+  assert.ok(heldGlide(reversal, 188).x < 0);
+  const sparse = [start, { x: 120, y: 0, time: 1000 }];
+  assert.ok(heldGlide(sparse, 1088).x > 0);
+  assert.equal(glide(sparse, 1001), undefined);
+});
+
+test("只改变缩放比例回正时，两侧卡片对称滞后、形变和回弹，中心不漂移", () => {
+  const points = [-2, -1, 0, 1, 2].map((i) => ({ x: i * 270, y: 0 }));
+  for (const start of [0.6, 1.2, 2.2]) {
+    const motion = createDragMotion(points, 250, 0, 0, start);
+    motion.grab(points[2], straight);
+    let strain = 0, lag = 0, active = true;
+    for (let frame = 1; frame <= 120 && active; frame++) {
+      const k = 1 + (start - 1) * Math.max(0, 1 - frame / 24) ** 3;
+      active = motion.step(1 / 60, 0, 0, k);
+      const [left, , center, , right] = motion.cards;
+      // 碰撞按邻居顺序逐对解算，允许不足一个像素的瞬时差异。
+      assert.ok(Math.abs(center.x) < 1 && Math.abs(left.x + right.x) < 1);
+      lag = Math.max(lag, Math.sign(start - 1) * right.x);
+      strain = Math.max(strain, Math.abs(right.stretch));
+      for (let i = 1; i < points.length; i++)
+        assert.ok(bounds(motion.cards[i], 250).left > bounds(motion.cards[i - 1], 250).right);
+    }
+    assert.ok(lag > 10 && strain > 0.005 && strain <= 0.043);
+    assert.equal(active, false);
+    for (const { x, y, vx, vy, stretch, shear } of motion.cards)
+      assert.deepEqual([x, y, vx, vy, stretch, shear], [0, 0, 0, 0, 0, 0]);
   }
 });
 

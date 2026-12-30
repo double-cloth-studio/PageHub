@@ -6,22 +6,49 @@ export interface ProjectSource {
   color: string;
 }
 
-// 松手前短时间内的实际位移决定惯性。停住再松手或触边时避免长滑行。
-export function glide(samples: { x: number; y: number; time: number }[], release: number) {
+type PanSample = { x: number; y: number; time: number };
+
+// 只用镜头实际走过的距离估算速度，触边时不计入继续向外拖动的距离。
+function panVelocity(samples: PanSample[], held = false) {
   const last = samples.at(-1);
-  if (!last || release - last.time >= 90) return;
-  const first = samples.find((point) => last.time - point.time <= 100);
-  if (!first || first === last) return;
+  let first = samples.at(-2);
+  if (!first || !last) return;
+  // 反向前的位移不抵消最近一次甩动。停顿后仅收到一次移动时，只允许短滑行。
+  if (!held && last.time - first.time > 100) return;
+  for (let i = samples.length - 3; i >= 0; i--) {
+    const point = samples[i]!;
+    if (last.time - point.time > 100) break;
+    if ((first.x - point.x) * (last.x - first.x) + (first.y - point.y) * (last.y - first.y) < 0) break;
+    first = point;
+  }
   const dx = last.x - first.x;
   const dy = last.y - first.y;
   const distance = Math.hypot(dx, dy);
-  const speed = Math.min(2.4, distance / Math.max(16, last.time - first.time)) *
-    (1 - Math.max(0, release - last.time) / 90);
+  const speed = Math.min(2.4, distance / Math.max(16, Math.min(100, last.time - first.time)));
+  if (speed < 0.08) return;
+  return { x: dx / distance, y: dy / distance, speed, time: last.time };
+}
+
+// 按住急停时只让牵引点顺势滑出再收回，避免改变鼠标锚点或叠加到松手速度上。
+export function heldGlide(samples: PanSample[], now: number) {
+  const velocity = panVelocity(samples, true);
+  if (!velocity) return;
+  // 留出相邻指针事件的间隔。随后从原速度减速，约 80ms 滑到最远，320ms 回到锚点。
+  const age = now - velocity.time - 8;
+  if (age <= 0 || age >= 320) return;
+  const distance = velocity.speed * age * (1 - age / 320) ** 3;
+  return { x: velocity.x * distance, y: velocity.y * distance };
+}
+
+export function glide(samples: PanSample[], release: number) {
+  const velocity = panVelocity(samples);
+  if (!velocity) return;
+  const speed = velocity.speed * (1 - Math.max(0, release - velocity.time) / 90);
   if (speed < 0.08) return;
   // 三次缓出曲线的起始速度是平均速度的三倍。延长常速滑行，快速甩动最多滑行 520px。
   const duration = Math.min(0.65, 0.36 + speed * 0.15);
-  const factor = (speed * duration * 1000) / (3 * distance);
-  return { x: dx * factor, y: dy * factor, duration };
+  const distance = (speed * duration * 1000) / 3;
+  return { x: velocity.x * distance, y: velocity.y * distance, duration };
 }
 
 export function projectLayout(

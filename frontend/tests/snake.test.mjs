@@ -5,7 +5,8 @@ import { loadModule } from "./load-module.mjs";
 const { SnakeEngine, hamiltonian, automaticSpeed } = await loadModule(
   "../src/features/snake/engine.ts",
 );
-const { rippleDuration, rippleOpacity, wave } = await loadModule("../src/features/snake/effects.ts");
+const { crashDuration, drawCrash, impactHead, rippleDuration, rippleOpacity, wave } =
+  await loadModule("../src/features/snake/effects.ts");
 const { createSlideClock, grayLevel, tileShade } = await loadModule("../src/features/snake/background.ts");
 const { limitProjectPan, projectLayout } = await loadModule(
   "../src/features/projects/project-layout.ts",
@@ -299,6 +300,34 @@ test("进食与摸蛇的反馈随距离衰减，长蛇尾端不再闪烁", () =>
   assert.ok(wave(720, 20) > 0.1);
   assert.equal(wave(1080, 32), 0);
   assert.equal(wave(840, 319), 0);
+});
+test("四个方向的撞击先贴边压缩再后退，蛇头与碎片在自动重开前复原", () => {
+  const tile = { x: 80, y: 80, width: 20, height: 20 };
+  assert.ok(crashDuration < 1000);
+  for (const horizontal of [true, false]) {
+    for (const sign of [-1, 1]) {
+      const edge = (rect) => horizontal
+        ? rect.x + (sign > 0 ? rect.width : 0)
+        : rect.y + (sign > 0 ? rect.height : 0);
+      const head = (age) => impactHead(tile, age, horizontal, sign);
+      assert.deepEqual(head(0), tile);
+      assert.equal(edge(head(75)), edge(tile));
+      assert.ok(horizontal ? head(75).width < head(75).height : head(75).height < head(75).width);
+      assert.ok((edge(head(185)) - edge(tile)) * sign < 0);
+      assert.deepEqual(head(crashDuration), tile);
+      const fragments = [];
+      const ctx = {
+        globalAlpha: 0.8,
+        fillRect(x, y, w, h) { fragments.push(horizontal ? x + w / 2 : y + h / 2); },
+      };
+      drawCrash(ctx, tile, 180, horizontal, sign, (name) => name);
+      assert.ok(fragments.length > 0 && fragments.every((v) => (v - edge(tile)) * sign < 0));
+      assert.equal(ctx.globalAlpha, 0.8);
+      fragments.length = 0;
+      drawCrash(ctx, tile, crashDuration, horizontal, sign, (name) => name);
+      assert.equal(fragments.length, 0);
+    }
+  }
 });
 test("按钮接管不消耗第一次转向", () => {
   const engine = new SnakeEngine(12, 10);
