@@ -32,7 +32,7 @@ test("状态探测并发上限为四，单个服务失败不会阻塞其余服�
     peak = Math.max(peak, ++active);
     await new Promise((resolve) => setImmediate(resolve));
     active--;
-    return path.includes("/3/") ? new Response(null, { status: 503 }) : Response.json({ state: "healthy" });
+    return path.includes("/3/") ? new Response(null, { status: 503 }) : Response.json({ id: path.split("/").at(-2), state: "healthy" });
   });
   await refreshStatuses(apps, "", new AbortController().signal);
   assert.equal(peak, 4);
@@ -40,10 +40,23 @@ test("状态探测并发上限为四，单个服务失败不会阻塞其余服�
   assert.equal(apps.filter((app) => app.state === "healthy").length, 12);
 });
 
+test("状态响应必须与应用对应且使用已知状态", async (t) => {
+  const apps = ["wrong", "invalid", "missing", "valid"].map((id) => ({ id, state: "stopped" }));
+  const replies = {
+    wrong: { id: "other", state: "healthy" },
+    invalid: { id: "invalid", state: "unexpected" },
+    missing: { state: "healthy" },
+    valid: { id: "valid", state: "starting" },
+  };
+  t.mock.method(globalThis, "fetch", async (path) => Response.json(replies[path.split("/").at(-2)]));
+  await refreshStatuses(apps, "", new AbortController().signal);
+  assert.deepEqual(apps.map((app) => app.state), ["unknown", "unknown", "unknown", "starting"]);
+});
+
 test("退出会话后，旧队列即使收到响应也不能回写或启动下一次探测", async (t) => {
   const entries = Array.from({ length: 20 }, (_, i) => ({ id: String(i), state: "unknown" }));
   const controller = new AbortController();
-  const fetch = t.mock.method(globalThis, "fetch", async () => Response.json({ state: "healthy" }));
+  const fetch = t.mock.method(globalThis, "fetch", async (path) => Response.json({ id: path.split("/").at(-2), state: "healthy" }));
   const pending = refreshStatuses(entries, "session:csrf", controller.signal);
   controller.abort();
   await pending;
@@ -69,7 +82,7 @@ test("会话失效立即取消其他探测，禁止旧状态回写", async (t) =
   const fetch = t.mock.method(globalThis, "fetch", async (path) => {
     if (path.includes("/0/")) return Response.json({ error: "失效" }, { status: 401 });
     await new Promise((resolve) => setImmediate(resolve));
-    return Response.json({ state: "healthy" });
+    return Response.json({ id: path.split("/").at(-2), state: "healthy" });
   });
   await assert.rejects(refreshStatuses(apps, "session:csrf", new AbortController().signal), { status: 401 });
   await new Promise((resolve) => setImmediate(resolve));

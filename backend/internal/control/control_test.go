@@ -20,7 +20,8 @@ import (
 func TestRunnerResponseBoundary(t *testing.T) {
 	store := registry.Store{Root: t.TempDir()}
 	app := registry.Record{Manifest: manifests.Manifest{ID: "demo", Visibility: "public"}}
-	if err := store.Save(registry.Registry{SchemaVersion: 1, Apps: []registry.Record{app}}); err != nil {
+	invalid := registry.Record{Manifest: manifests.Manifest{ID: "invalid", Visibility: "public"}}
+	if err := store.Save(registry.Registry{SchemaVersion: 1, Apps: []registry.Record{app, invalid}}); err != nil {
 		t.Fatal(err)
 	}
 	socket := store.Path("runner.sock")
@@ -32,6 +33,8 @@ func TestRunnerResponseBoundary(t *testing.T) {
 		switch r.URL.Path {
 		case "/status/demo":
 			_, _ = w.Write([]byte(`{"id":"other","state":"healthy","running":"invalid","message":"private"}`))
+		case "/status/invalid":
+			_, _ = w.Write([]byte(`{"id":"invalid","state":"unexpected","running":true,"message":"private"}`))
 		case "/large":
 			_, _ = w.Write([]byte(`{}` + strings.Repeat(" ", 1<<20)))
 		case "/null":
@@ -55,6 +58,11 @@ func TestRunnerResponseBoundary(t *testing.T) {
 	m.Public().ServeHTTP(w, httptest.NewRequest("GET", "/_pagehub/api/apps/demo/status", nil))
 	if got := strings.TrimSpace(w.Body.String()); got != `{"id":"demo","state":"unknown","running":false}` {
 		t.Errorf("公开响应保留了无效的部分结果 %s", got)
+	}
+	w = httptest.NewRecorder()
+	m.Public().ServeHTTP(w, httptest.NewRequest("GET", "/_pagehub/api/apps/invalid/status", nil))
+	if got := strings.TrimSpace(w.Body.String()); got != `{"id":"invalid","state":"unknown","running":false}` {
+		t.Errorf("公开响应未限制状态字段 %s", got)
 	}
 	file := store.Path("job.json")
 	m.executeJob(Job{ID: "job", AppID: "demo", Action: "start"}, file, "/execute", []byte(`{"id":"demo","action":"start"}`))

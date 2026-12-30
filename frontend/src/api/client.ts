@@ -83,13 +83,18 @@ export async function loadCatalog(token: string, signal: AbortSignal) {
   }
 }
 
-function loadStatus(
+const probeStates = new Set<AppState>(["unknown", "stopped", "starting", "healthy", "unhealthy", "stopping", "error"]);
+
+async function loadStatus(
   id: string,
   token: string,
   signal: AbortSignal,
-): Promise<{ state: AppState }> {
+): Promise<AppState> {
   const base = token ? "/admin/api" : "/_pagehub/api";
-  return request(`${base}/apps/${encodeURIComponent(id)}/status`, token, "GET", signal);
+  const result = await request<Pick<AppEntry, "id" | "state">>(
+    `${base}/apps/${encodeURIComponent(id)}/status`, token, "GET", signal,
+  );
+  return result?.id === id && probeStates.has(result.state) ? result.state : "unknown";
 }
 
 export function runAction(
@@ -123,8 +128,8 @@ export async function refreshStatuses(
     while (!signal.aborted && cursor < apps.length) {
       const app = apps[cursor++]!;
       try {
-        const status = await loadStatus(app.id, token, signal);
-        if (!signal.aborted) app.state = status.state;
+        const state = await loadStatus(app.id, token, signal);
+        if (!signal.aborted) app.state = state;
       } catch (cause) {
         if (signal.aborted) return;
         if (token && sessionExpired(cause)) {

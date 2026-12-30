@@ -100,10 +100,13 @@ func (m *Manager) status(ctx context.Context, id string) adapters.Status {
 	if err := m.Runner.Call(ctx, "GET", "/status/"+id, nil, &status); err != nil {
 		return adapters.Status{ID: id, State: "unknown", Message: err.Error()}
 	}
-	if status.ID != id || status.State == "" {
-		return adapters.Status{ID: id, State: "unknown", Message: "Runner 返回的应用状态不匹配"}
+	if status.ID == id {
+		switch status.State {
+		case "unknown", "stopped", "starting", "healthy", "unhealthy", "stopping", "error":
+			return status
+		}
 	}
-	return status
+	return adapters.Status{ID: id, State: "unknown", Message: "Runner 返回的应用状态不匹配"}
 }
 
 func (m *Manager) authorized(w http.ResponseWriter, r *http.Request) bool {
