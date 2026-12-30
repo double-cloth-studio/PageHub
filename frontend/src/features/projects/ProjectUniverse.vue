@@ -52,6 +52,7 @@ const camera = { x: 0, y: 0, k: 1 };
 let observer: ResizeObserver;
 let animation: gsap.core.Timeline | undefined;
 let cameraTween: gsap.core.Tween | undefined;
+let zoomTarget: number | undefined;
 let dragged = false;
 let samples: { x: number; y: number; time: number }[] = [];
 let start = { x: 0, y: 0 };
@@ -87,9 +88,10 @@ function stopPull() {
   pull = grip = wheelGrip = undefined;
 }
 
-function grabCards(pointer?: { x: number; y: number }, wheel = false) {
+function grabCards(anchor?: { x: number; y: number } | "viewport", wheel = false) {
   const bounds = surface.value!.getBoundingClientRect();
   const cx = width.value / 2, cy = layout.value.centerY;
+  const pointer = anchor === "viewport" ? { x: bounds.left + cx, y: bounds.top + cy } : anchor;
   wheelGrip = wheel ? pointer : undefined;
   const left = -bounds.left - cx, top = -bounds.top - cy;
   viewport = { left, top, right: left + window.innerWidth, bottom: top + window.innerHeight };
@@ -244,7 +246,7 @@ const behavior = zoom<HTMLElement, unknown>()
     move(camera.x + drift.x, camera.y + drift.y, camera.k, drift.duration, "glide");
   });
 function draw() {
-  // 滚轮和回正时画布连续缩放，字号分档调整。仅平移时保留当前排版。
+  // 画布连续缩放时字号分档调整。仅平移时保留当前排版。
   if (scale.value !== camera.k) {
     scale.value = camera.k;
     cardScale.value = panning.value ? Math.min(1, Math.round(camera.k * 10) / 10) : camera.k;
@@ -256,10 +258,12 @@ function constrained(x: number, y: number, k: number, coasting = false) {
   const position = limitProjectPan(x, y, k, width.value, height.value, layout.value, { coasting });
   return zoomIdentity.translate(position.x, position.y).scale(k);
 }
-function move(x: number, y: number, k = camera.k, duration = 0.32, mode?: "glide" | "reset") {
+function move(x: number, y: number, k = camera.k, duration = 0.32, mode?: "glide" | "reset" | "zoom") {
   cameraTween?.kill();
-  if (mode === "reset" && !motion.matches) grabCards();
+  if (mode === "zoom" && !motion.matches) grabCards("viewport");
+  else if (mode === "reset" && !motion.matches) grabCards();
   else if (mode !== "glide") stopPull();
+  zoomTarget = mode === "zoom" ? k : undefined;
   // 补间使用独立对象，避免边界修正反过来修改补间目标。
   const to = { ...camera };
   cameraTween = gsap.to(to, {
@@ -268,7 +272,9 @@ function move(x: number, y: number, k = camera.k, duration = 0.32, mode?: "glide
     k,
     duration: motion.matches ? 0 : duration,
     // 回弹由卡片弹簧产生，镜头平滑起步并停在目标处。
-    ease: mode === "reset" ? "sine.inOut" : "power2.out",
+    ease: mode === "reset" ? "sine.inOut" : mode === "zoom" ? "power3.out" : "power2.out",
+    onComplete: () => { zoomTarget = undefined; },
+    onInterrupt: () => { zoomTarget = undefined; },
     onUpdate: () => {
       if (surface.value)
         select(surface.value).call(behavior.transform, constrained(to.x, to.y, to.k, mode === "glide"));
@@ -276,13 +282,17 @@ function move(x: number, y: number, k = camera.k, duration = 0.32, mode?: "glide
   });
 }
 function changeScale(delta: number) {
-  const next = Math.max(0.6, Math.min(2.2, camera.k + delta));
+  // 连点按目标比例累加，镜头和卡片从当前帧继续运动。
+  const next = Math.max(0.6, Math.min(2.2, (zoomTarget ?? camera.k) + delta));
+  if (next === zoomTarget) return;
   const centerX = width.value / 2;
   const centerY = layout.value.centerY;
   move(
     centerX + ((camera.x - centerX) * next) / camera.k,
     centerY + ((camera.y - centerY) * next) / camera.k,
     next,
+    0.24,
+    "zoom",
   );
 }
 function resetView() {

@@ -169,6 +169,28 @@ test("只改变缩放比例回正时，两侧卡片对称滞后、形变和回�
   }
 });
 
+test("按钮缩放时中心卡片收放回弹，外围跟随，停稳后不残留形变", () => {
+  for (const delta of [-0.2, 0.2]) {
+    const motion = createDragMotion(row, 250, 0, 0);
+    motion.grab(row[0], straight);
+    let compression = 0, rebound = 0, lag = 0, moving = true;
+    for (let frame = 1; frame <= 90 && moving; frame++) {
+      const t = Math.min(1, frame / (60 * 0.24));
+      const scale = 1 + delta * (1 - (1 - t) ** 4);
+      moving = motion.step(1 / 60, 0, 0, scale);
+      const pulse = Math.sign(delta) * motion.pulse;
+      compression = Math.max(compression, -pulse);
+      rebound = Math.max(rebound, pulse);
+      lag = Math.max(lag, Math.abs(motion.cards.at(-1).x));
+    }
+    assert.ok(compression > 0.005 && rebound > 0.0002 && lag > 1);
+    assert.equal(moving, false);
+    assert.equal(motion.pulse, 0);
+    for (const { x, y, stretch, shear } of motion.cards)
+      assert.deepEqual([x, y, stretch, shear], [0, 0, 0, 0]);
+  }
+});
+
 test("大幅缩放回正时外圈卡片平滑减速，不会突然追上镜头", () => {
   for (const count of [10, 100]) {
     const { points, size } = projectLayout(count, 1440, 732, { top: 0, bottom: 0 }, 900);
