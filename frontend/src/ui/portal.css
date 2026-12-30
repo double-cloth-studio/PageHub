@@ -114,16 +114,11 @@
   letter-spacing: -0.018em;
 }
 .name-dot {
-  display: inline-block;
-  background: var(--brand);
   width: 0.165em;
   height: 0.165em;
-  vertical-align: 0.24em;
-  margin-inline: 0.075em;
-}
-h1:not([aria-label]) .name-dot {
+  color: var(--brand);
   vertical-align: baseline;
-  margin-right: 0;
+  margin-left: 0.05em;
 }
 .identity-group p {
   font-size: clamp(19px, 1.65vw, 25px);

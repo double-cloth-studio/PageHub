@@ -559,11 +559,11 @@ onBeforeUnmount(() => {
             </button>
           </div>
           <div class="hero-group identity-group">
-            <h1 v-if="settings.profile.name === 'Double Cloth'" aria-label="Double Cloth">
-              Double<span class="name-dot" aria-hidden="true"></span>Cloth
-            </h1>
-            <h1 v-else :class="{ 'long-name': settings.profile.name.length > 20 }">
-              {{ settings.profile.name }}<span class="name-dot" aria-hidden="true"></span>
+            <h1 :class="{ 'long-name': settings.profile.name.length > 20 }">
+              {{ settings.profile.name
+              }}<svg class="name-dot" viewBox="0 0 10 10" aria-hidden="true">
+                <path fill="currentColor" d="M0 0h10v10H0z" />
+              </svg>
             </h1>
             <p v-if="settings.profile.signature">{{ settings.profile.signature }}</p>
           </div>
