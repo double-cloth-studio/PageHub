@@ -1,3 +1,5 @@
+import { appType, applicationTypes } from "../src/features/admin/applications";
+import { registrationAction, type Registration } from "../src/features/admin/registration";
 import { draftKey } from "../src/features/admin/project-order";
 import type { AppEntry, Job, MaintenanceAction } from "../src/models/app";
 import {
@@ -239,6 +241,17 @@ export function createDemoApi({
     kind: "platform",
     commit: "a".repeat(40),
   };
+  const privateApps = new Set<string>();
+  function unregister(app: AppEntry) {
+    apps.splice(apps.indexOf(app), 1);
+    const remaining = settings.projects.filter((project) => project.appId !== app.id);
+    if (remaining.length !== settings.projects.length) {
+      settings.projects = remaining.map((project, displayOrder) => ({ ...project, displayOrder }));
+      settings.revision++;
+    }
+    privateApps.delete(app.id);
+    previousCommits.delete(app.id);
+  }
   const previousCommits = new Map<string, string>();
 
   return async function handle(url: string, init: RequestInit = {}): Promise<Response> {
@@ -276,6 +289,54 @@ export function createDemoApi({
     if (get && url === "/_pagehub/social/health") return Response.json({ ok: true });
     if (url === "/admin/api/session/logout" && method === "POST")
       return Response.json({ ok: true });
+
+    if (method === "POST" && ["/admin/api/registrations/preview", "/admin/api/registrations/apply"].includes(url)) {
+      const c = payload.change as Registration;
+      if (!c || !/^[a-z][a-z0-9-]{1,47}$/.test(c.id) || ["self", "pagehub"].includes(c.id)
+        || !Object.hasOwn(applicationTypes, c.type) || !Object.hasOwn(registrationAction, c.mode))
+        return failure(400, "请检查应用 ID、类型和操作");
+      const current = apps.find((a) => a.id === c.id);
+      const remove = c.mode === "remove";
+      if ((c.mode === "create") === !!current) return failure(409, current ? "此应用 ID 已登记" : "应用不存在");
+      if (current && (appType(current) !== c.type || (remove && current.managed)))
+        return failure(409, "不能改变应用类型，托管项目请使用卸载");
+      const name = remove ? current!.name : c.name?.trim();
+      const path = remove ? current!.path : c.path;
+      if (!name || !path || !/^\/(?:[\w-]+\/)+$/.test(path) || /^\/(?:admin|_pagehub|healthz)\//.test(path))
+        return failure(400, "请检查应用名称和访问路径");
+      if (!remove && apps.some((a) => a !== current && (path.startsWith(a.path) || a.path.startsWith(path))))
+        return failure(409, "访问路径与已登记的应用冲突");
+      const kind = c.type === "managed-static" ? "static"
+        : ["managed-compose", "node"].includes(c.type) ? "compose" : c.type as AppEntry["kind"];
+      const managed = c.type.startsWith("managed-");
+      const actions: AppEntry["actions"] = managed || ["compose", "image", "external-compose"].includes(kind)
+        ? ["start", "stop", "restart"] : [];
+      const startup = remove ? current!.startup : c.startup ?? "always";
+      const visibility = remove ? (privateApps.has(c.id) ? "private" : "public") : c.visibility ?? "public";
+      const bytes = new TextEncoder().encode(JSON.stringify([c, current, visibility]));
+      const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", bytes));
+      const sha256 = Array.from(digest, (n) => n.toString(16).padStart(2, "0")).join("");
+      if (url.endsWith("/preview"))
+        return Response.json({ id: c.id, name, path, actions, startup, visibility, sha256, version: "示例版本" });
+      if (payload.confirm_id !== c.id || !payload.password || payload.approved_plan_sha256 !== sha256)
+        return failure(409, "请重新核对应用 ID、密码和计划");
+      if (remove) unregister(current!);
+      else {
+        const next: AppEntry = {
+          ...current, id: c.id, name, path, kind, managed, actions, startup,
+          description: c.description, offlineReady: visibility === "public",
+          driver: c.type === "node" || managed ? c.type : undefined,
+          state: startup === "always" ? "healthy" : current?.state ?? "stopped",
+          ...(managed ? { commit: current?.commit || sha256.slice(0, 40) } : {}),
+          ...(example ? { publicUrl: "?project=" + c.id } : {}),
+        };
+        if (visibility === "private") privateApps.add(c.id);
+        else privateApps.delete(c.id);
+        if (current) apps.splice(apps.indexOf(current), 1, next);
+        else apps.unshift(next);
+      }
+      return record(c.id, registrationAction[c.mode], { result: { plan_sha256: sha256 } });
+    }
 
     if (url === uploadPath && method === "POST") {
       const { appId, png } = payload;
@@ -345,15 +406,15 @@ export function createDemoApi({
         ...settings,
         profile: { ...settings.profile, avatarPath: publicImage(settings.profile.avatarPath) },
         projects: settings.projects
-          .filter((p) => p.displayEnabled)
+          .filter((p) => p.displayEnabled && !privateApps.has(p.appId) && apps.some((a) => a.id === p.appId))
           .map((p) => ({ ...p, iconPath: publicImage(p.iconPath) })),
       });
     if (get && ["/admin/api/apps", "/_pagehub/api/apps", "/_pagehub/catalog.json"].includes(url)) {
       return Response.json(
-        apps.map(({ managed, commit, driver, image, actions, ...app }) => ({
+        apps.filter((a) => admin || !privateApps.has(a.id)).map(({ managed, commit, driver, image, actions, ...app }) => ({
           ...app,
           state: "unknown",
-          displayReady: true,
+          displayReady: !privateApps.has(app.id),
           actions: admin && managed ? ["start", "stop", "restart"] : actions,
           ...(admin ? { managed, commit, driver, image } : {}),
         })),
@@ -364,7 +425,7 @@ export function createDemoApi({
     if (match) {
       const [, id, action] = match;
       const app = apps.find((item) => item.id === id);
-      if (action === "status" && get && app)
+      if (action === "status" && get && app && (admin || !privateApps.has(id)))
         return Response.json({
           id,
           state: app.state,
@@ -408,9 +469,7 @@ export function createDemoApi({
             result: { backup: id === "travel-diary" ? "diary-example" : id + "-example" },
           });
         if (operation === "uninstall" && app) {
-          apps.splice(apps.indexOf(app), 1);
-          settings.projects = settings.projects.filter((project) => project.appId !== id);
-          settings.revision++;
+          unregister(app);
         }
         return record(id, operation);
       }

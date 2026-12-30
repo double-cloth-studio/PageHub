@@ -15,8 +15,10 @@ export type Action =
   | "update"
   | "update-self"
   | "rollback"
-  | "uninstall";
-export type MaintenanceAction = Exclude<Action, "start" | "stop" | "restart">;
+  | "uninstall"
+  | RegistrationAction;
+export type RegistrationAction = "register" | "replace" | "remove";
+export type MaintenanceAction = Exclude<Action, "start" | "stop" | "restart" | RegistrationAction>;
 export interface DeploymentPlan {
   sha256: string;
   changes: {
@@ -87,4 +89,7 @@ export const actionLabels: Record<Action, string> = {
   "update-self": "更新平台",
   rollback: "回滚",
   uninstall: "卸载",
+  register: "新增应用",
+  replace: "修改应用",
+  remove: "移除应用",
 };

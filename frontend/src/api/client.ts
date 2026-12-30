@@ -36,9 +36,9 @@ export async function request<T>(
         : token
           ? { Authorization: `Bearer ${token}` }
           : {}),
-      ...(body === undefined ? {} : { "Content-Type": "application/json" }),
+      ...(body === undefined ? {} : { "Content-Type": body instanceof Blob ? "application/octet-stream" : "application/json" }),
     },
-    body: body === undefined ? undefined : JSON.stringify(body),
+    body: body instanceof Blob ? body : body === undefined ? undefined : JSON.stringify(body),
     cache: "no-store",
   }).catch((cause: unknown) => {
     if (signal?.aborted) throw cause;
@@ -100,7 +100,9 @@ export function runAction(
   signal?: AbortSignal,
 ): Promise<Job> {
   return request(
-    `/admin/api/apps/${encodeURIComponent(id)}/${action}`,
+    ["register", "replace", "remove"].includes(action)
+      ? "/admin/api/registrations/apply"
+      : `/admin/api/apps/${encodeURIComponent(id)}/${action}`,
     token,
     "POST",
     signal,

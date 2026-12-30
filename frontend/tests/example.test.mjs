@@ -88,6 +88,29 @@ test("静态示例在标签页内完成管理、展示和弹幕操作，刷新�
   const updated = await request("/admin/api/portal", auth);
   assert.ok(!updated.projects.some((item) => item.appId === diary.id));
 
+  const preview = (change) => request("/admin/api/registrations/preview", auth, "POST", signal, { change });
+  for (const type of ["static", "image", "compose", "node", "external", "external-compose", "managed-static", "managed-compose"]) {
+    const id = "demo-" + type;
+    const change = { id, mode: "create", type, name: "测试应用", path: "/" + id + "/" };
+    const submit = (op, digest) => runAction(id, op, auth, { change, password: "demo", confirm_id: id, approved_plan_sha256: digest });
+    const plan = await preview(change);
+    await assert.rejects(submit("register", "wrong"), { status: 409 });
+    await submit("register", plan.sha256);
+    await assert.rejects(preview(change), { status: 409 });
+    change.mode = "replace";
+    change.name = "编辑应用";
+    change.visibility = "private";
+    await submit("replace", (await preview(change)).sha256);
+    assert.equal((await loadCatalog(auth, signal)).entries.find((a) => a.id === id).name, "编辑应用");
+    assert.ok(!(await loadCatalog("", signal)).entries.some((a) => a.id === id));
+    if (type.startsWith("managed-")) await runAction(id, "uninstall", auth, { confirm_id: id, password: "demo" });
+    else {
+      change.mode = "remove";
+      await submit("remove", (await preview(change)).sha256);
+    }
+    assert.ok(!(await loadCatalog(auth, signal)).entries.some((a) => a.id === id));
+  }
+
   const { createDemoApi } = await vite.ssrLoadModule("/dev/demo-api.ts");
   const fresh = createDemoApi({ example: true });
   const read = async (path) => (await fresh(path)).json();
