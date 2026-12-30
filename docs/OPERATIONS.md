@@ -12,7 +12,7 @@
 | 重新生成网关路由和静态清单 | `sudo pagehub gateway reload` |
 | 核对或切换公网入口 | `sudo pagehub mode status`、`sudo pagehub mode server`、`sudo pagehub mode wsl`、`sudo pagehub mode local` |
 | 录入 SakuraFrp 凭据 | `sudo pagehub tunnel set 12345`，先退出 wsl 模式，按提示输入密钥 |
-| 导出整机迁移包 | `sudo pagehub export /root/pagehub.tar`，会短暂停止使用受管卷的容器，见[迁移说明](RESTORE.md) |
+| 导出整机迁移包 | `sudo pagehub export /root/pagehub.tar`，会短暂停止使用受管卷的容器，见[迁移包范围](BACKUP_AND_RECOVERY.md#整机迁移包)与[恢复步骤](RESTORE.md#空白主机整机恢复) |
 | 预检 Node.js（npm）项目 | `sudo pagehub add-node my-app /srv/uploads/my-app --port 3000 --dry-run` |
 | 预检应用包 | `sudo pagehub add-app /srv/uploads/my-app.zip --dry-run` |
 | 查看平台和全部托管应用更新 | `sudo pagehub update --check` |
@@ -25,6 +25,6 @@
 `sudo pagehub rollback self` 会直接切换平台版本，不支持 `--dry-run`。执行前核对 `state/previous-release`、当前版本和备份，预留维护窗口。`restart.sh --check` 仅执行健康检查。
 
 - **应用包**。审核代码、镜像和权限后按[导入流程](APP_ADAPTER.md)操作。内置应用包放在 `apps/bundled/`，在[策略文件](../config/policies/bundled-apps.json)登记 ID、文件名、精确摘要和启用状态。上传新包与 Git 托管更新使用不同的审批依据。
-- **数据和版本**。先核对[备份及维护收据](BACKUP_AND_RECOVERY.md)，再进行[恢复演练](RESTORE.md)。平台升级和回滚见[部署说明](DEPLOYMENT.md)，托管应用的局部更新和接管见[统一部署](UNIFIED_DEPLOYMENT.md)。
-- **移除应用**。`sudo pagehub remove-app my-app` 会撤下登记与路由，平台拥有的容器会被移除。外部接入保留原部署，托管应用走托管卸载流程。需要删除数据时先阅读对应卸载说明。
+- **数据和版本**。先核对[备份及维护收据](BACKUP_AND_RECOVERY.md)，再进行[恢复演练](RESTORE.md)。平台升级和回滚见[部署说明](DEPLOYMENT.md#升级与回滚)，托管应用的局部更新和接管见[统一部署](UNIFIED_DEPLOYMENT.md)。
+- **移除应用**。`sudo pagehub remove-app my-app` 会撤下登记与路由，平台拥有的容器会被移除。外部接入保留原部署，托管应用走托管卸载流程。删除数据前先阅读[卸载说明](../README.md#移除应用与卸载平台)。
 - **故障处理**。先查[排障步骤](TROUBLESHOOTING.md)和任务收据。控制面重启后，先核实实际版本与容器状态再决定是否重试。

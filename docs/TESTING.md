@@ -15,6 +15,7 @@ go -C backend run golang.org/x/vuln/cmd/govulncheck@v1.11.0 ./...
 npm --prefix frontend ci
 npm --prefix frontend test
 npm --prefix frontend run build
+npm run example:build
 npm --prefix frontend audit
 git ls-files -z '*.sh' | xargs -0 -n 1 bash -n
 git ls-files -z '*.py' | PYTHONPYCACHEPREFIX="$PWD/tmp/pycache" xargs -0 python3 -m py_compile
@@ -22,10 +23,10 @@ bash tests/integration/platform.sh
 git diff --check
 ```
 
-- [平台脚本测试](../tests/integration/platform.sh)在临时目录内执行真实打包、升级、回滚、健康检查和门户备份恢复。用命令桩替换 systemd、容器及权限操作，使用真实 SQLite 校验不完整快照与恢复前的安全备份。入口测试覆盖 server、wsl 和 local 切换以及启动失败回退。迁移测试核对归档摘要、路径、SQLite、镜像及卷归属，Docker 和 systemd 仍需在隔离 Linux 环境实测。测试包含预期失败日志，请核对退出码。
+- [平台脚本测试](../tests/integration/platform.sh)在临时目录内执行真实打包、升级、回滚、健康检查和门户备份恢复。用命令桩替换 systemd、容器及权限操作，使用真实 SQLite 校验不完整快照与恢复前的安全备份。入口测试覆盖 server、wsl 和 local 切换以及启动失败回退。迁移测试核对归档摘要、路径、SQLite、展示配置与图片引用、镜像及卷归属，Docker 和 systemd 仍需在隔离 Linux 环境实测。测试包含预期失败日志，请核对退出码。
 - [任务并发回归](../backend/internal/control/control_test.go)覆盖提交快照、重复操作、查询与终态。定位时可单独运行 `go -C backend test -race ./internal/control -run '^TestJobSnapshotAndConcurrentSubmission$' -count=100`。
 - 允许访问 GitHub 时，在 Bash 单独执行 `PAGEHUB_TEST_GIT_NETWORK=true go -C backend test -count=1 -v ./internal/managed -run '^TestGitSourceFreeze$'`。该用例只向临时目录导出冻结版本的 Whalgebra 静态文件。
-- 配置变更时用支持 JSON Schema 2020-12 的工具核对[部署示例](../config/pagehub.yaml.example)、[模板](../apps/_template/app.yaml)和三个应用示例，并运行 Go 校验。运行时还检查权限、文件和已登记的资源。
+- 配置变更时用支持 JSON Schema 2020-12 的工具核对[部署示例](../config/pagehub.yaml.example)、[工作台配置](../config/settings.example.json)、[模板](../apps/_template/app.yaml)和三个应用示例，并运行 Go 校验。运行时还检查权限、文件和已登记的资源。
 
 使用 `go -C backend test ./internal/importer -run Node` 检查 npm 启动包的源码过滤、可重复生成、Compose 限制和锁文件分支。安装后的隔离主机可以运行 `sudo pagehub add-node node-demo apps/examples/npm-start --health /health --dry-run` 验证真实 Compose 解析。正式导入后，检查公开路径 `/node-demo/health` 返回 `ok`。
 
@@ -52,7 +53,7 @@ git diff --check
 | 图片与排序 | 点击上传头像，拖入项目图标，检查预览、恢复默认和错误提示。保存前公开端不可读取，保存并重新登录后应能预览隐藏图标。拖动后按 Esc 恢复原顺序，松手确认，检查窄屏触摸和上下按钮 |
 | 背景图集 | 在桌面与窄屏确认 8 张内置图片标为「默认图集」。多选或拖入彩色照片后应显示「自定义」和张数，检查黑白预览、移除、排序、撤销、重复与超限提示。保存后核对公开缩略图、配置导出再导入、单张固定、图片损坏回退与恢复默认。导入不含图集的旧配置应保留原图集 |
 | 棋盘轮播 | 核对 8 张内置风景按顺序循环。第 59 秒首次进食，第 60 秒不切图。每次进食重新计时，第 3 次进食时波纹从被吃掉的食物中心扩散，原点不随蛇头移动。连续 60 秒未进食时波纹从画面中心扩散。任意切图后两项计数归零。检查暂停、切到后台、进出项目和手动游戏，开启减少动态效果后不出现过渡层 |
-| 弹幕 | 验证发送、冷却、暂停、恢复和删除。切断 SSE 后恢复连接，延迟历史响应并穿插删除、设置事件，确认消息不重复、状态不回退 |
+| 弹幕 | 验证发送、冷却、暂停、恢复和删除。发送后切到后台，返回时按实际经过的时间显示剩余冷却。切断 SSE 后恢复连接，延迟历史响应并穿插删除、设置事件，确认消息不重复、状态不回退 |
 
 可用浏览器网络拦截模拟失败与延迟。正常流程检查控制台、未处理异常、网络请求和页面遮挡。故障用例只应出现预期的失败。真实 Cookie、来源校验和跨进程行为使用下列服务测试验证。
 
@@ -71,11 +72,13 @@ bash tests/integration/services.sh tmp/services
 ## 可复现的性能基准
 
 ```bash
-go -C backend test ./internal/presentation -run '^$' -bench BenchmarkPresentation -benchmem -benchtime=300ms -count=5
+go -C backend test ./internal/presentation -run '^$' -bench BenchmarkPresentation -benchmem -benchtime=500ms -count=6 -cpu=1
 go -C backend test ./internal/desired -run '^$' -bench '^BenchmarkConfigValidate$' -benchmem -benchtime=300ms -count=5 -cpu=1
 go -C backend test ./internal/manifests -run '^$' -bench BenchmarkValidateStatic -benchmem -benchtime=500ms -count=5
 go -C backend test ./internal/importer -run '^$' -bench BenchmarkExtractSiblings -benchmem -benchtime=5x -count=5
 ```
+
+[公开目录基准](../backend/internal/presentation/benchmark_test.go)使用 100 个具有离线审核记录的应用，分别启用 10 个和 100 个展示项。用 `-bench '^BenchmarkPresentationPublicConfigured$'` 单独测量这两组。
 
 在相同工具链、架构、CPU 配额、磁盘和输入规模下重复采样。保留各次输出，按基准名称分别比较 `ns/op`、`B/op` 与 `allocs/op` 的中位数和波动范围。归档测试包含磁盘读写，累计分配量无法反映峰值内存或部署延迟。
 

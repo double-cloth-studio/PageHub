@@ -22,7 +22,7 @@ npm start
 
 ## 部署准备
 
-两种环境使用同一套 Linux 服务、应用包、镜像和配置。选一种公网入口即可。
+服务器和 WSL 使用同一套 Linux 服务、应用包、镜像和配置。按访问方式选择一种入口。
 
 | 环境 | 入口模式 | 需要准备 |
 | --- | --- | --- |
@@ -82,7 +82,7 @@ curl -fsS http://127.0.0.1:8080/healthz
 
 ## 登录管理端
 
-在部署主机设置长度为 12–256 字节的管理员密码。修改密码会重启 Manager。旧安装仍支持本机的管理员 Token，浏览器不会持久化管理凭据。
+在部署主机设置长度为 12–256 字节的管理员密码。修改密码会重启 Manager。本机管理端也支持管理员 Token，浏览器不会持久化管理凭据。
 
 ```bash
 sudo pagehub admin set-password
@@ -162,7 +162,7 @@ WSL 目标机先安装官方 frpc，同一隧道不能同时在两台机器使�
 - **Release 附件**可跟随最新正式版或指定标签。用 `web-*.zip` 等模式匹配唯一附件。支持 ZIP、TAR.GZ、TGZ 及相应的单文件 HTML、YAML。含 `app.yaml` 的完整安装包可以直接读取。
 - **单镜像**可跟踪 `ghcr.io/owner/image:stable` 等公开标签。也可从仓库或 Release 读取声明了固定镜像的 PageHub 安装包。不会直接加载未经审核的 Docker 镜像转储。
 
-已登记的应用在部署方式下显示「一键更新」。点击后从原来源获取候选版本，核对提交或摘要并确认审批，内容相同会直接提示。来源和版本与应用一起登记，上传的应用须在编辑页改用 GitHub 来源才能跟踪上游。非卷应用可在审批页确认已验证的外部备份和维护窗口。卷应用仍需核对备份归档与恢复演练，详见[维护收据要求](docs/BACKUP_AND_RECOVERY.md#应用包的维护收据)。两种 Git 托管预设沿用原有更新流程。
+已登记 GitHub 来源的应用在部署方式下显示「一键更新」。点击后从原来源获取候选版本，核对提交或摘要并确认审批，内容相同会直接提示。来源和版本与应用一起登记，上传的应用须在编辑页改用 GitHub 来源才能跟踪上游。非卷应用可在审批页确认已验证的外部备份和维护窗口。卷应用仍需核对备份归档与恢复演练，详见[维护收据要求](docs/BACKUP_AND_RECOVERY.md#应用包的维护收据)。两种 Git 托管预设使用 [Git 托管更新流程](#git-托管与平台更新)。
 
 ### 设置首页背景
 
@@ -298,7 +298,7 @@ sudo pagehub doctor
 | 取得当前离线审核指纹 | `sudo pagehub offline fingerprint my-app` |
 | 提交已核实的审核记录并刷新路由 | `sudo pagehub offline approve my-app /srv/reviews/my-app.json` |
 
-离线标记只登记审核结果。参见[离线部署](docs/OFFLINE_DEPLOYMENT.md)和[审核记录格式](docs/UI_IMPLEMENTATION.md)。
+离线标记只登记审核结果。参见[离线部署](docs/OFFLINE_DEPLOYMENT.md)和[审核记录格式](docs/UI_IMPLEMENTATION.md#离线项目准入)。
 
 ### 移除应用与卸载平台
 

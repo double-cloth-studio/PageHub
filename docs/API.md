@@ -25,7 +25,7 @@
 
 | 方法和路径 | 行为 |
 | --- | --- |
-| `GET /admin/api/apps` | 全部登记应用的管理目录，含私有和停用项。托管项附带 `managed`、`driver` 及可用的 `commit`、`image`。新导入并识别为 Node.js（npm） 的 Compose 包在管理目录标记 `driver=node` 并提供脚本名 `npmScript`，不改变权限、类型及旧登记指纹。管理目录附带 `visibility` 和可选 `template` 表单参数（版本、Git 分支、端口、路径转发、健康路径、服务名、固定镜像与首页回退），不返回脚本内容、上游地址、主机工程身份、挂载路径和完整运行配置 |
+| `GET /admin/api/apps` | 全部登记应用的管理目录，含私有和停用项。托管项附带 `managed`、`driver` 及可用的 `commit`、`image`。识别为 Node.js（npm）的 Compose 包标记 `driver=node` 并提供脚本名 `npmScript`，展示字段不改变包类型、权限或登记指纹。管理目录附带 `visibility` 和可选 `template` 表单参数（版本、Git 分支、端口、路径转发、健康路径、服务名、固定镜像与首页回退），不返回脚本内容、上游地址、主机工程身份、挂载路径和完整运行配置 |
 | `GET /admin/api/apps/{id}/status` | 探测超时为 20 秒，结果可含管理诊断 `message` |
 | `GET /admin/api/apps/{id}/plan` | 返回含 `config`、`changes`、`adopt` 和 `sha256` 的更新计划。核对目标、路径和提交后使用最外层摘要。平台目标为 `self` |
 | `POST /admin/api/apps/{id}/{action}` | 按权限提交动作，返回 202 和 `queued` 任务快照 |
@@ -43,7 +43,7 @@
 
 上传头像传 `{"png":"…"}`，背景图传 `{"background":true,"png":"…"}`，项目图标传 `{"appId":"travel-diary","png":"…"}`。背景图不能指定项目。`png` 是不带 Data URL 前缀的 Base64。服务端限制头像最长边 512 像素，背景图和图标最长边 256 像素。图片解码后重新编码为 PNG，背景图统一转为不透明灰度图。文件名包含用途、图标对应的应用 ID 和内容摘要。将返回路径填入 `profile.avatarPath`、`profile.backgroundPaths` 数组或对应项目的 `iconPath`，随配置一起保存。不能跨项目或跨用途引用托管图片。原有 `/assets/` 路径继续有效。
 
-`profile.backgroundPaths` 按播放顺序列出最多 8 条不重复的路径，每条最长 300 字节。允许站内 `/assets/` 图片和已上传的 `/_pagehub/api/portal/images/background-<摘要>.png`。空数组恢复内置图集，单张固定显示。旧配置缺少该字段时默认使用内置图集，旧客户端提交时省略该字段会保留现有图集。保存前上传的文件不可公开读取，撤下后也不再公开。
+`profile.backgroundPaths` 按播放顺序列出最多 8 条不重复的路径，每条最长 300 字节。允许站内 `/assets/` 图片和已上传的 `/_pagehub/api/portal/images/background-<摘要>.png`。空数组恢复内置图集，单张固定显示。读取配置时缺少该字段则使用内置图集，提交修改时省略该字段则保留当前图集。保存前上传的文件不可公开读取，撤下后也不再公开。
 
 `start`、`stop`、`restart` 无需请求体。以下维护动作仅适用于托管应用或平台自更新，请求体最大 4 KiB，均需 `confirm_id` 与 `password` 重新核实操作范围和管理员身份，包括使用 Token 登录的场景。
 
@@ -82,7 +82,7 @@ Runner 只在受限 Unix Socket 上提供 `GET /status/{id}`、`GET /managed/pla
 
 ## 管理页登记应用
 
-`change` 必填 `id`、`mode`（create、replace 或 remove）和 `type`。旧登记的 ID、驱动和工程身份不能通过替换变更。管理端密码仅由 Manager 二次验证，不随任务或归档传给 Runner。Runner 在执行前重新生成计划并核对源内容、旧指纹、托管配置和预检结果，受控操作继续使用原有的应用锁、路由锁、恢复和审计流程。
+`change` 必填 `id`、`mode`（create、replace 或 remove）和 `type`。替换时必须保留已登记的 ID、驱动和工程身份。管理端密码仅由 Manager 二次验证，不随任务或归档传给 Runner。Runner 在执行前重新生成计划并核对源内容、旧指纹、托管配置和预检结果，按需依次获取平台锁、应用锁和路由锁。
 
 - `static`、`image`、`compose`、`external`、`external-compose` 可提供 `archive` 暂存凭据。归档根目录包含 [app.yaml](APP_SPEC.md)，目标 ID 和类型必须与清单一致。暂存仅在当前 Runner 有效，最多 8 个，20 分钟后过期，成功后立即清理。
 - `static`、`compose` 也可以传 `files: true`、`archive`、`name`、`path`、`startup`、`visibility`、`routeMode` 和可选的 `version`、`description`，由 Runner 生成清单。静态站点上传 HTML 或站点归档，`staticDir` 留空取根目录，须含 index.html，`fallback` 是发布目录内的相对文件。Compose 可上传单份 YAML 或工程归档，填写包内相对路径 `composeFile`、`webService`、`port` 和 `health`。生成的安装包继续走完整导入审批。

@@ -6,25 +6,25 @@
 
 ## 进程与模块
 
-下表的 Go 包位于 [backend/internal](../backend/internal)。
+门户源码位于 [frontend/src](../frontend/src)，以下 Go 包位于 [backend/internal](../backend/internal)。
 
 | 模块 | 职责与调用边界 |
 | --- | --- |
 | `frontend/src` | `App.vue` 负责首页、项目空间、登录及公开清单。`AdminDashboard.vue` 在登录后加载并管理任务和审计。HTTP 统一经 `api/client.ts`，实时事件由弹幕组件消费。 |
 | `httpapi` | 有大小限制的单对象 JSON 解码、统一响应头、Unix Socket 监听与 HTTP 连接池。无运维依赖。 |
 | `control`、`auth` | Manager 分离公开只读、登录、管理和社交代理路由。任务状态由 `jobs.go` 维护，`runner.go` 定义命令边界。密码验证与会话读写分别加锁。 |
-| `presentation`、`registry` | 前者根据登记、离线审核和展示配置生成目录。后者读取登记、检查指纹和冲突，提供原子文件写入与跨进程锁。 |
+| `presentation`、`registry` | `presentation` 按展示顺序生成公开目录，对启用且已登记的项目核对公开权限和展示资格。`registry` 读取登记、检查指纹和冲突，提供原子文件写入与跨进程锁。 |
 | `desired`、`managed` | 解析期望配置，冻结远端提交，生成审批计划，执行托管应用变更并协调平台更新。 |
 | `manifests`、`importer`、`adapters` | 验证清单、解包和审批，按应用类型生成运行配置、检查状态并执行有限操作。 |
 | `lifecycle`、`gateway`、`docker` | 生命周期、恢复和备份通过适配器或 Docker CLI 执行。网关校验候选配置，提交路由和公开快照。 |
-| `social` | 独立 SQLite WAL 服务，写入提交后广播。公开和管理接口使用不同的 Socket。 |
+| `social` | 公开和管理接口使用不同的 Socket。历史列表、发布开关和分页总数来自同一 SQLite 读事务。写入提交后按顺序广播，响应前释放事务和广播锁。 |
 
 门户的 [SnakeWorld.vue](../frontend/src/features/snake/SnakeWorld.vue) 处理输入、视口与计时。[engine.ts](../frontend/src/features/snake/engine.ts) 负责游戏规则和自动寻路，棋盘尺寸变化时重建搜索缓冲区。[background.ts](../frontend/src/features/snake/background.ts) 负责背景灰度取样、明暗映射和轮播计数，复用游戏步进时钟。[renderer.ts](../frontend/src/features/snake/renderer.ts) 分层绘制棋盘与前景，进食动效和移步只清理上一帧画过的区域。切图期间临时保留旧棋盘快照，不复制前景。
 
 ## 三条主路径
 
 1. **公开访问。** 共享网关通过 `pagehub-ingress` 连接 Portal 和应用 Web 服务，静态站点直接读取只读挂载。Manager 接受公开清单与状态请求，向 Runner 查询实际状态。公开清单请求失败时，门户读取网关静态清单，显示状态未知并暂停逐项探测。管理清单只从已鉴权的 Manager 获取。弹幕使用独立连接。
-2. **管理操作。** 浏览器经 SSH 转发访问 Manager。通过会话或 Token 鉴权后，Manager 持久化排队记录，向 Runner 提交含应用指纹的执行计划。Runner 复核登记与授权。CLI 直接调用同一 Runner 二进制。Manager 原子保存任务快照。重启时标记中断任务，有独立请求 ID 的平台更新通过收据确认终态。
+2. **管理操作。** 浏览器经 SSH 转发访问 Manager。通过会话或 Token 鉴权后，Manager 持久化排队记录，向 Runner 提交含应用指纹的执行计划。Runner 复核登记与授权。CLI 直接调用同一 Runner 二进制。Manager 原子保存任务快照。重启时标记中断任务，有独立请求 ID 的平台更新通过收据确认终态。查询取消或服务状态读取失败时保留待确认状态。
 3. **版本切换。** 按需依次获取平台锁、应用锁、路由锁。路由锁内重新加载登记，复核版本、项目名和路径。候选路由通过验证后发布，失败时尝试恢复原配置与快照。多个应用逐项提交，已完成项保留。操作中断后的实际状态由 `pagehub status`、`doctor` 和收据确认。
 
 ## 默认文件布局
