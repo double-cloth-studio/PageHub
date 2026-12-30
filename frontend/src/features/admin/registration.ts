@@ -10,6 +10,12 @@ export interface Registration {
   path?: string;
   description?: string;
   archive?: string;
+  files?: boolean;
+  version?: string;
+  staticDir?: string;
+  fallback?: string;
+  composeFile?: string;
+  webService?: string;
   script?: string;
   image?: string;
   port?: number;

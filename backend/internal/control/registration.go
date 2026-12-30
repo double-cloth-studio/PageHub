@@ -37,6 +37,12 @@ type registration struct {
 	Branch      string `json:"branch,omitempty"`
 	Visibility  string `json:"visibility,omitempty"`
 	RouteMode   string `json:"routeMode,omitempty"`
+	Files       bool   `json:"files,omitempty"`
+	Version     string `json:"version,omitempty"`
+	StaticDir   string `json:"staticDir,omitempty"`
+	Fallback    string `json:"fallback,omitempty"`
+	ComposeFile string `json:"composeFile,omitempty"`
+	WebService  string `json:"webService,omitempty"`
 }
 
 type registrationRequest struct {
@@ -60,6 +66,9 @@ type registrationPreview struct {
 }
 
 func (c registration) action() string {
+	if c.Files && (c.Archive == "" || c.Type != "static" && c.Type != "compose" || c.Mode == "remove") {
+		return ""
+	}
 	if !manifests.IDPattern.MatchString(c.ID) || c.ID == "self" || c.ID == "pagehub" {
 		return ""
 	}
@@ -79,6 +88,25 @@ func (c registration) action() string {
 
 func (m *Manager) registrationRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /admin/api/archives/{format}", m.uploadArchive)
+	mux.HandleFunc("POST /admin/api/archives/discard", func(w http.ResponseWriter, r *http.Request) {
+		if !m.authorized(w, r) {
+			return
+		}
+		var payload archiveCancellation
+		if httpapi.Decode(w, r, 256, &payload) != nil || payload.Token == "" {
+			httpapi.Fail(w, 400, "请提供暂存凭据")
+			return
+		}
+		body, _ := json.Marshal(payload)
+		var result struct {
+			OK bool `json:"ok"`
+		}
+		if err := m.Runner.Call(r.Context(), "POST", "/archives/discard", bytes.NewReader(body), &result); err != nil || !result.OK {
+			httpapi.Fail(w, 409, "未能清除暂存文件，将自动过期")
+			return
+		}
+		httpapi.JSON(w, 200, result)
+	})
 	mux.HandleFunc("POST /admin/api/registrations/preview", func(w http.ResponseWriter, r *http.Request) {
 		if !m.authorized(w, r) {
 			return
@@ -135,6 +163,15 @@ func (m *Manager) registrationRoutes(mux *http.ServeMux) {
 func runnerRegistrationRoutes(mux *http.ServeMux, service lifecycle.Service) {
 	archives := &archiveStore{slots: make(chan struct{}, 8)}
 	mux.HandleFunc("POST /archives/{format}", archives.upload)
+	mux.HandleFunc("POST /archives/discard", func(w http.ResponseWriter, r *http.Request) {
+		var payload archiveCancellation
+		if httpapi.Decode(w, r, 256, &payload) != nil || payload.Token == "" {
+			httpapi.Fail(w, 400, "缺少暂存凭据")
+			return
+		}
+		archives.discard(payload.Token)
+		httpapi.JSON(w, 200, map[string]bool{"ok": true})
+	})
 	for _, step := range []string{"preview", "apply"} {
 		mux.HandleFunc("POST /registrations/"+step, func(w http.ResponseWriter, r *http.Request) {
 			var req registrationRequest

@@ -20,8 +20,14 @@ import (
 	"github.com/double-cloth-studio/PageHub/backend/internal/manifests"
 )
 
+type archiveCancellation struct {
+	Token string `json:"token"`
+}
+
 type uploadReceipt struct {
 	Token   string   `json:"token"`
+	ID      string   `json:"id,omitempty"`
+	Kind    string   `json:"kind,omitempty"`
 	Scripts []string `json:"scripts,omitempty"`
 	Problem string   `json:"problem,omitempty"`
 	SHA256  string   `json:"sha256"`
@@ -33,7 +39,9 @@ type archiveStore struct {
 	files sync.Map
 }
 
-func archiveFormat(format string) bool { return format == "zip" || format == "tar.gz" }
+func archiveFormat(format string) bool {
+	return format == "zip" || format == "tar.gz" || format == "html" || format == "yaml"
+}
 
 func (s *archiveStore) discard(token string) {
 	if file, ok := s.files.LoadAndDelete(token); ok {
@@ -74,6 +82,16 @@ func (s *archiveStore) upload(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var scripts []string
+	receipt := uploadReceipt{}
+	if r.URL.Query().Get("manifest") == "1" {
+		m, e := inspectManifest(r.Context(), f.Name())
+		if e != nil {
+			os.Remove(f.Name())
+			httpapi.JSON(w, 200, uploadReceipt{Problem: "无法读取安装包，请核对根目录 app.yaml 和归档结构"})
+			return
+		}
+		receipt.ID, receipt.Kind = m.ID, m.Kind
+	}
 	if r.URL.Query().Get("node") == "1" {
 		scripts, err = importer.NodeScripts(r.Context(), f.Name())
 		if err != nil || len(scripts) == 0 {
@@ -86,7 +104,8 @@ func (s *archiveStore) upload(w http.ResponseWriter, r *http.Request) {
 	s.files.Store(token, f.Name())
 	saved = true
 	time.AfterFunc(20*time.Minute, func() { s.discard(token) })
-	httpapi.JSON(w, 200, uploadReceipt{Token: token, Scripts: scripts, SHA256: hex.EncodeToString(h.Sum(nil))})
+	receipt.Token, receipt.Scripts, receipt.SHA256 = token, scripts, hex.EncodeToString(h.Sum(nil))
+	httpapi.JSON(w, 200, receipt)
 }
 
 func (m *Manager) uploadArchive(w http.ResponseWriter, r *http.Request) {
@@ -95,11 +114,13 @@ func (m *Manager) uploadArchive(w http.ResponseWriter, r *http.Request) {
 	}
 	format := r.PathValue("format")
 	if !archiveFormat(format) || r.Header.Get("Content-Type") != "application/octet-stream" || r.ContentLength == 0 || r.ContentLength > importer.MaxArchive {
-		httpapi.Fail(w, 400, "请上传不超过 64 MiB 的 ZIP 或 TAR.GZ 文件")
+		httpapi.Fail(w, 400, "请上传支持的文件，最大 64 MiB")
 		return
 	}
 	if r.URL.Query().Get("node") == "1" {
 		format += "?node=1"
+	} else if r.URL.Query().Get("manifest") == "1" {
+		format += "?manifest=1"
 	}
 	var receipt uploadReceipt
 	if err := m.Runner.Call(r.Context(), "POST", "/archives/"+format, http.MaxBytesReader(w, r.Body, importer.MaxArchive), &receipt); err != nil || (receipt.Token == "" && receipt.Problem == "") {
@@ -129,6 +150,9 @@ func (s *archiveStore) prepare(ctx context.Context, c registration, dir string, 
 			return "", errors.New("上传已过期，请重新选择文件")
 		}
 		path := value.(string)
+		if c.Files {
+			return sourcePackage(ctx, c, path, out, previous)
+		}
 		if c.Type != "node" {
 			return path, nil
 		}
@@ -149,6 +173,9 @@ func (s *archiveStore) prepare(ctx context.Context, c registration, dir string, 
 		m := previous
 		m.Name, m.Description, m.Path, m.Startup = c.Name, c.Description, c.Path, c.Startup
 		m.Health.Path = c.Health
+		if c.Version != "" {
+			m.Version = c.Version
+		}
 		if c.Visibility != "" {
 			m.Visibility = c.Visibility
 		}
@@ -171,6 +198,9 @@ func (s *archiveStore) prepare(ctx context.Context, c registration, dir string, 
 		return inlinePackage(out, m)
 	}
 	m := manifests.Manifest{SchemaVersion: 1, ID: c.ID, Name: c.Name, Description: c.Description, Kind: c.Type, Version: "1.0.0", Path: c.Path, Startup: c.Startup, Visibility: c.Visibility, RouteMode: c.RouteMode, Health: manifests.Health{Path: c.Health, IntervalSeconds: 15, TimeoutSeconds: 5}}
+	if c.Version != "" {
+		m.Version = c.Version
+	}
 	switch c.Type {
 	case "external":
 		m.Backup.Mode = "external"
@@ -199,6 +229,10 @@ func inlinePackage(out string, m manifests.Manifest) (string, error) {
 
 // 不写入构建时间，同样的清单在预览和执行时得到相同的归档摘要。
 func manifestArchive(path string, m manifests.Manifest) error {
+	return buildArchive(path, m, nil)
+}
+
+func buildArchive(path string, m manifests.Manifest, add func(*zip.Writer) error) error {
 	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
 	if err != nil {
 		return err
@@ -207,6 +241,9 @@ func manifestArchive(path string, m manifests.Manifest) error {
 	entry, err := zw.Create("app.yaml")
 	if err == nil {
 		err = json.NewEncoder(entry).Encode(m)
+	}
+	if err == nil && add != nil {
+		err = add(zw)
 	}
 	return errors.Join(err, zw.Close(), f.Close())
 }
