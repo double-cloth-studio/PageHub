@@ -199,11 +199,18 @@ func (s Service) Recover(ctx context.Context, force, check bool) error {
 }
 
 func (s Service) Remove(ctx context.Context, id string) error {
+	return s.RemoveApproved(ctx, id, "")
+}
+
+func (s Service) RemoveApproved(ctx context.Context, id, fingerprint string) error {
 	a, u, err := s.lockRecord(id)
 	if err != nil {
 		return err
 	}
 	defer u()
+	if fingerprint != "" && fingerprint != registry.Fingerprint(a) {
+		return errors.New("移除目标已变更")
+	}
 	if a.Managed != nil {
 		return errors.New("应用已转为托管，请重新检查登记并使用托管卸载")
 	}

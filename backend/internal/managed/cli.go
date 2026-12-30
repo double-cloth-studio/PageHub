@@ -280,7 +280,7 @@ func (s Service) CLI(ctx context.Context, args []string) error {
 			}
 		}
 	}
-	if err = s.apply(ctx, p, p.SHA256, request.CurrentSHA256); err != nil {
+	if err = s.apply(ctx, p, p.SHA256, request.CurrentSHA256, nil); err != nil {
 		return err
 	}
 	if request.Stage != "" {

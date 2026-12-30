@@ -234,3 +234,31 @@ func TestHostIndependentIngress(t *testing.T) {
 		}
 	}
 }
+
+func TestEditApp(t *testing.T) {
+	data := example(t)
+	c, err := Decode(data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	app := c.Apps[1]
+	app.Name = "新标题"
+	next, updated, err := EditApp(data, app)
+	if err != nil || next.Apps[1].Name != app.Name || Digest(next.Apps[0]) != Digest(c.Apps[0]) || Digest(next.Platform) != Digest(c.Platform) {
+		t.Fatalf("修改超出目标或无效 %v", err)
+	}
+	app.ID, app.Path = "demo-site", "/demo/"
+	added, _, err := EditApp(updated, app)
+	if err != nil || len(added.Apps) != 3 {
+		t.Fatal("新增失败", err)
+	}
+	app.Path = c.Apps[0].Path
+	if _, _, err = EditApp(updated, app); err == nil {
+		t.Fatal("接受重叠路径")
+	}
+	app = c.Apps[0]
+	app.Deployment.Project = "different"
+	if _, _, err = EditApp(updated, app); err == nil {
+		t.Fatal("改变稳定工程名")
+	}
+}

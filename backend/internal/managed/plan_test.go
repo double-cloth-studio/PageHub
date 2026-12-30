@@ -337,3 +337,30 @@ func TestPlanSkipsDisabledUnmanagedDiary(t *testing.T) {
 		t.Fatal("启用日记时应检查原工程的接管条件", err)
 	}
 }
+
+func TestAdminManagedCandidate(t *testing.T) {
+	s, c, old := staticInstallation(t)
+	if err := s.SaveConfig(c); err != nil {
+		t.Fatal(err)
+	}
+	app := c.Apps[0]
+	input := AppEdit{ID: app.ID, Driver: app.Deployment.Driver, Path: app.Path, Startup: app.Startup, Name: "候选名称"}
+	candidate, err := s.PreviewApp(t.Context(), input)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(candidate.Plan.Changes) != 1 || candidate.Plan.Changes[0].TargetCommit != old.Managed.Commit || candidate.Plan.Changes[0].Action != "configure" {
+		t.Fatal("只改资料时不应拉取新版本")
+	}
+	current, err := s.Config()
+	if err != nil || current.Apps[0].Name != app.Name {
+		t.Fatal("预览写入配置")
+	}
+	current.Apps[0].Name = "其他修改"
+	if err = s.SaveConfig(current); err != nil {
+		t.Fatal(err)
+	}
+	if err = s.ApplyApp(t.Context(), candidate, candidate.Plan.SHA256); err == nil || !strings.Contains(err.Error(), "配置已变更") {
+		t.Fatalf("未拒绝过期计划 %v", err)
+	}
+}

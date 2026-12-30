@@ -25,7 +25,7 @@
 
 | 方法和路径 | 行为 |
 | --- | --- |
-| `GET /admin/api/apps` | 全部登记应用的管理目录，含私有和停用项。托管项附带 `managed`、`driver` 及可用的 `commit`、`image`。目录不返回挂载路径和运行配置 |
+| `GET /admin/api/apps` | 全部登记应用的管理目录，含私有和停用项。托管项附带 `managed`、`driver` 及可用的 `commit`、`image`。新导入并识别为 npm start 的 Compose 包在管理目录标记 `driver=node`，不改变权限、类型及旧登记指纹。目录不返回挂载路径和运行配置 |
 | `GET /admin/api/apps/{id}/status` | 探测超时为 20 秒，结果可含管理诊断 `message` |
 | `GET /admin/api/apps/{id}/plan` | 返回含 `config`、`changes`、`adopt` 和 `sha256` 的更新计划。核对目标、路径和提交后使用最外层摘要。平台目标为 `self` |
 | `POST /admin/api/apps/{id}/{action}` | 按权限提交动作，返回 202 和 `queued` 任务快照 |

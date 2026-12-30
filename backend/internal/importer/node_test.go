@@ -65,7 +65,7 @@ func TestNodePackage(t *testing.T) {
 			return data
 		}
 		m, err := manifests.Decode(get("app.yaml"), false)
-		if err != nil || m.Kind != "compose" || m.Source.ContainerPort != 3201 || m.Health.Path != "/health" || m.Path != "/node/" {
+		if err != nil || !nodePackage(dest, m) || m.Kind != "compose" || m.Source.ContainerPort != 3201 || m.Health.Path != "/health" || m.Path != "/node/" {
 			t.Fatal(m, err)
 		}
 		var raw map[string]any

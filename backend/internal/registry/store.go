@@ -24,6 +24,7 @@ type Record struct {
 	Project       string             `json:"project"`
 	UpdatedAt     time.Time          `json:"updated_at"`
 	Previous      *Record            `json:"previous,omitempty"`
+	Node          bool               `json:"node,omitempty"`
 	Adopted       bool               `json:"adopted,omitempty"`
 	StaticRestore string             `json:"static_restore,omitempty"`
 	Managed       *Managed           `json:"managed,omitempty"`

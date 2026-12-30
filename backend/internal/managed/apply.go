@@ -16,10 +16,10 @@ import (
 )
 
 func (s Service) Apply(ctx context.Context, p Plan, approved string) error {
-	return s.apply(ctx, p, approved, "")
+	return s.apply(ctx, p, approved, "", nil)
 }
 
-func (s Service) apply(ctx context.Context, p Plan, approved, currentPlatform string) (err error) {
+func (s Service) apply(ctx context.Context, p Plan, approved, currentPlatform string, candidate *AppCandidate) (err error) {
 	if approved == "" || approved != p.SHA256 {
 		return errors.New("执行需要与计划精确匹配的 --approved-plan 摘要")
 	}
@@ -43,6 +43,12 @@ func (s Service) apply(ctx context.Context, p Plan, approved, currentPlatform st
 	configData, err := os.ReadFile(configFile)
 	if err != nil {
 		return err
+	}
+	if candidate != nil {
+		if desired.Digest(configData) != candidate.base {
+			return errors.New("托管配置已变更，请重新核对")
+		}
+		configData = candidate.data
 	}
 	currentConfig, err := desired.Decode(configData)
 	if err != nil {
@@ -81,6 +87,18 @@ func (s Service) apply(ctx context.Context, p Plan, approved, currentPlatform st
 		auditErr := registry.WriteJSON(operationFile, operation, 0600)
 		err = errors.Join(err, loadErr, auditErr)
 	}()
+	if candidate != nil {
+		// 切换发行版本后若快照或正式文件提交失败，保留已审核候选用于恢复。
+		evidence := operationFile + ".yaml"
+		if err = registry.AtomicWrite(evidence, configData, 0600); err != nil {
+			return err
+		}
+		defer func() {
+			if err == nil {
+				_ = os.Remove(evidence)
+			}
+		}()
+	}
 	for i, change := range p.Changes {
 		if change.Action == "noop" {
 			continue
@@ -94,6 +112,12 @@ func (s Service) apply(ctx context.Context, p Plan, approved, currentPlatform st
 			return err
 		}
 	}
+	if candidate != nil {
+		current, readErr := os.ReadFile(configFile)
+		if readErr != nil || desired.Digest(current) != candidate.base {
+			return errors.New("正式配置已变更，已保留候选文件")
+		}
+	}
 	if err = s.SaveConfig(p.Config); err != nil {
 		return err
 	}
@@ -104,6 +128,9 @@ func (s Service) apply(ctx context.Context, p Plan, approved, currentPlatform st
 		return err
 	}
 	// 持锁提交已核对的候选文件，避免部署期间编辑源文件使未审批配置进入正式路径。
+	if candidate != nil && configFile != s.Legacy.Store.Path("config", "pagehub.yaml") {
+		return registry.AtomicWrite(configFile, configData, 0600)
+	}
 	if canonical := os.Getenv("PAGEHUB_CONFIG_FILE"); canonical != "" && canonical != configFile {
 		return registry.AtomicWrite(canonical, configData, 0600)
 	}

@@ -47,6 +47,9 @@ func AdminCatalog(store registry.Store, r registry.Registry) []AppEntry {
 	apps := make([]AppEntry, 0, len(r.Apps))
 	for _, a := range r.Apps {
 		entry := catalogEntry(store, a)
+		if a.Node && a.Manifest.Kind == "compose" {
+			entry.Driver = "node"
+		}
 		if a.Managed != nil {
 			entry.Actions = []string{"start", "stop", "restart"}
 			entry.Managed = true

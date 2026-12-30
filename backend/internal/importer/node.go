@@ -232,3 +232,21 @@ CMD ["npm", "start"]
 	}
 	return os.Link(file.Name(), output)
 }
+
+// 只用作管理目录的来源提示，运行权限仍完全由 Compose 清单决定。
+func nodePackage(dir string, m manifests.Manifest) bool {
+	if m.Kind != "compose" || m.Source.ComposeFile != "compose.yaml" || m.Source.WebService != "web" {
+		return false
+	}
+	st, err := os.Stat(filepath.Join(dir, "source", "package.json"))
+	if err != nil || !st.Mode().IsRegular() {
+		return false
+	}
+	f, err := os.Open(filepath.Join(dir, "Dockerfile"))
+	if err != nil {
+		return false
+	}
+	defer f.Close()
+	b, err := io.ReadAll(io.LimitReader(f, 4096))
+	return err == nil && strings.Contains(string(b), `CMD ["npm", "start"]`)
+}

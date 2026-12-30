@@ -22,12 +22,14 @@ type Importer struct {
 	Gateway gateway.Gateway
 }
 type Options struct {
-	DryRun             bool
-	ApprovedSHA256     string
-	Update             bool
-	MaintenanceReceipt string
-	AdoptProject       string
-	ExpectedID         string
+	DryRun              bool
+	ApprovedSHA256      string
+	Update              bool
+	MaintenanceReceipt  string
+	AdoptProject        string
+	ExpectedID          string
+	ExpectedKind        string
+	ExpectedFingerprint string
 }
 type Plan struct {
 	Preflight []adapters.PreflightCheck `json:"preflight,omitempty"`
@@ -97,6 +99,9 @@ func (i Importer) Import(ctx context.Context, archive string, opts Options) (pla
 	if opts.ExpectedID != "" && m.ID != opts.ExpectedID {
 		return plan, errors.New("应用包 ID 与指定目标不一致")
 	}
+	if opts.ExpectedKind != "" && opts.ExpectedKind != m.Kind {
+		return plan, errors.New("应用包与所选类型不一致")
+	}
 	plan = Plan{Manifest: m, SHA256: digest, Project: "pagehub-" + m.ID, Effects: []string{"可信应用代码将在当前服务器执行", "公开应用与主页共享 Origin", "将创建独立 Compose 项目和持久化卷（如声明）", "首次准备可能访问镜像仓库或执行包内 Dockerfile", "private 路由默认返回 403"}}
 	r, err := i.Store.Load()
 	if err != nil {
@@ -116,6 +121,9 @@ func (i Importer) Import(ctx context.Context, archive string, opts Options) (pla
 	if opts.Update && old == nil {
 		return plan, errors.New("更新目标不存在")
 	}
+	if opts.ExpectedFingerprint != "" && (old == nil || registry.Fingerprint(*old) != opts.ExpectedFingerprint) {
+		return plan, errors.New("应用登记已变更")
+	}
 	if old != nil && old.Manifest.Kind != m.Kind {
 		return plan, errors.New("应用类型变更需要独立迁移，禁止在原工程上隐式切换")
 	}
@@ -133,6 +141,7 @@ func (i Importer) Import(ctx context.Context, archive string, opts Options) (pla
 		plan.Effects = append(plan.Effects, "显式接管现有 Compose 工程，保留真实镜像、环境变量和具名卷，将 Web 服务连接共享入口")
 	}
 	a := registry.Record{Manifest: m, Digest: digest, Directory: content, Project: plan.Project, UpdatedAt: time.Now().UTC()}
+	a.Node = nodePackage(content, m)
 	if err = r.CheckRegistration(a, old); err != nil {
 		return plan, err
 	}
@@ -158,6 +167,12 @@ func (i Importer) Import(ctx context.Context, archive string, opts Options) (pla
 	}
 	defer unlock()
 	if old != nil {
+		if opts.ExpectedFingerprint != "" {
+			current, e := i.Store.Get(m.ID)
+			if e != nil || registry.Fingerprint(current) != opts.ExpectedFingerprint {
+				return plan, errors.New("应用在审批后已变更")
+			}
+		}
 		if err = i.Store.Validate(*old); err != nil {
 			return plan, err
 		}
