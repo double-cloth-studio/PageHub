@@ -431,27 +431,44 @@
   color: var(--error);
 }
 .project-tile {
-  background-image: linear-gradient(145deg, #ffffff09, transparent 58%);
-  box-shadow:
-    inset 0 1px #ffffff14,
-    1px 1px #41505a,
-    1px 2px #384650,
-    2px 3px #34404a,
-    2px 4px #303b45,
-    3px 5px #28343c,
-    3px 6px #263139,
-    4px 7px #202a31,
-    4px 8px #10161a,
-    5px 13px 16px #0007;
+  position: relative;
+  isolation: isolate;
+  box-shadow: 0 5px 12px #0005;
 }
-.project-tile:active {
-  transform: translate(2px, 4px);
-  box-shadow: var(--inset), 1px 2px #384650, 2px 4px #202a31, 2px 7px 10px #0005;
+.tile-face {
+  position: absolute;
+  inset: -1px;
+  padding: inherit;
+  border: 1px solid transparent;
+  display: flex;
+  flex-direction: column;
+  align-items: start;
+  pointer-events: none;
 }
-.project-tile[style*="background-color"] {
-  background-image: none;
+[data-modeled] .project-tile:not([style*="background-color"]) {
+  background: transparent;
+  border-color: transparent;
   box-shadow: none;
+  transition: transform var(--quick);
 }
+[data-modeled] .project-tile:not([style*="background-color"])::before,
+.tile-lighting {
+  position: absolute;
+  width: var(--model-size);
+  height: var(--model-size);
+  left: 50%;
+  top: 50%;
+  transform: translate(-50%, -50%);
+  pointer-events: none;
+  z-index: -1;
+}
+[data-modeled] .project-tile:not(.lit, [style*="background-color"])::before {
+  content: "";
+  background: var(--tile-model) center / 100% 100% no-repeat;
+}
+.project-slot:has(.lit) { z-index: 1; }
+.project-tile:active { transform: translate(1px, 2px); }
+.project-tile[style*="background-color"] { box-shadow: none; }
 .project-tile .status {
   color: var(--signal, var(--muted));
 }
