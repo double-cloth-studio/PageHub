@@ -25,7 +25,7 @@ systemctl() {
   state="$PAGEHUB_ROOT/state/$name"
   case "$1" in
     start) [[ "${FAIL_START:-}" == "$name" ]] || touch "$state" ;;
-    stop) rm -f "$state" ;;
+    stop) rm -f "$state"; [[ "${FAIL_STOP:-}" != "$name" ]] ;;
     is-active) [[ -f "$state" ]] ;;
     *) exit 1 ;;
   esac
@@ -52,6 +52,12 @@ if PORT_TAKEN=yes change server 2>/dev/null; then exit 1; fi
 if NO_LISTEN=yes change server 2>/dev/null; then exit 1; fi
 [[ "$(cat "$mode_file")" == wsl && -f "$PAGEHUB_ROOT/state/pagehub-wsl.service" && ! -e "$PAGEHUB_ROOT/state/pagehub-server.service" ]]
 change server
+rm "$PAGEHUB_ROOT/state/pagehub-server.service"
+if NO_LISTEN=yes change recover 2>/dev/null; then exit 1; fi
+[[ ! -e "$PAGEHUB_ROOT/state/pagehub-server.service" ]] || { echo '恢复失败后不应重新启动未通过检查的入口'; exit 1; }
+change recover
+if FAIL_STOP=pagehub-server.service change wsl 2>/dev/null; then exit 1; fi
+[[ "$(cat "$mode_file")" == server && -f "$PAGEHUB_ROOT/state/pagehub-server.service" && ! -e "$PAGEHUB_ROOT/state/pagehub-wsl.service" ]]
 change local
 [[ ! -e "$PAGEHUB_ROOT/state/pagehub-server.service" && ! -e "$PAGEHUB_ROOT/state/pagehub-wsl.service" ]]
 if PAGEHUB_PUBLIC_ORIGIN=https://portal.example.org:8091 change server 2>/dev/null; then exit 1; fi

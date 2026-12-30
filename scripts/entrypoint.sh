@@ -71,11 +71,12 @@ esac
 
 # 先启动候选入口。验证失败时保留旧入口及其持久设置。
 new_started=false
+restore_current=false
 rollback_entry() {
   local result=$?
   trap - EXIT
   if [[ "$new_started" == true ]]; then systemctl stop "pagehub-$target.service" || log '请检查候选入口'; fi
-  if [[ "$current" != local ]]; then systemctl start "pagehub-$current.service" || log '原入口恢复失败，请检查日志'; fi
+  if [[ "$restore_current" == true ]]; then systemctl start "pagehub-$current.service" || log '原入口恢复失败，请检查日志'; fi
   exit "$result"
 }
 trap rollback_entry EXIT
@@ -101,7 +102,12 @@ if [[ "$target" != local ]]; then
   fi
 fi
 for mode in wsl server; do
-  if [[ "$target" != "$mode" ]]; then systemctl stop "pagehub-$mode.service"; fi
+  if [[ "$target" == "$mode" ]]; then continue; fi
+  # 只恢复切换时实际停用的原入口，避免在开机检查失败后重启同一候选。
+  if [[ "$mode" == "$current" ]] && systemctl is-active --quiet "pagehub-$mode.service"; then
+    restore_current=true
+  fi
+  systemctl stop "pagehub-$mode.service"
 done
 if [[ "$current" != "$target" ]]; then printf '%s\n' "$target" | replace_file "$mode_file"; fi
 trap - EXIT
