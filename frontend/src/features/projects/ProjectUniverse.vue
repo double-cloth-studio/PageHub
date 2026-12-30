@@ -63,12 +63,18 @@ let frame = 0;
 let lastFrame = 0;
 let grip: { x: number; y: number } | undefined;
 const edge = { x: 0, y: 0 };
+let viewport: { left: number; right: number; top: number; bottom: number };
+
+function nearViewport(x: number, y: number) {
+  return x >= viewport.left && x <= viewport.right && y >= viewport.top && y <= viewport.bottom;
+}
 
 function clearPullStyles() {
   surface.value?.classList.remove("panning");
-  for (const { style } of slots) {
-    style.removeProperty("translate");
-    style.removeProperty("--shape");
+  for (const slot of slots) {
+    if (!slot.classList.contains("moving")) continue;
+    slot.classList.remove("moving");
+    slot.style.removeProperty("transform");
   }
 }
 
@@ -98,14 +104,23 @@ function animatePull(time: number) {
   const correction = limitProjectPan(0, 0, camera.k, width.value, height.value, layout.value, {
     offsets: pull.cards,
   });
-  // 镜头负责整体平移和缩放，单卡围绕中心形变，图文和阴影同步移动。
-  const originX = (camera.x - correction.x) / camera.k;
-  const originY = (camera.y - correction.y) / camera.k;
-  pull.cards.forEach((card, i) => {
-    const { style } = slots[i]!;
-    const { stretch, shear } = card;
-    style.translate = `${card.x - originX}px ${card.y - originY}px`;
-    style.setProperty("--shape", `matrix(${1 + stretch},${shear},${shear},${1 - stretch},0,0)`);
+  const panX = camera.x / camera.k;
+  const panY = camera.y / camera.k;
+  const shiftX = correction.x / camera.k;
+  const shiftY = correction.y / camera.k;
+  pull.cards.forEach(({ origin, x, y, stretch, shear }, i) => {
+    const slot = slots[i]!;
+    const dx = x + shiftX;
+    const dy = y + shiftY;
+    // 原格与实际卡片都在屏外时只参与物理计算，保留已分配的图层直到本次拖动结束。
+    if (!nearViewport(origin.x + dx, origin.y + dy) && !nearViewport(origin.x + panX, origin.y + panY)) {
+      if (slot.style.transform) slot.style.removeProperty("transform");
+      return;
+    }
+    // 合并位移和形变，避免更新继承变量时连带重算卡片内的图文与阴影。
+    if (!slot.classList.contains("moving")) slot.classList.add("moving");
+    slot.style.transform =
+      `matrix(${1 + stretch},${shear},${shear},${1 - stretch},${dx - panX},${dy - panY})`;
   });
   if (moving) frame = requestAnimationFrame(animatePull);
 }
@@ -142,9 +157,19 @@ const behavior = zoom<HTMLElement, unknown>()
     startTransform = { ...camera };
     if (!motion.matches && pan) {
       const bounds = surface.value!.getBoundingClientRect();
+      // 平移期间比例不变。在抓取时一次换算整个窗口的范围，含工具栏空白和投影余量。
+      const left = -bounds.left / camera.k - width.value / 2;
+      const top = -bounds.top / camera.k - layout.value.centerY;
+      const margin = layout.value.size * 0.85;
+      viewport = {
+        left: left - margin,
+        right: left + window.innerWidth / camera.k + margin,
+        top: top - margin,
+        bottom: top + window.innerHeight / camera.k + margin,
+      };
       grip = {
-        x: (start.x - bounds.left - camera.x) / camera.k - width.value / 2,
-        y: (start.y - bounds.top - camera.y) / camera.k - layout.value.centerY,
+        x: left + (start.x - camera.x) / camera.k,
+        y: top + (start.y - camera.y) / camera.k,
       };
     }
   })
@@ -170,6 +195,8 @@ const behavior = zoom<HTMLElement, unknown>()
       stopPull();
     } else if (grip && source) {
       if (!pull) {
+        // 筛选重排也使用卡片的 transform，拖动接管前先结束重排。
+        if (animation && animation.progress() < 1) animation.progress(1);
         slots = tiles();
         pull = createDragMotion(layout.value.points, layout.value.size, camera.x / camera.k, camera.y / camera.k);
       }
@@ -198,7 +225,8 @@ const behavior = zoom<HTMLElement, unknown>()
   });
 function draw() {
   scale.value = camera.k;
-  if (plane.value) gsap.set(plane.value, { x: camera.x, y: camera.y, scale: camera.k });
+  if (plane.value)
+    plane.value.style.transform = `translate(${camera.x}px, ${camera.y}px) scale(${camera.k})`;
 }
 function constrained(x: number, y: number, k: number, coasting = false) {
   const position = limitProjectPan(x, y, k, width.value, height.value, layout.value, { coasting });
