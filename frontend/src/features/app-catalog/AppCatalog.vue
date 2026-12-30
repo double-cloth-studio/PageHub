@@ -1,17 +1,18 @@
 <script setup lang="ts">
 import { onBeforeUnmount, onMounted, useId } from "vue";
 import type { Action, AppEntry, MaintenanceAction } from "../../models/app";
-import { actionLabels, kindLabels } from "../../models/app";
+import { appType, applicationTypes, operations } from "../admin/applications";
+import { actionLabels } from "../../models/app";
 import ProjectIcon from "../../ui/ProjectIcon.vue";
 import AppStatus from "../../ui/AppStatus.vue";
 import Icon from "../../ui/Icon.vue";
-defineProps<{ apps: AppEntry[]; busy: Record<string, boolean> }>();
+defineProps<{ apps: AppEntry[]; busy: Record<string, boolean>; batching: boolean }>();
+const selected = defineModel<Set<string>>("selected", { required: true });
 const emit = defineEmits<{
   action: [app: AppEntry, action: Action];
   maintenance: [app: AppEntry, action: MaintenanceAction];
 }>();
 const id = useId();
-const operations = ["start", "stop", "restart"] as const;
 const maintenance = [
   { action: "update", icon: "upload" },
   { action: "backup", icon: "archive" },
@@ -92,10 +93,13 @@ onBeforeUnmount(() => {
         v-for="(app, index) in apps"
         :key="app.id"
         :style="{ '--order': Math.min(index, 6) }"
+        :class="{ selected: selected.has(app.id) }"
         :aria-busy="busy[app.id]"
       >
         <div class="app-row">
           <div class="app-info">
+            <input type="checkbox" class="select-row" v-model="selected" :disabled="batching"
+              :value="app.id" :aria-label="'选择 ' + app.name" />
             <ProjectIcon :src="app.iconPath" :name="app.name" :id="app.id" />
             <div>
               <h2>
@@ -107,7 +111,7 @@ onBeforeUnmount(() => {
             </div>
           </div>
           <div class="app-path">
-            <p>{{ kindLabels[app.kind] }} · {{ app.startup === "always" ? "常驻" : "按需" }}</p>
+            <p>{{ applicationTypes[appType(app)] }} · {{ app.startup === "always" ? "常驻" : "按需" }}</p>
             <code>{{ app.path }}</code>
           </div>
           <AppStatus :state="app.state" />
@@ -123,7 +127,7 @@ onBeforeUnmount(() => {
             <button
               v-for="action in operations.filter((op) => app.actions?.includes(op))"
               :key="action"
-              :disabled="busy[app.id]"
+              :disabled="batching || busy[app.id]"
               class="text-button"
               @click="$emit('action', app, action)"
             >
@@ -133,7 +137,7 @@ onBeforeUnmount(() => {
               />{{ actionLabels[action] }}
             </button>
             <template v-if="app.managed">
-              <button class="text-button" :popovertarget="id + app.id" :disabled="busy[app.id]">
+              <button class="text-button" :popovertarget="id + app.id" :disabled="batching || busy[app.id]">
                 <Icon name="more" :size="16" />更多
               </button>
               <div
@@ -148,7 +152,7 @@ onBeforeUnmount(() => {
                 <header>
                   <strong>{{ app.name }}</strong>
                   <code :title="[app.driver, app.commit].filter(Boolean).join(' · ')">
-                    {{ kindLabels[app.kind] }} · 版本 {{ app.commit?.slice(0, 10) || "未知" }}
+                    {{ applicationTypes[appType(app)] }} · 版本 {{ app.commit?.slice(0, 10) || "未知" }}
                   </code>
                 </header>
                 <template v-for="{ action, icon } in maintenance" :key="action">
@@ -157,7 +161,7 @@ onBeforeUnmount(() => {
                     class="text-button"
                     :class="{ danger: action === 'uninstall' }"
                     :autofocus="action === 'update'"
-                    :disabled="busy[app.id]"
+                    :disabled="batching || busy[app.id]"
                     @click="choose(app, action)"
                   >
                     <Icon :name="icon" :size="17" />

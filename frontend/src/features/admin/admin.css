@@ -650,7 +650,7 @@
   }
   .app-path {
     grid-column: 1/-1;
-    padding-left: 44px;
+    padding-left: 73px;
     display: flex;
     gap: 8px;
     flex-wrap: wrap;
@@ -792,7 +792,7 @@
     margin-bottom: 28px;
   }
   .toolbar .select-field {
-    flex-basis: 200px;
+    flex-basis: 184px;
   }
   .app-info h2 {
     font-size: 17px;

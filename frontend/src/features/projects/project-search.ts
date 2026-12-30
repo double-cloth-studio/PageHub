@@ -37,6 +37,7 @@ export function searchProjects(apps: AppEntry[], query: string) {
   return apps.filter((app) => {
     const fields = [
       app.name,
+      app.id ?? "",
       app.description ?? "",
       app.path,
       ...(app.keywords ?? []),

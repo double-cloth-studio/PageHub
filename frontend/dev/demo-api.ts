@@ -56,6 +56,7 @@ export function createDemoApi({
     {
       id: "studio",
       name: "创作工作台",
+      driver: "node",
       description: "让下一个想法发生",
       path: "/studio/",
       kind: "compose",
@@ -354,7 +355,7 @@ export function createDemoApi({
           state: "unknown",
           displayReady: true,
           actions: admin && managed ? ["start", "stop", "restart"] : actions,
-          ...(admin && managed ? { managed, commit, driver, image } : {}),
+          ...(admin ? { managed, commit, driver, image } : {}),
         })),
       );
     }

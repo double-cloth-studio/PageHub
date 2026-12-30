@@ -3,7 +3,6 @@ import { computed, nextTick, onBeforeUnmount, ref, watch } from "vue";
 import { isExample, request, runAction, sessionExpired, waitForJob } from "../../api/client";
 import {
   actionLabels,
-  kindLabels,
   type Action,
   type AppEntry,
   type DeploymentPlan,
@@ -11,18 +10,17 @@ import {
   type MaintenanceAction,
 } from "../../models/app";
 import type { Presentation } from "../../models/presentation";
-import { searchProjects } from "../projects/project-search";
 import Icon from "../../ui/Icon.vue";
 import { gsap } from "gsap";
 import ConfirmDialog from "../../ui/ConfirmDialog.vue";
 import SelectMenu from "../../ui/SelectMenu.vue";
 import Brand from "../../ui/Brand.vue";
-import SearchField from "../../ui/SearchField.vue";
+import type { Operation } from "./applications";
 import { pageSize } from "./record-filters";
 import AuditList from "./AuditList.vue";
 import DanmakuPanel from "../social/DanmakuPanel.vue";
 import "./admin.css";
-import AppCatalog from "../app-catalog/AppCatalog.vue";
+import Applications from "./Applications.vue";
 import PlatformMaintenance from "./PlatformMaintenance.vue";
 import MaintenancePanel from "./MaintenancePanel.vue";
 import ProjectManager from "./ProjectManager.vue";
@@ -52,21 +50,6 @@ type Section = (typeof sections)[number]["title"];
 const section = ref<Section>("应用管理");
 const confirmation = ref<InstanceType<typeof ConfirmDialog>>();
 const modules = sections.map((item) => ({ ...item, value: item.title }));
-const typeIcons: Record<AppEntry["kind"], string> = {
-  static: "code",
-  image: "box",
-  compose: "layers",
-  external: "external",
-  "external-compose": "layers",
-};
-const types = [
-  { title: "全部类型", value: "all", icon: "grid" },
-  ...Object.entries(kindLabels).map(([value, title]) => ({
-    value,
-    title,
-    icon: typeIcons[value as AppEntry["kind"]],
-  })),
-];
 const exitLabel = isExample ? "返回门户" : "退出登录";
 const workspace = ref<HTMLElement>();
 const content = ref<HTMLElement>();
@@ -82,14 +65,53 @@ function filterAudit(params: string) {
 }
 const showAudit = computed(() => section.value === "任务与审计");
 const maintenance = ref<{ app: AppEntry; action: MaintenanceAction; plan?: DeploymentPlan }>();
-const query = ref("");
-const kind = ref("all");
-const filtered = computed(() =>
-  searchProjects(
-    props.apps.filter((app) => kind.value === "all" || kind.value === app.kind),
-    query.value,
-  ),
-);
+const batching = ref(false);
+async function batch(apps: AppEntry[], op: Operation) {
+  if (batching.value) return;
+  const targets = apps.filter((app) => app.actions?.includes(op) && !busy.value[app.id]);
+  const label = actionLabels[op];
+  if (!targets.length || !(await confirmation.value?.ask(
+    `批量${label} ${targets.length} 个应用？`,
+    targets.map((app) => app.name).join("、") +
+      (apps.length > targets.length ? `。跳过 ${apps.length - targets.length} 个未授权或忙碌的应用` : "") +
+      (op === "start" ? "。" : "。现有连接可能中断。"),
+    "确认" + label,
+  )) || signal.aborted) return;
+  batching.value = true;
+  error.value = "";
+  const failures: string[] = [];
+  let completed = 0;
+  // Runner 的生命周期任务共享平台锁，逐项等待终态，最后统一刷新状态。
+  try {
+    for (const app of targets) {
+      if (signal.aborted) return;
+      const current = props.apps.find((entry) => entry.id === app.id);
+      if (!current?.actions?.includes(op) || busy.value[app.id]) {
+        failures.push(app.name + "（状态已变更）");
+        continue;
+      }
+      busy.value[app.id] = true;
+      notice.value = `${label} ${app.name} · ${completed + failures.length + 1} / ${targets.length}`;
+      try {
+        const job = await runAction(app.id, op, props.token, undefined, signal);
+        await waitForJob(job, props.token, signal, () => {});
+        completed++;
+      } catch (cause) {
+        if (signal.aborted) return;
+        if (sessionExpired(cause)) return emit("expired");
+        failures.push(app.name + "（" + (cause instanceof Error ? cause.message : "任务失败") + "）");
+      } finally {
+        if (!signal.aborted) delete busy.value[app.id];
+      }
+    }
+    notice.value = `批量${label}完成 · 成功 ${completed}，失败 ${failures.length}，跳过 ${apps.length - targets.length}`;
+    error.value = failures.join("、");
+    await props.refresh(true);
+    if (showAudit.value) void refreshAudit();
+  } finally {
+    batching.value = false;
+  }
+}
 async function action(app: AppEntry, operation: Action, approval?: unknown) {
   if (busy.value[app.id] || signal.aborted) return;
   if (
@@ -325,37 +347,11 @@ onBeforeUnmount(() => {
           </p>
         </div>
         <div ref="content" class="admin-content">
-          <template v-if="section === '应用管理'">
-            <div class="toolbar">
-              <SearchField v-model="query" label="搜索应用" />
-              <SelectMenu v-model="kind" label="应用类型" :options="types" icon="filter" />
-            </div>
-            <AppCatalog
-              v-if="filtered.length"
-              :apps="filtered"
-              :busy="busy"
-              @action="action"
-              @maintenance="beginMaintenance"
-            />
-            <p v-else-if="loading" class="empty-copy" role="status">
-              <Icon name="clock" />正在加载应用…
-            </p>
-            <p v-else-if="!catalogError" class="empty-copy">
-              <Icon name="search" :size="28" />{{
-                apps.length ? "没有匹配的应用。" : "暂无已登记的应用。"
-              }}
-              <button
-                v-if="apps.length"
-                class="text-button"
-                @click="
-                  query = '';
-                  kind = 'all';
-                "
-              >
-                清空筛选
-              </button>
-            </p>
-          </template>
+          <Applications
+            v-if="section === '应用管理'"
+            :apps="apps" :busy="busy" :loading="loading" :failed="!!catalogError" :batching="batching"
+            @action="action" @maintenance="beginMaintenance" @batch="batch"
+          />
           <ProjectManager
             v-if="visitedEditor"
             v-show="section === '展示配置'"
