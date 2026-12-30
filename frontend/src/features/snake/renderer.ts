@@ -8,8 +8,9 @@ import {
   drawBite,
   drawCrash,
   drawFood,
-  drawHeart,
   fillTile,
+  heartOrigin,
+  type HeartProgress,
   impactHead,
   placementDuration,
   reactionDuration,
@@ -24,6 +25,7 @@ export function createSnakeRenderer(
   host: HTMLElement,
   engine: SnakeEngine,
   reducedMotion: MediaQueryList,
+  onHearts: (progress: HeartProgress) => void,
 ) {
   const grid = document.createElement("canvas").getContext("2d");
   const front = document.createElement("canvas").getContext("2d");
@@ -46,7 +48,7 @@ export function createSnakeRenderer(
   const liftedCells = new Set<number>();
   const trail = new Map<number, Cell & { start: number; direct: boolean }>();
   let lastHover = -1;
-  type Reaction = { type: "bite" | "pet"; point: Cell; index: number; start: number };
+  type Reaction = { index: number; start: number } & ({ type: "bite"; point: Cell } | { type: "pet" });
   let reactions: Reaction[] = [];
   let foodStart = -Infinity;
   let crashStart = -Infinity;
@@ -72,7 +74,7 @@ export function createSnakeRenderer(
       const start = performance.now();
       if (result.type === "pet") {
         reactions = reactions.filter((item) => item.type !== "pet");
-        reactions.push({ ...result, point, start });
+        reactions.push({ ...result, start });
       } else {
         foodStart = start;
         placed = true;
@@ -178,6 +180,7 @@ export function createSnakeRenderer(
     paths = next;
     transition?.kill();
     clock = createSlideClock();
+    onHearts({ bites: 0 });
     pictures = [];
     index = 0;
     // 首张就绪即展示，之后按顺序预载其余缩略图，跳过损坏的文件。
@@ -243,6 +246,7 @@ export function createSnakeRenderer(
 
   function resize(width: number, height: number) {
     clearEffects();
+    onHearts({ bites: clock.bites });
     transition?.kill();
     cellWidth = width / engine.columns;
     cellHeight = height / engine.rows;
@@ -401,14 +405,11 @@ export function createSnakeRenderer(
         fillTile(ctx, rect, 1 + strength * 0.18);
       }
     }
-    for (const { point, start, type } of reactions) {
+    for (const reaction of reactions) {
+      if (reaction.type !== "bite") continue;
+      const { point, start } = reaction;
       ctx.globalAlpha = opacity(point);
-      const rect = mark(point, 4);
-      if (type === "bite") {
-        drawBite(ctx, rect, now - start, color);
-        ctx.globalAlpha = opacity(point);
-      }
-      drawHeart(ctx, rect, now - start, color);
+      drawBite(ctx, mark(point, 4), now - start, color);
     }
     ctx.globalAlpha = opacity(head);
     if (crashing) drawCrash(ctx, tile, age, horizontal, sign, color);
@@ -453,14 +454,20 @@ export function createSnakeRenderer(
     draw(now);
   }
   function step(now: number, bite: Cell | null) {
+    const change = clock.tick(now, !!bite);
     if (engine.mode === "won") clearEffects();
-    else if (bite && !reducedMotion.matches) {
-      reactions.push({ type: "bite", point: bite, index: 0, start: now });
-      foodStart = now;
-      placed = false;
+    if (bite) {
+      const from = reducedMotion.matches || engine.mode === "won" ? undefined :
+        heartOrigin(box(bite.x, bite.y), context.canvas.getBoundingClientRect(), boardWidth, boardHeight);
+      onHearts({ bites: clock.bites, from });
+      if (from) {
+        reactions.push({ type: "bite", point: bite, index: 0, start: now });
+        foodStart = now;
+        placed = false;
+      }
     }
 
-    if (pictures.length > 1 && clock.tick(now, !!bite)) nextSlide(bite);
+    if (change && pictures.length > 1) nextSlide(bite);
     if (engine.colorPhase !== colorPhase) {
       transition?.kill();
       colorPhase = engine.colorPhase;
@@ -481,6 +488,7 @@ export function createSnakeRenderer(
   function stop() {
     clearEffects();
     clock.pause();
+    onHearts({ bites: clock.bites });
     transition?.kill();
     if (gsap.isTweening(colors)) {
       gsap.killTweensOf(colors);

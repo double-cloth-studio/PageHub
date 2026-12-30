@@ -1,12 +1,15 @@
 export const bitesPerSlide = 5;
 export const secondsWithoutFood = 90;
 
-// 只累计棋盘运行时未进食的时长。进食重置计时，切图才清空次数。
+// 超时只重置计时，进食次数攒满一轮才清零。
 export function createSlideClock() {
   let last: number | undefined;
   let idleMs = 0;
   let bites = 0;
   return {
+    get bites() {
+      return bites;
+    },
     pause() {
       last = undefined;
     },
@@ -18,9 +21,14 @@ export function createSlideClock() {
         idleMs += now - last;
       }
       last = now;
-      if (bites < bitesPerSlide && idleMs < secondsWithoutFood * 1000) return;
-      idleMs = bites = 0;
-      return ate ? "bite" : "timer";
+      if (bites === bitesPerSlide) {
+        bites = 0;
+        return "bite";
+      }
+      if (idleMs >= secondsWithoutFood * 1000) {
+        idleMs = 0;
+        return "timer";
+      }
     },
   };
 }

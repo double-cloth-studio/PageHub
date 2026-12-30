@@ -171,19 +171,27 @@ export function drawBite(ctx: CanvasRenderingContext2D, tile: Tile, age: number,
 
 const heart = ["0110110", "1111111", "1111111", "0111110", "0011100", "0001000"];
 
-export function drawHeart(ctx: CanvasRenderingContext2D, tile: Tile, age: number, color: Color) {
-  const t = age / reactionDuration;
-  const unit = Math.max(1, Math.round(Math.min(tile.width, tile.height) / 7));
-  const x = Math.round(tile.x + (tile.width - 7 * unit) / 2);
-  // 靠近上边界时向下飘，保证爱心完整可见。
-  const rise = tile.height * (1 + 1.8 * (1 - (1 - t) ** 2));
-  const y = Math.round(tile.y + (tile.y < 3 * tile.height ? rise : -rise));
-  ctx.globalAlpha *= 1 - t ** 3;
+// 手动接管时棋盘会等比收起，按进食这一帧的实际画布位置换算起点。
+export function heartOrigin(tile: Tile, bounds: Tile, width: number, height: number) {
+  const sx = bounds.width / width;
+  const sy = bounds.height / height;
+  return {
+    x: bounds.x + (tile.x + tile.width / 2) * sx,
+    y: bounds.y + (tile.y + tile.height / 2) * sy,
+    size: Math.min(tile.width * sx, tile.height * sy),
+  };
+}
+
+export type HeartProgress = { bites: number; from?: ReturnType<typeof heartOrigin> };
+
+export function drawPixelHeart(ctx: CanvasRenderingContext2D, color: Color) {
+  const red = color("brand");
+  const shine = color("manual-head");
   for (const [row, line] of heart.entries()) {
     for (let col = 0; col < line.length; col++) {
       if (line[col] === "0") continue;
-      ctx.fillStyle = color(row === 1 && col === 1 ? "manual-head" : "brand");
-      ctx.fillRect(x + col * unit, y + row * unit, unit, unit);
+      ctx.fillStyle = row === 1 && col === 1 ? shine : red;
+      ctx.fillRect(col, row, 1, 1);
     }
   }
 }

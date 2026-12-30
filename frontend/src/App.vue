@@ -10,6 +10,8 @@ import {
 } from "vue";
 import { gsap } from "gsap";
 import PortalDock from "./features/app-catalog/PortalDock.vue";
+import BiteHearts from "./features/snake/BiteHearts.vue";
+import type { HeartProgress } from "./features/snake/effects";
 import GameHud from "./features/snake/GameHud.vue";
 import SnakeWorld from "./features/snake/SnakeWorld.vue";
 import ProjectUniverse from "./features/projects/ProjectUniverse.vue";
@@ -68,6 +70,7 @@ const loginBusy = ref(false);
 const loginMethod = ref("password");
 
 const score = ref(0);
+const heartProgress = shallowRef<HeartProgress>({ bites: 0 });
 const speed = ref(8);
 const desktop = ref(false);
 const sources = ref<ProjectSource[]>([]);
@@ -548,12 +551,14 @@ onBeforeUnmount(() => {
       :backgrounds="adminMode ? undefined : settings.profile.backgroundPaths"
       :active="isGame || (mode === 'HOME_AUTO' && !paused && !panel)"
       @change="updateGame"
+      @hearts="heartProgress = $event"
       @layout="universe?.prepare()"
     />
     <template v-if="!adminMode">
       <div ref="flights" class="danmaku-layer" aria-hidden="true"></div>
       <header v-if="!isGame && !inProjects" class="site-header">
         <a :href="homeUrl" aria-label="PageHub 首页" @click.exact.prevent="hero?.scrollIntoView()"><Brand /></a>
+        <BiteHearts :progress="heartProgress" />
         <div v-if="isExample" class="example-controls">
           <span class="muted">演示数据 · 刷新还原</span>
           <a
@@ -638,6 +643,7 @@ onBeforeUnmount(() => {
         v-if="isGame"
         :mode="mode"
         :score="score"
+        :progress="heartProgress"
         :speed="speed"
         :desktop="desktop"
         @pause="world?.pause()"

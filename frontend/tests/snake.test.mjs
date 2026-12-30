@@ -5,7 +5,7 @@ import { loadModule } from "./load-module.mjs";
 const { SnakeEngine, hamiltonian, automaticSpeed } = await loadModule(
   "../src/features/snake/engine.ts",
 );
-const { crashDuration, crashWave, drawCrash, impactHead, rippleDuration, rippleOpacity, slideOrigin, wave } =
+const { crashDuration, crashWave, drawCrash, heartOrigin, impactHead, rippleDuration, rippleOpacity, slideOrigin, wave } =
   await loadModule("../src/features/snake/effects.ts");
 const { createSlideClock, grayLevel, tileShade } = await loadModule("../src/features/snake/background.ts");
 const { limitProjectPan, projectLayout } = await loadModule(
@@ -17,20 +17,24 @@ const { searchProjects } = await loadModule(
 
 test("每次进食重新计时，累计运行超过 90 秒仍等到第 5 次进食才切图", () => {
   const clock = createSlideClock();
+  assert.equal(clock.bites, 0);
   assert.equal(clock.tick(0, false), undefined);
   assert.equal(clock.tick(89_000, true), undefined);
+  assert.equal(clock.bites, 1);
   assert.equal(clock.tick(90_000, false), undefined);
   assert.equal(clock.tick(178_000, true), undefined);
   assert.equal(clock.tick(200_000, true), undefined);
   assert.equal(clock.tick(220_000, true), undefined);
   assert.equal(clock.tick(267_999, false), undefined);
+  assert.equal(clock.bites, 4);
   assert.equal(clock.tick(268_000, true), "bite");
+  assert.equal(clock.bites, 0);
   assert.equal(clock.tick(268_125, false), undefined);
   assert.equal(clock.tick(357_999, false), undefined);
   assert.equal(clock.tick(358_000, false), "timer");
 });
 
-test("连续 90 秒未进食才超时，暂停不计时，切图后清空进食次数", () => {
+test("暂停不计时，连续超时换图保留爱心，集满后清空再积累", () => {
   const clock = createSlideClock();
   assert.equal(clock.tick(0, false), undefined);
   assert.equal(clock.tick(90_000, false), "timer");
@@ -41,11 +45,18 @@ test("连续 90 秒未进食才超时，暂停不计时，切图后清空进食�
   assert.equal(clock.tick(210_000, false), undefined);
   assert.equal(clock.tick(289_999, false), undefined);
   assert.equal(clock.tick(290_000, false), "timer");
-  assert.equal(clock.tick(291_000, true), undefined);
-  assert.equal(clock.tick(292_000, true), undefined);
-  assert.equal(clock.tick(292_250, true), undefined);
-  assert.equal(clock.tick(292_500, true), undefined);
-  assert.equal(clock.tick(293_000, true), "bite");
+  assert.equal(clock.bites, 2);
+  assert.equal(clock.tick(379_999, false), undefined);
+  assert.equal(clock.tick(380_000, false), "timer");
+  assert.equal(clock.bites, 2);
+  assert.equal(clock.tick(381_000, true), undefined);
+  assert.equal(clock.bites, 3);
+  assert.equal(clock.tick(382_000, true), undefined);
+  assert.equal(clock.bites, 4);
+  assert.equal(clock.tick(383_000, true), "bite");
+  assert.equal(clock.bites, 0);
+  assert.equal(clock.tick(384_000, true), undefined);
+  assert.equal(clock.bites, 1);
 });
 
 test("与超时同一步进食时优先计入进食，不额外切图", () => {
@@ -62,6 +73,14 @@ test("与超时同一步进食时优先计入进食，不额外切图", () => {
 test("切图波纹从被吃掉的食物中心扩散，未进食时从画面中心扩散", () => {
   assert.equal(slideOrigin({ x: 0, y: 42.5, width: 21, height: 20 }), "10.5px 52.5px");
   assert.equal(slideOrigin(null), "50% 50%");
+});
+
+test("爱心从食物中心飞出，手动接管后跟随棋盘缩放和平移", () => {
+  const tile = { x: 120, y: 60, width: 20, height: 18 };
+  const board = { x: 0, y: 0, width: 800, height: 480 };
+  assert.deepEqual(heartOrigin(tile, board, 800, 480), { x: 130, y: 69, size: 18 });
+  const scaled = { x: 100, y: 72, width: 600, height: 360 };
+  assert.deepEqual(heartOrigin(tile, scaled, 800, 480), { x: 197.5, y: 123.75, size: 13.5 });
 });
 
 test("背景按亮度换算，透明区域保留原色，资料区和反色时收窄色差", () => {

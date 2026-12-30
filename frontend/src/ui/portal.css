@@ -1,4 +1,5 @@
 .portal-shell {
+  --manual-head: #ecffef;
   --header: calc(88px + env(safe-area-inset-top));
   --foot: calc(96px + env(safe-area-inset-bottom));
   --dock-offset: calc(24px + env(safe-area-inset-bottom));
@@ -16,7 +17,6 @@
   --tail: #658e80;
   --nose: #cef5df;
   --body: #759e90;
-  --manual-head: #ecffef;
   transition: transform var(--panel);
 }
 .snake-world canvas {
@@ -48,6 +48,30 @@
   display: flex;
   align-items: center;
   min-height: 44px;
+}
+.bite-hearts {
+  position: relative;
+  z-index: 7;
+  display: grid;
+  grid-auto-columns: 21px;
+  grid-template-rows: 18px;
+  place-items: center;
+  gap: 6px;
+  margin: 0 auto 0 20px;
+  pointer-events: none;
+}
+.bite-hearts canvas {
+  z-index: 1;
+  width: 100%;
+  height: 100%;
+  image-rendering: pixelated;
+  filter: drop-shadow(0 2px 2px var(--shade));
+}
+.bite-hearts i {
+  width: 4px;
+  height: 4px;
+  background: var(--brand);
+  opacity: 0;
 }
 .motion-toggle {
   background: color-mix(in srgb, var(--surface) 65%, transparent);
@@ -371,6 +395,13 @@
   align-items: center;
   gap: 8px;
 }
+.game-hud .bite-hearts {
+  margin: 0;
+}
+.game-hud .bite-hearts i {
+  width: 6px;
+  height: 6px;
+}
 .game-hud strong {
   font-size: 20px;
   color: var(--fg);
@@ -430,6 +461,12 @@
     --foot: calc(84px + env(safe-area-inset-bottom));
     --dock-offset: calc(16px + env(safe-area-inset-bottom));
   }
+  .bite-hearts {
+    grid-auto-columns: 14px;
+    grid-template-rows: 12px;
+    gap: 4px;
+    margin-left: 12px;
+  }
   .button.keyboard-hint {
     width: min(236px, 100%);
   }
@@ -462,13 +499,25 @@
   }
   .game-hud {
     gap: 4px;
-    padding: 4px;
+    padding: 4px 4px 4px 16px;
+  }
+  .game-hud > div:first-child {
+    gap: 8px;
+    margin-right: 8px;
   }
   .game-hud strong {
     font-size: 16px;
   }
   .game-result {
     padding: 16px;
+  }
+}
+@media (max-width: 419px) {
+  .bite-hearts:has(+ .example-controls) {
+    position: absolute;
+    left: var(--pad);
+    bottom: 4px;
+    margin: 0;
   }
 }
 @media (max-width: 359px) {
@@ -629,6 +678,15 @@
 .game-hud strong,
 .game-result {
   animation: settle var(--panel);
+}
+.game-hud .heart-count {
+  animation: heart-count var(--panel);
+}
+@keyframes heart-count {
+  from {
+    color: var(--error);
+    scale: 1.24;
+  }
 }
 .game-result.collision {
   /* 先露出棋盘上的撞击点，等待期间不让隐藏的按钮接收输入。 */

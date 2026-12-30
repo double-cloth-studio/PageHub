@@ -1,14 +1,15 @@
 <script setup lang="ts">
 import Icon from "../../ui/Icon.vue";
-defineProps<{ mode: string; score: number; speed: number; desktop: boolean }>();
+import BiteHearts from "./BiteHearts.vue";
+import type { HeartProgress } from "./effects";
+defineProps<{ mode: string; score: number; progress: HeartProgress; speed: number; desktop: boolean }>();
 const emit = defineEmits<{ close: []; pause: []; reset: [] }>();
 </script>
 <template>
   <section class="game-interface" aria-label="贪吃蛇">
     <div class="game-hud">
       <div>
-        <Icon name="trophy" :size="16" />得分
-        <strong :key="score" class="mono">{{ String(score).padStart(3, "0") }}</strong>
+        <BiteHearts :progress="progress" :score="score" />
       </div>
       <div>
         <Icon name="speed" :size="16" />速度
@@ -39,7 +40,7 @@ const emit = defineEmits<{ close: []; pause: []; reset: [] }>();
       <h2 aria-live="polite">
         {{ mode === "GAME_DEAD" ? "游戏结束" : mode === "GAME_WON" ? "已通关" : "游戏暂停" }}
       </h2>
-      <p>本局得分 {{ score }}</p>
+      <p>本局收集了 {{ score }} 颗爱心</p>
       <div>
         <button v-if="mode === 'GAME_PAUSED'" class="button primary" @click="emit('pause')">
           继续游戏<Icon name="play" :size="16" />

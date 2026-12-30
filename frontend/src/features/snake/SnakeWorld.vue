@@ -1,11 +1,13 @@
 <script setup lang="ts">
 import { onMounted, onUnmounted, ref, watch } from "vue";
+import type { HeartProgress } from "./effects";
 import { automaticSpeed, SnakeEngine, type Direction } from "./engine";
 import { createSnakeRenderer } from "./renderer";
 
 const props = defineProps<{ active: boolean; backgrounds?: string[] }>();
 const emit = defineEmits<{
   change: [mode: string, score: number, speed: number];
+  hearts: [progress: HeartProgress];
   layout: [];
 }>();
 const host = ref<HTMLDivElement>();
@@ -55,7 +57,7 @@ function resize() {
   const rows = Math.max(4, Math.floor(height / targetCell));
   if (!engine) {
     engine = new SnakeEngine(columns, rows);
-    renderer = createSnakeRenderer(host.value, engine, reducedMotion);
+    renderer = createSnakeRenderer(host.value, engine, reducedMotion, (progress) => emit("hearts", progress));
     renderer?.setBackgrounds(props.backgrounds);
   } else if (rotating || engine.columns !== columns || engine.rows !== rows) {
     const rotation = landscape ? "clockwise" : "counterclockwise";
