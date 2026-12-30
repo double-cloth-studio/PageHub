@@ -171,7 +171,11 @@
   transition: color var(--ease), background var(--ease);
 }
 .selection-bar label:hover { background: var(--raised); color: var(--strong); }
-.selection-bar.picking label { color: var(--fg); background: var(--hover); }
+.selection-bar.picking label {
+  color: var(--fg);
+  border-color: color-mix(in srgb, var(--success) 45%, var(--line));
+  background: color-mix(in srgb, var(--success) 10%, var(--sheet));
+}
 .selection-actions {
   display: flex;
   align-items: center;
@@ -181,15 +185,15 @@
   white-space: nowrap;
   font-size: 13px;
   color: var(--fg);
-  background: var(--raised);
+  background: color-mix(in srgb, var(--success) 6%, var(--raised));
   border-radius: 12px;
-  border: 1px solid var(--edge);
+  border: 1px solid color-mix(in srgb, var(--success) 60%, var(--edge));
   padding: 6px 8px 6px 18px;
-  box-shadow: var(--shadow);
+  box-shadow: 0 0 0 3px #0a0e1266, var(--shadow);
   animation: show-selection var(--ease);
 }
-.selection-actions [role="status"] { color: var(--muted); font-variant-numeric: tabular-nums; }
-.selection-actions b { color: var(--fg); font-size: 15px; }
+.selection-actions [role="status"] { font-variant-numeric: tabular-nums; }
+.selection-actions b { color: var(--success); font-size: 15px; }
 .selection-actions.floating {
   position: fixed;
   z-index: 6;
