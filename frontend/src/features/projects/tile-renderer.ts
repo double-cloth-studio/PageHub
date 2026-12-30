@@ -1,16 +1,12 @@
-import { depth, extent, eye, ray, tileGeometry, tilePose } from "./tile-model";
+import { depth, extent, eye, ray, tileGeometry, tileShadow } from "./tile-model";
 
 const vertex = `
   attribute vec3 position, normal;
-  uniform mat3 turn;
-  uniform float lift;
   varying vec3 point, direction;
-  varying float localZ;
   const vec3 camera = vec3(${eye.join(",")});
   void main(){
-    localZ = position.z;
-    direction = turn * normal;
-    point = turn * position + vec3(0.,0.,lift);
+    direction = normal;
+    point = position;
     float w = 1. - point.z / camera.z;
     vec2 screen = point.xy - camera.xy * point.z;
     gl_Position = vec4(screen * vec2(1.,-1.) * (2. / ${extent}), -point.z * 3., w);
@@ -19,9 +15,7 @@ const vertex = `
 
 const fragment = `
   precision highp float;
-  uniform float lift;
   varying vec3 point, direction;
-  varying float localZ;
   const vec3 camera = vec3(${eye.join(",")});
   const float depth = ${depth};
   void main(){
@@ -31,7 +25,7 @@ const fragment = `
     vec3 sky = normalize(vec3(.9,-.35,.25));
     vec3 halfVector = normalize(v + key);
     float edge = 1.-clamp(n.z,0.,1.);
-    float ao = mix(.55,1.,smoothstep(-depth,0.,localZ));
+    float ao = mix(.55,1.,smoothstep(-depth,0.,point.z));
     float kd = max(dot(n,key),0.);
     float fill = max(dot(n,sky),0.);
     vec3 albedo = vec3(.017,.027,.036);
@@ -43,7 +37,6 @@ const fragment = `
     float spec = pow(max(dot(n,halfVector),0.),28.);
     float fresnel = pow(1.-clamp(dot(n,v),0.,1.),3.);
     light += vec3(.82,.92,1.) * (.0025*spec + .074*strip + .09*rim + .022*fresnel);
-    light += vec3(.014,.022,.026)*lift*8.;
     light += vec3(.105,.137,.169)*edge*(1.-edge);
     light += vec3(.008,.015,.022)*max(n.x,0.) + vec3(.003,.006,.008)*max(n.y,0.);
     gl_FragColor = vec4(sqrt(max(light * ao,vec3(0.))),1.);
@@ -85,20 +78,12 @@ function createRenderer(canvas: HTMLCanvasElement) {
     gl.enableVertexAttribArray(index);
     gl.vertexAttribPointer(index, 3, gl.FLOAT, false, 24, offset);
   }
-  const turn = gl.getUniformLocation(program, "turn");
-  const height = gl.getUniformLocation(program, "lift");
   gl.enable(gl.DEPTH_TEST);
+  gl.viewport(0, 0, canvas.width, canvas.height);
+  gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+  gl.drawElements(gl.TRIANGLES, mesh.indices.length, gl.UNSIGNED_SHORT, 0);
   return {
     capture: () => readPoster(canvas, gl),
-    draw(x: number, y: number, lift: number, size: number) {
-      const pose = tilePose(x, y, lift, size);
-      gl.viewport(0, 0, canvas.width, canvas.height);
-      gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
-      gl.uniformMatrix3fv(turn, false, pose.rotation);
-      gl.uniform1f(height, lift);
-      gl.drawElements(gl.TRIANGLES, mesh.indices.length, gl.UNSIGNED_SHORT, 0);
-      return pose;
-    },
     dispose() {
       gl.deleteBuffer(positions);
       gl.deleteBuffer(faces);
@@ -162,105 +147,23 @@ async function readPoster(canvas: HTMLCanvasElement, gl: WebGLRenderingContext) 
   }
 }
 
-// 整个项目空间只使用一个 WebGL 上下文。相同机位下静止的卡片共享一次渲染，
-// 拖动由浏览器合成层负责，悬停时只重绘指针下的一个模型。
-export function mountTileModel(surface: HTMLElement) {
-  const canvas = document.createElement("canvas");
-  canvas.className = "tile-lighting";
-  canvas.setAttribute("aria-hidden", "true");
-  canvas.width = canvas.height = poster ? 256 : 768;
-  const renderer = createRenderer(canvas);
-  if (!renderer) return;
-  let disposed = false;
-  function project(element: HTMLElement, pose: ReturnType<typeof tilePose>) {
-    element.style.setProperty("--cast", pose.cast);
-    element.style.setProperty("--contact", pose.contact);
-  }
-  function display() {
-    if (!poster || disposed) return;
-    surface.style.setProperty("--tile-model", `url("${poster}")`);
-    surface.style.setProperty("--model-size", extent * 100 + "%");
-    project(surface, tilePose(0, 0, 0, 1));
-    surface.dataset.modeled = "";
-  }
-  if (poster) display();
-  else {
-    renderer.draw(0, 0, 0, 1);
-    void renderer.capture().then((url) => {
-      poster = url;
-      display();
-    });
-  }
-  let active: HTMLElement | undefined, face: HTMLElement | undefined;
-  let frame = 0, last = 0, size = 0;
-  let x = 0, y = 0, lift = 0, targetX = 0, targetY = 0, targetLift = 0;
-  function reset() {
-    if (!active) return;
-    cancelAnimationFrame(frame);
-    if (face) face.style.transform = "";
-    active.classList.remove("lit");
-    const slot = active.parentElement;
-    slot?.style.removeProperty("--cast");
-    slot?.style.removeProperty("--contact");
-    canvas.remove();
-    active = face = undefined;
-    frame = last = x = y = lift = targetX = targetY = targetLift = 0;
-  }
-  function render(time: number) {
-    frame = 0;
-    if (!active?.isConnected || !face || !renderer) return reset();
-    const factor = 1 - Math.exp(-Math.min(50, last ? time - last : 16) / 55);
-    last = time;
-    x += (targetX - x) * factor;
-    y += (targetY - y) * factor;
-    lift += (targetLift - lift) * factor;
-    const moving = Math.abs(targetX - x) + Math.abs(targetY - y) + Math.abs(targetLift - lift) * 12 > .005;
-    if (!moving && !targetLift) return reset();
-    const pose = renderer.draw(x, y, lift, size);
-    project(active.parentElement!, pose);
-    active.classList.add("lit");
-    face.style.transform = "matrix3d(" + pose.matrix.join(",") + ")";
-    if (moving) frame = requestAnimationFrame(render);
-    else last = 0;
-  }
-  function point(event: PointerEvent) {
-    if (!surface.hasAttribute("data-modeled") || event.pointerType !== "mouse" || event.buttons) return;
-    const tile = event.currentTarget as HTMLElement;
-    const rect = tile.getBoundingClientRect();
-    if (tile !== active) {
-      reset();
-      active = tile;
-      face = tile.querySelector<HTMLElement>(".tile-face")!;
-      size = tile.offsetWidth;
-      const resolution = Math.min(640, Math.max(256, Math.ceil(rect.width * extent * devicePixelRatio * 1.15)));
-      if (canvas.width !== resolution) canvas.width = canvas.height = resolution;
-      tile.prepend(canvas);
-    }
-    targetX = Math.max(-1, Math.min(1, (event.clientX - rect.left) / rect.width * 2 - 1));
-    targetY = Math.max(-1, Math.min(1, (event.clientY - rect.top) / rect.height * 2 - 1));
-    targetLift = .021 + .007 * (Math.abs(targetX) + Math.abs(targetY));
-    if (!frame) frame = requestAnimationFrame(render);
-  }
-  function leave() {
-    targetLift = targetX = targetY = 0;
-    if (active && !frame) frame = requestAnimationFrame(render);
-  }
-  function lost() {
-    disposed = true;
-    reset();
-    delete surface.dataset.modeled;
-    surface.style.removeProperty("--tile-model");
-    surface.style.removeProperty("--model-size");
-    surface.style.removeProperty("--cast");
-    surface.style.removeProperty("--contact");
-  }
-  canvas.addEventListener("webglcontextlost", lost);
-  return {
-    point, leave, reset,
-    dispose() {
-      canvas.removeEventListener("webglcontextlost", lost);
-      lost();
+// 所有卡片共用一张底图，捕获后即可释放 WebGL 上下文。悬停由 CSS 整体平移。
+export async function mountTileModel(surface: HTMLElement) {
+  if (!poster) {
+    const canvas = document.createElement("canvas");
+    canvas.width = canvas.height = 768;
+    const renderer = createRenderer(canvas);
+    if (!renderer) return;
+    try {
+      poster = await renderer.capture();
+    } finally {
       renderer.dispose();
-    },
-  };
+    }
+  }
+  if (!poster || !surface.isConnected) return;
+  surface.style.setProperty("--tile-model", `url("${poster}")`);
+  surface.style.setProperty("--model-size", extent * 100 + "%");
+  surface.style.setProperty("--cast", tileShadow(0));
+  surface.style.setProperty("--contact", tileShadow(-depth));
+  surface.dataset.modeled = "";
 }

@@ -54,11 +54,6 @@ let samples: { x: number; y: number; time: number }[] = [];
 let start = { x: 0, y: 0 };
 let startTransform = { x: 0, y: 0, k: 1 };
 let opening = true;
-let model: ReturnType<typeof import("./tile-renderer").mountTileModel>;
-function point(event: PointerEvent) {
-  if (!opening && !leaving && !motion.matches && !cameraTween?.isActive() && !animation?.isActive())
-    model?.point(event);
-}
 let leaving = false;
 const motion = matchMedia("(prefers-reduced-motion: reduce)");
 const behavior = zoom<HTMLElement, unknown>()
@@ -113,7 +108,6 @@ const behavior = zoom<HTMLElement, unknown>()
     move(camera.x + drift.x, camera.y + drift.y, camera.k, drift.duration);
   });
 function draw() {
-  model?.reset();
   scale.value = camera.k;
   if (plane.value) gsap.set(plane.value, { x: camera.x, y: camera.y, scale: camera.k });
 }
@@ -168,7 +162,6 @@ function finishOpening() {
   }
 }
 function finishMotion() {
-  model?.reset();
   animation?.progress(1);
   cameraTween?.progress(1);
 }
@@ -230,7 +223,6 @@ function enter() {
 }
 async function leave() {
   leaving = true;
-  model?.reset();
   animation?.kill();
   cameraTween?.kill();
   if (motion.matches || !plane.value) return;
@@ -378,10 +370,9 @@ onMounted(async () => {
   root.value.focus({ preventScroll: true });
   enter();
   const { mountTileModel } = await import("./tile-renderer");
-  if (surface.value && !leaving) model = mountTileModel(el);
+  if (surface.value && !leaving) void mountTileModel(el);
 });
 onBeforeUnmount(() => {
-  model?.dispose();
   observer?.disconnect();
   window.removeEventListener("keydown", keyboard, true);
   motion.removeEventListener("change", finishMotion);
@@ -500,9 +491,6 @@ onBeforeUnmount(() => {
             target="_blank"
             rel="noopener"
             :title="[app.name, app.description].filter(Boolean).join(' · ')"
-            @pointermove="point"
-            @pointerleave="model?.leave()"
-            @pointerdown="model?.reset()"
             @click="visit"
             @dragstart.prevent
             @focus="bringIntoView(index)"

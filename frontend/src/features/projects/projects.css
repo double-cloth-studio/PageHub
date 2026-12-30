@@ -102,24 +102,16 @@
 }
 .project-tile {
   --icon-size: clamp(36px, calc(var(--tile) * 0.235), 60px);
-  display: flex;
-  flex-direction: column;
-  align-items: start;
+  display: block;
+  position: relative;
+  isolation: isolate;
   width: 100%;
   height: 100%;
-  background: var(--raised);
   border-radius: 10px;
-  border: 1px solid var(--edge);
+  border: 1px solid transparent;
   padding: calc(var(--tile) * 0.09);
   user-select: none;
   touch-action: none;
-  transition:
-    transform var(--ease),
-    box-shadow var(--ease),
-    background-color var(--ease),
-    border-color var(--ease);
-}
-.project-tile[style*="background-color"] {
   transition: none;
 }
 .tile-top {
@@ -205,16 +197,9 @@
   margin-bottom: 6px;
 }
 @media (hover: hover) {
-  .project-tile:hover {
-    border-color: var(--control);
-    background-color: var(--hover);
-  }
   .project-tile:hover .visit-arrow {
     color: var(--fg);
   }
-}
-.project-tile:active {
-  transition-duration: var(--quick);
 }
 .universe-bottom {
   position: absolute;
@@ -431,29 +416,27 @@
 .universe-empty [data-icon="alert"] {
   color: var(--error);
 }
-.project-tile {
-  position: relative;
-  isolation: isolate;
-  box-shadow: 0 5px 12px #0005;
-}
+/* 链接固定在原格。底图、图标与文字共用一个只做垂直平移的正面。 */
 .tile-face {
   position: absolute;
   inset: -1px;
   padding: inherit;
   border: 1px solid transparent;
+  border-radius: inherit;
   display: flex;
   flex-direction: column;
   align-items: start;
   pointer-events: none;
+  transition: transform var(--ease), box-shadow var(--ease);
 }
-[data-modeled] .project-tile:not([style*="background-color"]) {
-  background: transparent;
-  border-color: transparent;
-  box-shadow: none;
-  transition: transform var(--quick);
+.project-surface:not([data-modeled]) .project-tile:not([style*="background-color"]) .tile-face {
+  background: var(--raised);
+  border-color: var(--edge);
+  box-shadow: 0 5px 12px #0005;
 }
-[data-modeled] .project-tile:not([style*="background-color"])::before,
-.tile-lighting {
+[data-modeled] .project-tile:not([style*="background-color"]) .tile-face::before {
+  content: "";
+  background: var(--tile-model) center / 100% 100% no-repeat;
   position: absolute;
   width: var(--model-size);
   height: var(--model-size);
@@ -463,11 +446,7 @@
   pointer-events: none;
   z-index: -1;
 }
-[data-modeled] .project-tile:not(.lit, [style*="background-color"])::before {
-  content: "";
-  background: var(--tile-model) center / 100% 100% no-repeat;
-}
-/* 投影统一落在文字、模型和相邻卡片的后方。两个轮廓随模型更新，柔边只由合成层移动。 */
+/* 两层投影留在棋盘上，抬起时减淡接触阴影。 */
 [data-modeled] .project-slot:not(:has([style*="background-color"]))::before,
 [data-modeled] .project-slot:not(:has([style*="background-color"]))::after {
   content: "";
@@ -487,14 +466,18 @@
   opacity: .6;
   transition: opacity var(--ease);
 }
-[data-modeled] .project-slot:has(.lit)::after { opacity: .3; }
-.project-tile.lit { z-index: 1; }
+@media (hover: hover) and (pointer: fine) and (prefers-reduced-motion: no-preference) {
+  .project-surface:not(:active) .project-tile:hover:not([style*="background-color"]) .tile-face {
+    transform: translateY(calc(-4px / var(--scale)));
+  }
+  [data-modeled]:not(:active) .project-slot:has(.project-tile:hover)::after {
+    opacity: .3;
+  }
+}
 .projects-active .snake-world { filter: blur(1.15px); }
 @media (max-width: 680px) {
   .projects-active .snake-world { filter: blur(.7px); }
 }
-.project-tile:active { transform: translate(1px, 2px); }
-.project-tile[style*="background-color"] { box-shadow: none; }
 .project-tile .status {
   color: var(--signal, var(--muted));
 }
