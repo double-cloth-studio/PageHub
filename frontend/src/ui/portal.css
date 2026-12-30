@@ -173,8 +173,12 @@
   align-items: center;
   justify-content: center;
   gap: 5px;
+  background: color-mix(in srgb, var(--raised) 82%, transparent);
   color: var(--muted);
   font-size: 13px;
+}
+.button.keyboard-hint:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--hover) 90%, transparent);
 }
 .keyboard-hint span {
   margin-left: 8px;
