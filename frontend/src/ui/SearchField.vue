@@ -20,6 +20,7 @@ defineExpose({ focus });
       ref="input"
       v-model="query"
       type="search"
+      maxlength="200"
       :placeholder="label"
       :aria-label="label"
       autocomplete="off"

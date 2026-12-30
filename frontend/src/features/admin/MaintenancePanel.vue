@@ -14,6 +14,7 @@ const props = defineProps<{
   app: AppEntry;
   action: MaintenanceAction;
   token: string;
+  preview?: DeploymentPlan;
 }>();
 const emit = defineEmits<{
   close: [];
@@ -27,7 +28,7 @@ const emit = defineEmits<{
     },
   ];
 }>();
-const plan = ref<DeploymentPlan>();
+const plan = ref<DeploymentPlan | undefined>(props.preview);
 const change = computed(() => plan.value?.changes.find((item) => item.id === props.app.id));
 const target = computed(() => {
   if (updating) return change.value?.target_commit || (loading.value ? "正在读取" : "计划未提供");
@@ -36,7 +37,7 @@ const target = computed(() => {
   return props.action === "restore" ? "应用版本不变，替换为指定备份的数据" : "保留当前版本";
 });
 const updating = props.action === "update" || props.action === "update-self";
-const loading = ref(updating);
+const loading = ref(updating && !props.preview);
 const error = ref("");
 const password = ref(isExample ? "example" : "");
 const confirmation = ref("");
@@ -85,7 +86,7 @@ function submit() {
   password.value = "";
 }
 onMounted(() => {
-  if (updating) void loadPlan();
+  if (updating && !props.preview) void loadPlan();
 });
 onBeforeUnmount(() => {
   controller.abort();

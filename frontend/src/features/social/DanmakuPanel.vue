@@ -1,6 +1,11 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { ApiError, isExample, request, sessionExpired } from "../../api/client";
+import SearchField from "../../ui/SearchField.vue";
+import SelectMenu from "../../ui/SelectMenu.vue";
+import SelectionBar from "../admin/SelectionBar.vue";
+import RecordPager from "../admin/RecordPager.vue";
+import { pageSize, timeOptions } from "../admin/record-filters";
 import Modal from "../../ui/Modal.vue";
 import ConfirmDialog from "../../ui/ConfirmDialog.vue";
 import Icon from "../../ui/Icon.vue";
@@ -14,6 +19,34 @@ const deleting = ref("");
 const messages = ref<Message[]>([]);
 const recent = computed(() => props.token ? messages.value : messages.value.slice(0, 5));
 const content = ref("");
+const query = ref("");
+const days = ref("0");
+const order = ref("new");
+const page = ref(1);
+const total = ref(0);
+const loading = ref(false);
+const composing = ref(false);
+const selected = ref(new Set<string>());
+const sortOptions = [
+  { title: "最新优先", value: "new", icon: "arrowDown" },
+  { title: "最早优先", value: "old", icon: "arrowUp" },
+];
+let refreshTimer: ReturnType<typeof setTimeout> | undefined;
+function scheduleRefresh() {
+  if (refreshTimer || deleting.value) return;
+  refreshTimer = setTimeout(() => {
+    refreshTimer = undefined;
+    if (!deleting.value) void load();
+  }, 400);
+}
+watch([query, days, order], () => { page.value = 1; });
+watch([query, days, order, page], (_, previous, cleanup) => {
+  historyRequest?.abort();
+  selected.value.clear();
+  loading.value = true;
+  const timer = setTimeout(load, query.value === previous[0] ? 0 : 260);
+  cleanup(() => clearTimeout(timer));
+});
 const error = ref("");
 const available = ref(false);
 const sending = ref(false);
@@ -52,6 +85,7 @@ function setEnabled(value: boolean) {
   enabled.value = value;
 }
 function discard(id: string) {
+  if (props.token) return scheduleRefresh();
   if (sending.value) deletedWhileSending.add(id);
   pending?.set(id, null);
   messages.value = messages.value.filter((item) => item.id !== id);
@@ -62,6 +96,7 @@ let reconnect: ReturnType<typeof setTimeout>;
 let retry = 0;
 function receive(message: Message) {
   if (signal.aborted || deletedWhileSending.has(message.id)) return;
+  if (props.token) return scheduleRefresh();
   pending?.set(message.id, message);
   const next = insertMessage(messages.value, message);
   if (next === messages.value) return;
@@ -71,28 +106,46 @@ function receive(message: Message) {
 async function load() {
   if (signal.aborted) return;
   historyRequest?.abort();
+  loading.value = true;
   historyRequest = new AbortController();
   const requestSignal = historyRequest.signal;
   const version = settingsVersion;
   const updates = new Map<string, Message | null>();
   pending = updates;
   try {
-    const data = await request<{ messages: Message[]; enabled: boolean }>(
-      "/_pagehub/social/messages",
-      "",
+    const params = new URLSearchParams({
+      page: String(page.value), limit: String(pageSize), q: query.value.trim(),
+      days: days.value, order: order.value,
+    });
+    const data = await request<{ messages: Message[]; enabled: boolean; total?: number }>(
+      props.token ? "/admin/api/social/messages?" + params : "/_pagehub/social/messages",
+      props.token,
       "GET",
       requestSignal,
     );
     if (requestSignal.aborted) return;
-    messages.value = mergeHistory(data.messages, updates);
+    if (props.token) {
+      total.value = data.total ?? data.messages.length;
+      const last = Math.max(1, Math.ceil(total.value / pageSize));
+      if (page.value > last) {
+        page.value = last;
+        return;
+      }
+      messages.value = data.messages;
+      for (const id of selected.value) {
+        if (!data.messages.some((message) => message.id === id)) selected.value.delete(id);
+      }
+    } else messages.value = mergeHistory(data.messages, updates);
     if (version === settingsVersion) enabled.value = data.enabled;
     available.value = true;
     error.value = "";
-  } catch {
+  } catch (cause) {
     if (requestSignal.aborted) return;
+    if (props.token && sessionExpired(cause)) return emit("expired");
     available.value = false;
     error.value = "弹幕服务暂不可用，请稍后重试。";
   } finally {
+    if (!requestSignal.aborted) loading.value = false;
     if (pending === updates) pending = undefined;
   }
 }
@@ -127,34 +180,32 @@ async function send() {
     sending.value = false;
   }
 }
-async function remove(message: Message) {
-  if (
-    deleting.value ||
-    !(await confirmation.value?.ask(
-      "删除这条弹幕？",
-      `“${message.content}” 将从访客的消息列表移除。`,
-      "确认删除",
-    )) ||
-    signal.aborted
-  )
-    return;
-  deleting.value = message.id;
+async function remove(rows: Message[]) {
+  if (!rows.length || deleting.value) return;
+  const single = rows.length === 1;
+  const ok = await confirmation.value?.ask(
+    single ? "删除这条弹幕？" : `删除所选 ${rows.length} 条弹幕？`,
+    single ? `“${rows[0].content}” 将从访客的消息列表移除。` : "删除后访客将无法再看到这些弹幕。",
+    "确认删除",
+  );
+  if (!ok || signal.aborted) return;
   error.value = "";
-  try {
-    await request(
-      `/admin/api/social/messages/${encodeURIComponent(message.id)}/delete`,
-      props.token,
-      "POST",
-      signal,
-    );
-    if (!signal.aborted) discard(message.id);
-  } catch (cause) {
+  let failed = 0;
+  for (const row of rows) {
     if (signal.aborted) return;
-    if (sessionExpired(cause)) return emit("expired");
-    error.value = cause instanceof Error ? cause.message : "删除失败";
-  } finally {
-    deleting.value = "";
+    deleting.value = row.id;
+    try {
+      await request(`/admin/api/social/messages/${encodeURIComponent(row.id)}/delete`, props.token, "POST", signal);
+      selected.value.delete(row.id);
+    } catch (cause) {
+      if (signal.aborted) return;
+      if (sessionExpired(cause)) return emit("expired");
+      if (!(cause instanceof ApiError && cause.status === 404)) failed++;
+    }
   }
+  deleting.value = "";
+  await load();
+  if (failed) error.value = `${failed} 条弹幕删除失败，请核对列表后重试。`;
 }
 async function toggle() {
   if (changing.value) return;
@@ -256,6 +307,7 @@ onBeforeUnmount(() => {
   source = undefined;
   clearTimeout(reconnect);
   clearInterval(clock);
+  clearTimeout(refreshTimer);
 });
 </script>
 <template>
@@ -276,12 +328,15 @@ onBeforeUnmount(() => {
       <button v-if="!token" class="icon-button" aria-label="关闭弹幕" @click="emit('close')">
         <Icon name="close" />
       </button>
-      <button v-else class="button" :disabled="changing || !available" @click="toggle">
+      <button v-if="token" class="text-button" :aria-expanded="composing" @click="composing = !composing">
+        <Icon name="message" :size="16" />{{ composing ? "收起" : "发弹幕" }}
+      </button>
+      <button v-if="token" class="button" :disabled="changing || !available" @click="toggle">
         <Icon :name="enabled ? 'pause' : 'play'" :size="16" />
         {{ changing ? "处理中…" : enabled ? "暂停发布" : "恢复发布" }}
       </button>
     </div>
-    <form @submit.prevent="send">
+    <form v-if="!token || composing" @submit.prevent="send">
       <textarea
         id="danmaku-input"
         v-model="content"
@@ -319,11 +374,29 @@ onBeforeUnmount(() => {
     <p v-if="error" class="message error" role="alert">
       {{ error }}<button v-if="!available" class="text-button" @click="load">重试</button>
     </p>
-    <h3 class="history-heading">
+    <template v-if="token">
+      <div class="toolbar">
+        <SearchField v-model="query" label="搜索弹幕内容或 ID" />
+        <SelectMenu v-model="days" :options="timeOptions" label="弹幕时间" />
+        <SelectMenu v-model="order" :options="sortOptions" label="排序方式" />
+        <button class="icon-button" aria-label="刷新弹幕" :disabled="loading" @click="load">
+          <Icon name="reset" :size="16" />
+        </button>
+      </div>
+      <RecordPager v-model="page" :limit="pageSize" :total="total" :loading="loading" />
+      <SelectionBar v-if="messages.length" v-model="selected" :ids="messages.map(m => m.id)"
+        :disabled="!!deleting || loading || !available">
+        <button class="text-button danger" :disabled="!!deleting || loading || !available"
+          @click="remove(messages.filter(m => selected.has(m.id)))">删除所选</button>
+      </SelectionBar>
+    </template>
+    <h3 v-else class="history-heading">
       最近弹幕 <span class="mono muted">{{ recent.length }}</span>
     </h3>
     <TransitionGroup tag="ol" class="message-history" name="rows">
-      <li v-for="message in recent" :key="message.id">
+      <li v-for="message in recent" :key="message.id" :class="{ selected: selected.has(message.id) }">
+        <input v-if="token" v-model="selected" class="select-row" type="checkbox"
+          :disabled="!!deleting || loading || !available" :value="message.id" :aria-label="'选择 ' + message.content" />
         <div>
           <p>{{ message.content }}</p>
           <time :datetime="message.created_at">{{
@@ -333,15 +406,16 @@ onBeforeUnmount(() => {
         <button
           v-if="token"
           class="text-button danger"
-          :disabled="!!deleting"
-          @click="remove(message)"
+          :disabled="!!deleting || loading || !available"
+          @click="remove([message])"
         >
           <Icon name="trash" :size="16" />{{ deleting === message.id ? "删除中…" : "删除" }}
         </button>
       </li>
     </TransitionGroup>
     <p v-if="!messages.length && available" class="empty-copy">
-      <Icon name="message" :size="24" />还没有人留言。
+      <Icon name="message" :size="24" />{{ query || days !== "0" ? "没有匹配的弹幕" : "还没有人留言。" }}
+      <button v-if="query || days !== '0'" class="text-button" @click="query = ''; days = '0'">清空筛选</button>
     </p>
   </component>
 </template>
@@ -393,8 +467,25 @@ textarea {
   margin-bottom: 4px;
   font-size: 15px;
 }
+.social-management .panel-heading {
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  padding-bottom: 16px;
+  border-bottom: 1px solid var(--line);
+}
+.social-management .panel-heading > div {
+  flex: 1 1 180px;
+}
+.social-management .message-history li {
+  padding: 12px 10px;
+  gap: 16px;
+  border-top: 1px solid var(--line);
+}
+.social-management .message-history li > div {
+  flex: 1;
+}
 .social-management {
-  max-width: 820px;
   background: var(--sheet);
   padding: clamp(14px, 2vw, 24px);
   border: 1px solid var(--line);

@@ -6,6 +6,7 @@ import {
   kindLabels,
   type Action,
   type AppEntry,
+  type DeploymentPlan,
   type Job,
   type MaintenanceAction,
 } from "../../models/app";
@@ -17,10 +18,12 @@ import ConfirmDialog from "../../ui/ConfirmDialog.vue";
 import SelectMenu from "../../ui/SelectMenu.vue";
 import Brand from "../../ui/Brand.vue";
 import SearchField from "../../ui/SearchField.vue";
+import { pageSize } from "./record-filters";
 import AuditList from "./AuditList.vue";
 import DanmakuPanel from "../social/DanmakuPanel.vue";
 import "./admin.css";
 import AppCatalog from "../app-catalog/AppCatalog.vue";
+import PlatformMaintenance from "./PlatformMaintenance.vue";
 import MaintenancePanel from "./MaintenancePanel.vue";
 import ProjectManager from "./ProjectManager.vue";
 
@@ -71,8 +74,14 @@ const editor = ref<InstanceType<typeof ProjectManager>>();
 const visitedEditor = ref(false);
 const auditFailed = ref(false);
 const audit = ref<Job[]>([]);
+const auditTotal = ref(0);
+const auditQuery = ref("page=1&limit=" + pageSize);
+function filterAudit(params: string) {
+  auditQuery.value = params;
+  void refreshAudit();
+}
 const showAudit = computed(() => section.value === "任务与审计");
-const maintenance = ref<{ app: AppEntry; action: MaintenanceAction }>();
+const maintenance = ref<{ app: AppEntry; action: MaintenanceAction; plan?: DeploymentPlan }>();
 const query = ref("");
 const kind = ref("all");
 const filtered = computed(() =>
@@ -145,13 +154,13 @@ function submitMaintenance(approval: unknown) {
   void action(app, operation, approval);
 }
 
-function beginMaintenance(app: AppEntry, operation: MaintenanceAction) {
+function beginMaintenance(app: AppEntry, operation: MaintenanceAction, plan?: DeploymentPlan) {
   notice.value = "";
   error.value = "";
-  maintenance.value = { app, action: operation };
+  maintenance.value = { app, action: operation, plan };
 }
 
-function beginPlatformUpdate() {
+function beginPlatformUpdate(plan: DeploymentPlan) {
   beginMaintenance(
     {
       id: "self",
@@ -164,6 +173,7 @@ function beginPlatformUpdate() {
       managed: true,
     },
     "update-self",
+    plan,
   );
 }
 
@@ -174,8 +184,12 @@ async function logout() {
 watch(section, async (next) => {
   refreshCount.value = 0;
   if (next === "展示配置") visitedEditor.value = true;
-  if (showAudit.value) void refreshAudit();
-  else auditRequest?.abort();
+  if (showAudit.value) {
+    auditQuery.value = "page=1&limit=" + pageSize;
+    audit.value = [];
+    auditTotal.value = 0;
+    void refreshAudit();
+  } else auditRequest?.abort();
   await nextTick();
   if (!content.value || signal.aborted) return;
   workspace.value!.scrollTop = 0;
@@ -205,8 +219,13 @@ async function refreshAudit() {
   auditLoading.value = true;
   auditFailed.value = false;
   try {
-    const jobs = await request<Job[]>("/admin/api/audit", props.token, "GET", auditSignal);
-    if (!auditSignal.aborted) audit.value = jobs;
+    const result = await request<{ jobs: Job[]; total: number }>(
+      "/admin/api/audit?" + auditQuery.value, props.token, "GET", auditSignal,
+    );
+    if (!auditSignal.aborted) {
+      audit.value = result.jobs;
+      auditTotal.value = result.total;
+    }
   } catch (cause) {
     if (auditSignal.aborted) return;
     auditFailed.value = true;
@@ -351,22 +370,16 @@ onBeforeUnmount(() => {
               notice = '展示配置已保存';
             "
           />
-          <AuditList v-if="showAudit" :jobs="audit" :loading="auditLoading" :failed="auditFailed" />
+          <AuditList v-if="showAudit" :jobs="audit" :total="auditTotal" :loading="auditLoading"
+            :failed="auditFailed" @filter="filterAudit" />
           <DanmakuPanel
             v-if="section === '弹幕管理'"
             open
             :token="token"
             @expired="emit('expired')"
           />
-          <section v-if="section === '平台维护'" class="maintenance-intro">
-            <h2><Icon name="upload" :size="22" />更新 PageHub</h2>
-            <p>
-              读取更新计划并核对当前版本与目标版本。更新期间管理服务会重启，已提交的任务可在重新登录后查看。
-            </p>
-            <button class="button" :disabled="busy.self" @click="beginPlatformUpdate">
-              查看更新计划<Icon name="arrow" :size="16" />
-            </button>
-          </section>
+          <PlatformMaintenance v-if="section === '平台维护'" :token="token" :busy="!!busy.self"
+            @expired="emit('expired')" @review="beginPlatformUpdate" @audit="section = '任务与审计'" />
         </div>
       </div>
     </main>
@@ -376,6 +389,7 @@ onBeforeUnmount(() => {
       :key="maintenance.app.id + maintenance.action"
       :app="maintenance.app"
       :action="maintenance.action"
+      :preview="maintenance.plan"
       :token="token"
       @close="maintenance = undefined"
       @expired="emit('expired')"

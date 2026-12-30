@@ -1,27 +1,71 @@
 <script setup lang="ts">
+import { ref, watch } from "vue";
+import RecordPager from "./RecordPager.vue";
+import SelectMenu from "../../ui/SelectMenu.vue";
+import SearchField from "../../ui/SearchField.vue";
+import { pageSize, timeOptions, auditStates as states } from "./record-filters";
 import { actionLabels, type Job } from "../../models/app";
 import Icon from "../../ui/Icon.vue";
-defineProps<{ jobs: Job[]; loading: boolean; failed: boolean }>();
+defineProps<{ jobs: Job[]; total: number; loading: boolean; failed: boolean }>();
+const emit = defineEmits<{ filter: [query: string] }>();
 const labels: Record<string, string> = {
   ...actionLabels,
   "portal.update": "保存展示配置",
   "portal.image": "上传展示图片",
   "social.manage": "管理弹幕",
 };
-const states = { queued: "排队中", running: "执行中", succeeded: "成功", error: "失败" };
+const query = ref("");
+const state = ref("");
+const action = ref("");
+const days = ref("0");
+const page = ref(1);
+const expanded = ref(new Set<string>());
+function options(values: Record<string, string>, all: string) {
+  return [{ value: "", title: all, icon: "filter" }, ...Object.entries(values)
+    .map(([value, title]) => ({ value, title, icon: "tasks" }))];
+}
+const stateOptions = options(states, "全部状态");
+const actions = options(labels, "全部操作");
+watch([query, state, action, days], () => { page.value = 1; });
+watch([query, state, action, days, page], (_, previous, cleanup) => {
+  expanded.value.clear();
+  const params = new URLSearchParams({
+    q: query.value.trim(), state: state.value, action: action.value, days: days.value,
+    page: String(page.value), limit: String(pageSize),
+  });
+  const timer = setTimeout(() => emit("filter", params.toString()), previous[0] === query.value ? 0 : 260);
+  cleanup(() => clearTimeout(timer));
+});
+function toggle(id: string) {
+  if (expanded.value.has(id)) expanded.value.delete(id);
+  else expanded.value.add(id);
+}
+function clear() {
+  query.value = state.value = action.value = "";
+  days.value = "0";
+}
 function formatTime(value?: string) {
   return value ? new Date(value).toLocaleString("zh-CN") : "时间未知";
 }
 </script>
 <template>
   <section class="audit-panel" aria-label="最近任务与审计" :aria-busy="loading">
+    <div class="toolbar">
+      <SearchField v-model="query" label="搜索应用、任务 ID、错误或操作人" />
+      <SelectMenu v-model="state" label="任务状态" :options="stateOptions" />
+      <SelectMenu v-model="action" label="任务操作" :options="actions" />
+      <SelectMenu v-model="days" label="任务时间" :options="timeOptions" />
+    </div>
+    <RecordPager v-model="page" :total="total" :limit="pageSize" :loading="loading" />
     <p v-if="!jobs.length && !failed" class="empty-copy" role="status">
       <Icon :name="loading ? 'clock' : 'tasks'" :size="28" />{{
-        loading ? "正在读取任务…" : "暂无任务记录。"
+        loading ? "正在读取任务…" : "没有匹配的任务记录。"
       }}
+      <button v-if="query || state || action || days !== '0'" class="text-button" @click="clear">清空筛选</button>
     </p>
-    <details v-for="job in jobs" :key="job.id">
-      <summary>
+    <div v-if="jobs.length" class="audit-table">
+    <article v-for="job in jobs" :key="job.id">
+      <button class="audit-summary" :aria-expanded="expanded.has(job.id)" @click="toggle(job.id)">
         <Icon name="down" :size="16" />
         <strong>{{ job.app_id }}</strong>
         <span>{{ labels[job.action] || job.action }}</span>
@@ -42,7 +86,10 @@ function formatTime(value?: string) {
           }}
         </span>
         <time>{{ formatTime(job.created_at) }}</time>
-      </summary>
+      </button>
+      <Transition name="details">
+        <div v-if="expanded.has(job.id)" class="project-details">
+          <div class="details-clip">
       <dl class="facts">
         <dt>任务 ID</dt>
         <dd>
@@ -89,6 +136,10 @@ function formatTime(value?: string) {
           </dd>
         </template>
       </dl>
-    </details>
+          </div>
+        </div>
+      </Transition>
+    </article>
+    </div>
   </section>
 </template>

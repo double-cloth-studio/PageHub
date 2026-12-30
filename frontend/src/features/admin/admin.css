@@ -82,7 +82,8 @@
   gap: 12px;
 }
 .toolbar .select-field {
-  flex: 0 0 184px;
+  flex: 1 1 150px;
+  max-width: 220px;
 }
 .toolbar .search {
   flex: 1 1 240px;
@@ -141,7 +142,7 @@
 }
 .app-table,
 .editor-list,
-.audit-panel:has(details) {
+.audit-table {
   border: 1px solid var(--line);
   border-radius: 10px;
   overflow: clip;
@@ -166,12 +167,12 @@
 }
 .app-list > li:not(:last-child),
 .editor-list > li:not(:last-child),
-.audit-panel details:not(:last-child) {
+.audit-table article:not(:last-child) {
   border-bottom: 1px solid var(--line);
 }
 .app-list > li:hover,
 .editor-list > li:hover,
-.audit-panel summary:hover {
+.audit-summary:hover {
   background: var(--surface);
 }
 .app-info {
@@ -250,26 +251,6 @@
   border: 0;
   border-top: 1px solid var(--line);
 }
-.maintenance-intro {
-  max-width: 640px;
-  border: 1px solid var(--line);
-  border-radius: 10px;
-  background: var(--sheet);
-  padding: clamp(16px, 3vw, 32px);
-}
-.maintenance-intro h2 {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-}
-.maintenance-intro h2 svg {
-  color: var(--success);
-}
-.maintenance-intro p {
-  font-size: 15px;
-  color: var(--muted);
-  margin: 16px 0 24px;
-}
 .maintenance-panel {
   width: min(560px, 100% - 32px);
 }
@@ -307,7 +288,7 @@
 .audit-panel time {
   color: var(--muted);
 }
-.audit-panel summary {
+.audit-summary {
   display: grid;
   grid-template-columns: 16px minmax(0, 2fr) minmax(0, 1.25fr) 112px 168px;
   gap: 16px;
@@ -315,14 +296,24 @@
   padding: 16px;
   overflow-wrap: anywhere;
 }
-.audit-panel summary::-webkit-details-marker {
-  display: none;
+.audit-summary {
+  width: 100%;
+  text-align: left;
+  outline-offset: -3px;
+  transition: background var(--ease);
 }
-.audit-panel details[open] summary > svg {
+.audit-summary > svg {
+  transition: transform var(--panel);
+}
+.audit-summary[aria-expanded="true"] {
+  background: var(--raised);
+}
+.audit-summary[aria-expanded="true"] > svg {
   transform: rotate(180deg);
 }
 .audit-panel .facts {
   padding: 16px 32px;
+  overflow-wrap: anywhere;
   border: 0;
   background: var(--surface);
 }
@@ -642,7 +633,8 @@
     padding-inline: 10px;
   }
   .toolbar .select-field {
-    flex-basis: 152px;
+    max-width: none;
+    flex-basis: 148px;
   }
   .app-columns {
     display: none;
@@ -702,15 +694,15 @@
   .editor-footer .message button {
     text-decoration: underline;
   }
-  .audit-panel summary {
+  .audit-summary {
     grid-template-columns: 16px 1fr auto;
     gap: 8px;
   }
-  .audit-panel summary span:not(.status) {
+  .audit-summary span:not(.status) {
     grid-column: 2;
     grid-row: 2;
   }
-  .audit-panel summary time {
+  .audit-summary time {
     grid-column: 2/-1;
     font-size: 12px;
   }
@@ -740,7 +732,6 @@
 .admin-dashboard,
 .admin-heading h1,
 .app-maintenance,
-.audit-panel details[open] .facts,
 .maintenance-panel form {
   animation: reveal var(--panel);
 }
