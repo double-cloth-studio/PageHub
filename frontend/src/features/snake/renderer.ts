@@ -175,6 +175,7 @@ export function createSnakeRenderer(
     return shades.get(shade)!;
   }
   function drawGrid() {
+    host.classList.remove("frozen");
     shades.clear();
     background.clearRect(0, 0, boardWidth, boardHeight);
     for (let y = 0; y < engine.rows; y++) {
@@ -320,6 +321,22 @@ export function createSnakeRenderer(
     }
     draw();
   }
+
+  // 项目画布下的棋盘已经暂停。把前景合到背景上只虚化一次，保留原前景以便返回首页。
+  function freezeGrid() {
+    if (!("filter" in background) || !liftedCells.size) return;
+    const blur = parseFloat(palette.getPropertyValue("--board-blur"));
+    if (!blur) return;
+    background.save();
+    background.resetTransform();
+    background.drawImage(context.canvas, 0, 0);
+    background.filter = `blur(${blur * density}px)`;
+    background.globalCompositeOperation = "copy";
+    background.drawImage(background.canvas, 0, 0);
+    background.restore();
+    host.classList.add("frozen");
+  }
+
   function sources(count: number, bounds: DOMRectReadOnly) {
     if (!count) {
       restoreSources();
@@ -347,6 +364,7 @@ export function createSnakeRenderer(
       };
     });
     drawGrid();
+    freezeGrid();
     return selected;
   }
 
