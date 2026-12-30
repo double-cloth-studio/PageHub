@@ -19,6 +19,8 @@
 | `lifecycle`、`gateway`、`docker` | 生命周期、恢复和备份通过适配器或 Docker CLI 执行。网关校验候选配置，提交路由和公开快照。 |
 | `social` | 独立 SQLite WAL 服务，写入提交后广播。公开和管理接口使用不同的 Socket。 |
 
+门户的 [SnakeWorld.vue](../frontend/src/features/snake/SnakeWorld.vue) 处理输入、视口与计时。[engine.ts](../frontend/src/features/snake/engine.ts) 负责游戏规则和自动寻路，棋盘尺寸变化时重建搜索缓冲区。[renderer.ts](../frontend/src/features/snake/renderer.ts) 分层绘制棋盘与前景，进食动效和移步只清理上一帧画过的区域。
+
 ## 三条主路径
 
 1. **公开访问。** 共享网关通过 `pagehub-ingress` 连接 Portal 和应用 Web 服务，静态站点直接读取只读挂载。Manager 接受公开清单与状态请求，向 Runner 查询实际状态。公开清单请求失败时，门户读取网关静态清单，显示状态未知并暂停逐项探测。管理清单只从已鉴权的 Manager 获取。弹幕使用独立连接。

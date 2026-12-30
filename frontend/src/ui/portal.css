@@ -12,13 +12,16 @@
   inset: 0;
   z-index: -2;
   background: var(--page);
-  --grid-wash: #43615b;
-  --tail: #2b3842;
-  --nose: #afc6bd;
-  --body: #59746a;
+  --grid: #1b242a;
+  --tail: #658e80;
+  --nose: #cef5df;
+  --body: #759e90;
   --manual-head: #ecffef;
+  transition: transform var(--panel);
 }
 .snake-world canvas {
+  position: absolute;
+  inset: 0;
   display: block;
   width: 100%;
   height: 100%;
@@ -70,6 +73,11 @@
   inset: var(--header) 0 var(--foot);
   display: flex;
   overflow: auto;
+  transition: opacity var(--ease);
+}
+.game-active .home-stage {
+  opacity: 0;
+  pointer-events: none;
 }
 .home-hero {
   margin: auto;
@@ -319,7 +327,7 @@
   color: var(--muted);
 }
 .game-active .snake-world {
-  inset: 72px 12px 48px;
+  transform: translateY(12px) scale(var(--game-scale));
   outline: 1px solid var(--control);
 }
 .game-interface {
@@ -565,8 +573,7 @@
 .game-hud,
 .game-result,
 .login-stage .auth-panel {
-  background: color-mix(in srgb, var(--surface) 92%, transparent);
-  backdrop-filter: blur(14px);
+  background: color-mix(in srgb, var(--surface) 96%, transparent);
   box-shadow: var(--shadow);
 }
 .bottom-dock > :hover > svg:first-child {

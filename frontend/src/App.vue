@@ -283,6 +283,13 @@ function navigateHome(event: MouseEvent) {
 }
 async function home(fromHistory = false) {
   if (mode.value === "TRANSITION_FROM_PROJECTS" || mode.value === "TRANSITION_TO_HOME") return;
+  if (isGame.value) {
+    mode.value = "HOME_AUTO";
+    world.value?.automatic();
+    await nextTick();
+    hero.value?.querySelector<HTMLElement>(".launch-button")?.focus({ preventScroll: true });
+    return;
+  }
   if (inProjects.value && !fromHistory && history.state?.pagehub === "projects") {
     if (returning) return;
     returning = true;
@@ -302,7 +309,6 @@ async function home(fromHistory = false) {
   if (disposed) return;
   world.value?.restoreSources();
   panel.value = "";
-  world.value?.automatic();
   transition = gsap.timeline({
     onComplete: () => {
       mode.value = "HOME_AUTO";
@@ -310,19 +316,6 @@ async function home(fromHistory = false) {
       if (history.state?.pagehub === "projects") openProjects(true);
     },
   });
-  transition.to(
-    hero.value?.querySelectorAll(".hero-group") ?? [],
-    {
-      x: 0,
-      y: 0,
-      opacity: 1,
-      duration: reducedMotion.matches ? 0 : 0.55,
-      ease: "power3.inOut",
-      stagger: reducedMotion.matches ? 0 : 0.035,
-      overwrite: true,
-    },
-    0,
-  );
   transition.to(
     hero.value!,
     { opacity: 1, scale: 1, duration: reducedMotion.matches ? 0 : 0.4 },
@@ -409,14 +402,6 @@ function keyboard(event: KeyboardEvent) {
     if (mode.value === "HOME_AUTO") {
       mode.value = "GAME_RUNNING";
       world.value?.start(direction);
-      const groups = hero.value!.querySelectorAll<HTMLElement>(".hero-group");
-      gsap.to(groups, {
-        x: (i) => [-0.22, 0.2, 0][i]! * innerWidth,
-        y: (i) => [-0.16, -0.12, 0.18][i]! * innerHeight,
-        opacity: 0,
-        duration: reducedMotion.matches ? 0 : 0.46,
-        ease: "power3.out",
-      });
     } else if (mode.value === "GAME_RUNNING") world.value?.turn(direction);
     return;
   }
@@ -513,7 +498,6 @@ onBeforeUnmount(() => {
   document.removeEventListener("visibilitychange", visibility);
   transition?.kill();
   if (hero.value) gsap.killTweensOf(hero.value);
-  if (hero.value) gsap.killTweensOf(hero.value.querySelectorAll(".hero-group"));
   clearFlights();
   disposed = true;
   lifetime.abort();
