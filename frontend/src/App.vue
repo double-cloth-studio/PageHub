@@ -218,6 +218,7 @@ async function logout(message = "") {
   loading.value = false;
   mode.value = isExample ? "HOME_AUTO" : "ADMIN_AUTH_ENTRY";
   if (isExample) {
+    history.replaceState(null, "", location.pathname);
     void loadPresentation();
     void refresh(true);
   }
@@ -258,7 +259,7 @@ function avatarClick() {
     clicks = [];
     transition?.kill();
     panel.value = "";
-    if (isExample) void login();
+    if (isExample) window.open("?manage=1", "_blank", "noopener,noreferrer");
     else mode.value = "ADMIN_AUTH_ENTRY";
   }
 }
@@ -278,12 +279,6 @@ function openProjects(fromHistory = false) {
     duration: reducedMotion.matches ? 0 : 0.22,
     ease: "power2.in",
   });
-}
-function navigateHome(event: MouseEvent) {
-  if (adminMode.value || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
-  event.preventDefault();
-  if (mode.value === "HOME_AUTO") panel.value = "";
-  else void home();
 }
 async function home(fromHistory = false) {
   if (mode.value === "TRANSITION_FROM_PROJECTS" || mode.value === "TRANSITION_TO_HOME") return;
@@ -489,7 +484,9 @@ onMounted(() => {
   document.addEventListener("visibilitychange", visibility);
   if (adminMode.value) mode.value = "ADMIN_AUTH_ENTRY";
   if (location.hash === "#projects") history.replaceState(null, "", location.pathname);
-  if (!adminMode.value) {
+  if (isExample && new URLSearchParams(location.search).get("manage") === "1") {
+    void login();
+  } else if (!adminMode.value) {
     void loadPresentation();
     void refresh();
   }
@@ -528,12 +525,12 @@ onBeforeUnmount(() => {
       />
       <div ref="flights" class="danmaku-layer" aria-hidden="true"></div>
       <header v-if="!isGame && !inProjects" class="site-header">
-        <a :href="homeUrl" target="_blank" rel="noopener noreferrer" aria-label="PageHub 首页" @click="navigateHome"><Brand /></a>
+        <a :href="homeUrl" target="_blank" rel="noopener noreferrer" aria-label="PageHub 首页"><Brand /></a>
         <div v-if="isExample" class="example-controls">
           <span class="muted">演示数据 · 刷新还原</span>
-          <button class="button" :disabled="loginBusy" @click="login">
+          <a class="button" href="?manage=1" target="_blank" rel="noopener noreferrer">
             <Icon name="settings" :size="16" />管理演示
-          </button>
+          </a>
         </div>
         <button
           class="icon-button motion-toggle"

@@ -20,7 +20,7 @@ PageHub 用同一组方格连接身份、游戏与项目。品牌标志的红格
 
 项目空间使用 d3-zoom 平移和缩放，鼠标松开按近期拖动速度减速滑行，再次操作立刻接管。方块卡片保留侧面和底部厚度，按可用尺寸展示整行描述。首屏按工具栏和 Dock 之间的实际空间计算，在可读尺寸内优先完整行，最后几行均摊项目并居中。拖动后，页眉和页脚的空白区域可以显示和点击卡片，工具控件仍可操作。卡片悬停时只调整颜色与边框，保持位置和图标大小不变。
 
-首屏项目随机选取未被蛇和食物占用的格子，通过 GSAP 从同色、同位置和同尺寸开始放大。抽出的格子在项目展开期间留空，归位完成后恢复，窗口变化时同步重新定位。其余项目按确定的环形坐标分布在外围。拖动边界保证至少一张卡片仍有部分可见。缩小后逐步隐藏描述，列表保留完整描述与路径。卡片、列表和服务面板的链接均在新标签页打开。
+首屏项目随机选取未被蛇和食物占用的格子，通过 GSAP 从同色、同位置和同尺寸开始放大。抽出的格子在项目展开期间留空，归位完成后恢复，窗口变化时同步重新定位。其余项目按确定的环形坐标分布在外围。拖动边界保证至少一张卡片仍有部分可见。缩小后简介从两行切换为单行省略，小于 144 像素时只显示名称和状态，列表保留完整描述与路径。卡片、列表和服务面板的链接均在新标签页打开。
 
 | 操作 | 结果 |
 | --- | --- |
@@ -38,9 +38,9 @@ Dock 在刷新、静态清单或读取失败时单独说明数据状态。已确
 
 ## 本地预览
 
-使用 `npm run example` 或[访问在线示例](https://double-cloth-studio.github.io/PageHub/)可体验十个项目。所有示例项目默认按类别显示像素图标，Travel Diary 和 Whalgebra 分别复用笔记与工具图标。首页右上角的「管理演示」直接进入模拟管理端，点击「返回门户」或管理端标志即可在当前标签页查看修改。维护操作仍需核对应用 ID，无需输入密码。上传的头像和项目图标只留在当前标签页，刷新恢复初始数据。
+使用 `npm run example` 或[访问在线示例](https://double-cloth-studio.github.io/PageHub/)可体验十个项目。所有示例项目默认按类别显示像素图标，Travel Diary 和 Whalgebra 分别复用笔记与工具图标。首页右上角的「管理演示」在新标签页进入模拟管理端。点击「返回门户」在演示标签页内预览修改，点击站点标志打开新的门户标签页。维护操作仍需核对应用 ID，无需输入密码。上传的头像和项目图标只留在当前标签页，刷新恢复初始数据。
 
-按[开发指南](DEVELOPMENT.md)运行 `dev:ui` 使用八个演示项目，或用 `dev` 连接测试服务器。默认资料采用 Double Cloth、Explore. Build. Create. 与原始本地头像。英文姓名使用 [Fraunces](https://github.com/google/fonts/tree/main/ofl/fraunces) 的拉丁字形，其他英文保留 Barlow。中文界面使用 [Noto Sans SC](https://github.com/google/fonts/tree/main/ofl/notosanssc) 的界面文案子集，新增文案或自定义内容缺字时由系统中文字体补足。字体和对应 OFL 许可证都位于 `frontend/public/assets/fonts/`，页面运行时无需访问外部字体或图片服务。
+按[开发指南](DEVELOPMENT.md)运行 `dev:ui` 使用八个演示项目，或用 `dev` 连接测试服务器。默认资料采用 Double Cloth、Explore. Build. Create 与原始本地头像。英文姓名使用 [Fraunces](https://github.com/google/fonts/tree/main/ofl/fraunces) 的拉丁字形，其他英文保留 Barlow。中文界面使用 [Noto Sans SC](https://github.com/google/fonts/tree/main/ofl/notosanssc) 的界面文案子集，新增文案或自定义内容缺字时由系统中文字体补足。字体和对应 OFL 许可证都位于 `frontend/public/assets/fonts/`，页面运行时无需访问外部字体或图片服务。
 
 ## 管理与展示配置
 

@@ -387,7 +387,8 @@ onBeforeUnmount(() => {
         class="project-brand"
         :href="homeUrl"
         aria-label="PageHub 首页"
-        @click.prevent="emit('close')"
+        target="_blank"
+        rel="noopener noreferrer"
         ><Brand
       /></a>
       <h1>
@@ -428,7 +429,7 @@ onBeforeUnmount(() => {
         'as-list': list,
         compact: layout.size < 190,
         tight: Math.min(layout.size, layout.size * scale) < 228,
-        minimal: Math.min(layout.size, layout.size * scale) < 136,
+        minimal: Math.min(layout.size, layout.size * scale) < 144,
       }"
       :style="{ '--tile': layout.size + 'px', '--scale': scale }"
       aria-label="项目搜索结果"

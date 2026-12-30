@@ -192,8 +192,17 @@
 .tight .tile-top {
   margin-bottom: 8px;
 }
-.tight .tile-description {
-  -webkit-line-clamp: 1;
+.tight:not(.minimal) .tile-description,
+.project-tile h2 {
+  display: block;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.tight:not(.minimal) .tile-description {
+  margin-top: 3px;
+}
+.compact .tile-top {
+  margin-bottom: 6px;
 }
 @media (hover: hover) {
   .project-tile:hover {

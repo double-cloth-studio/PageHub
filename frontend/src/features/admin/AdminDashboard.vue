@@ -299,17 +299,7 @@ onBeforeUnmount(() => {
   <div class="admin-dashboard">
     <nav aria-label="管理导航">
       <a
-        v-if="isExample"
-        href="./"
-        class="admin-brand"
-        aria-label="返回门户"
-        @click.prevent="logout"
-      >
-        <Brand />
-      </a>
-      <a
-        v-else
-        href="/"
+        :href="isExample ? './' : '/'"
         class="admin-brand"
         target="_blank"
         rel="noopener"
