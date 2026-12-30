@@ -8,17 +8,44 @@ type Card = Point & {
   stiffness: number;
   damping: number;
   bend: number;
+  stretch: number;
+  shear: number;
+  stretchSpeed: number;
+  shearSpeed: number;
 };
-const restitution = 0.35;
+const restitution = 0.24;
 const maxDelay = 0.14;
+const maxStrain = 0.055;
 
-// 正方形只沿穿入较浅的轴传递冲量，保留切向速度。分离中的卡片只修正位置。
-function contact(a: Card, b: Card, span: number) {
+// 两个弹簧分别控制轴向和斜向形变。沿速度方向拉长、横向收窄，保持面积近似不变。
+function deform(card: Card, size: number, dt: number) {
+  const { vx, vy } = card;
+  const pull = 0.036 / (vx * vx + vy * vy + (size * 2.5) ** 2);
+  const stretch = pull * (vx * vx - vy * vy);
+  const shear = pull * 2 * vx * vy;
+  const frequency = 42;
+  card.stretchSpeed += ((stretch - card.stretch) * frequency - card.stretchSpeed) * frequency * dt;
+  card.shearSpeed += ((shear - card.shear) * frequency - card.shearSpeed) * frequency * dt;
+  card.stretch += card.stretchSpeed * dt;
+  card.shear += card.shearSpeed * dt;
+  const strain = Math.abs(card.stretch) + Math.abs(card.shear);
+  if (strain > maxStrain) {
+    card.stretch *= maxStrain / strain;
+    card.shear *= maxStrain / strain;
+  }
+}
+
+// 按变形后的外接矩形求接触面，只沿穿入较浅的轴传递冲量。
+function contact(a: Card, b: Card, size: number, span: number) {
   const dx = b.origin.x + b.x - a.origin.x - a.x;
   const dy = b.origin.y + b.y - a.origin.y - a.y;
-  const overlap = span - Math.max(Math.abs(dx), Math.abs(dy));
+  const extent = span + (Math.abs(a.shear) + Math.abs(b.shear)) * size / 2;
+  const stretch = (a.stretch + b.stretch) * size / 2;
+  const overlapX = extent + stretch - Math.abs(dx);
+  const overlapY = extent - stretch - Math.abs(dy);
+  const overlap = Math.min(overlapX, overlapY);
   if (overlap <= 0.01) return false;
-  const axis = Math.abs(dx) > Math.abs(dy) ? "x" : "y";
+  const axis = overlapX < overlapY ? "x" : "y";
   const velocity = axis === "x" ? "vx" : "vy";
   const sign = (axis === "x" ? dx : dy) < 0 ? -1 : 1;
   // 离抓取点最近的卡片受指针牵引，碰撞时偏移更小。
@@ -30,6 +57,10 @@ function contact(a: Card, b: Card, span: number) {
     const impulse = speed * (1 + restitution);
     a[velocity] -= impulse * share;
     b[velocity] += impulse * (1 - share);
+    // 撞击使双方沿接触面的法线压缩，再由形变弹簧回弹。限制连环碰撞的累积冲量。
+    const kick = (axis === "x" ? -1 : 1) * Math.abs(impulse) * 2.8 / size;
+    a.stretchSpeed = Math.max(-5, Math.min(5, a.stretchSpeed + kick));
+    b.stretchSpeed = Math.max(-5, Math.min(5, b.stretchSpeed + kick));
   }
   return true;
 }
@@ -38,11 +69,13 @@ function contact(a: Card, b: Card, span: number) {
 export function createDragMotion(points: Point[], size: number, x: number, y: number) {
   const cards: Card[] = points.map((origin) => ({
     origin, x, y, vx: 0, vy: 0, delay: 0, mass: 1, stiffness: 0, damping: 0, bend: 0,
+    stretch: 0, shear: 0, stretchSpeed: 0, shearSpeed: 0,
   }));
   const path = [{ time: 0, x, y }];
   const center = { x, y };
   const limit = size * 0.44;
   const span = size + Math.min(8, size * 0.04);
+  const reach = span + size * maxStrain + 2 * limit;
   // 行列间距不完全一致。只为偏移范围内可能相碰的邻居建立一次配对。
   const pairs: [Card, Card][] = [];
   const sorted = [...cards].sort((a, b) => a.origin.x - b.origin.x);
@@ -50,8 +83,8 @@ export function createDragMotion(points: Point[], size: number, x: number, y: nu
     const a = sorted[i]!;
     for (let j = i + 1; j < sorted.length; j++) {
       const b = sorted[j]!;
-      if (b.origin.x - a.origin.x > span + 2 * limit) break;
-      if (Math.abs(b.origin.y - a.origin.y) <= span + 2 * limit) pairs.push([a, b]);
+      if (b.origin.x - a.origin.x > reach) break;
+      if (Math.abs(b.origin.y - a.origin.y) <= reach) pairs.push([a, b]);
     }
   }
 
@@ -105,18 +138,21 @@ export function createDragMotion(points: Point[], size: number, x: number, y: nu
         card.vy += ((ty - card.y) * card.stiffness - (vy - vx * bend) * card.damping) * dt;
         card.x = Math.max(center.x - limit, Math.min(center.x + limit, card.x + card.vx * dt));
         card.y = Math.max(center.y - limit, Math.min(center.y + limit, card.y + card.vy * dt));
+        deform(card, size, dt);
       }
       // 一次碰撞可能继续推到下一张卡片，没有接触时立即结束。
       for (let pass = 0; pass < 8; pass++) {
         let hit = false;
-        for (const [a, b] of pairs) if (contact(a, b, span)) hit = true;
+        for (const [a, b] of pairs) if (contact(a, b, size, span)) hit = true;
         if (!hit) break;
       }
     }
     while (path.length > 2 && path[1]!.time <= end - maxDelay) path.shift();
     return path.some((p) => p.x !== x || p.y !== y) || cards.some((card) =>
       Math.abs(card.x - x) + Math.abs(card.y - y) > 0.04 ||
-      Math.abs(card.vx) + Math.abs(card.vy) > 0.5,
+      Math.abs(card.vx) + Math.abs(card.vy) > 0.5 ||
+      Math.abs(card.stretch) + Math.abs(card.shear) > 0.0002 ||
+      Math.abs(card.stretchSpeed) + Math.abs(card.shearSpeed) > 0.005,
     );
   }
   return { cards, grab, step };

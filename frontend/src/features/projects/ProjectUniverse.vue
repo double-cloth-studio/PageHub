@@ -63,11 +63,18 @@ let frame = 0;
 let lastFrame = 0;
 let grip: { x: number; y: number } | undefined;
 
+function clearPullStyles() {
+  surface.value?.classList.remove("panning");
+  for (const { style } of slots) {
+    style.removeProperty("translate");
+    style.removeProperty("--shape");
+  }
+}
+
 function stopPull() {
   cancelAnimationFrame(frame);
   frame = lastFrame = 0;
-  surface.value?.classList.remove("panning");
-  for (const slot of slots) slot.style.removeProperty("translate");
+  clearPullStyles();
   slots = [];
   pull = grip = undefined;
 }
@@ -77,17 +84,21 @@ function animatePull(time: number) {
   if (!pull) return;
   const x = camera.x / camera.k, y = camera.y / camera.k;
   const moving = pull.step(lastFrame ? (time - lastFrame) / 1000 : 1 / 60, x, y);
-  lastFrame = time;
   draw();
-  // 镜头负责整体平移和缩放，单卡只写相对偏移，不干扰展开和搜索重排。
-  pull.cards.forEach((card, i) => {
-    slots[i]!.style.translate = moving ? `${card.x - x}px ${card.y - y}px` : "";
-  });
-  if (moving) frame = requestAnimationFrame(animatePull);
-  else {
-    surface.value?.classList.remove("panning");
+  if (!moving) {
+    clearPullStyles();
     lastFrame = 0;
+    return;
   }
+  lastFrame = time;
+  // 镜头负责整体平移和缩放，单卡围绕中心形变，图文和阴影同步移动。
+  pull.cards.forEach((card, i) => {
+    const { style } = slots[i]!;
+    const { stretch, shear } = card;
+    style.translate = `${card.x - x}px ${card.y - y}px`;
+    style.setProperty("--shape", `matrix(${1 + stretch},${shear},${shear},${1 - stretch},0,0)`);
+  });
+  frame = requestAnimationFrame(animatePull);
 }
 
 const behavior = zoom<HTMLElement, unknown>()

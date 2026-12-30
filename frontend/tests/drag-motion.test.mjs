@@ -7,6 +7,18 @@ const { projectLayout } = await loadModule("../src/features/projects/project-lay
 const row = [0, 1, 2, 3].map((i) => ({ x: -270 * i, y: 0 }));
 const straight = () => 0.5;
 
+// 用变换后的四角检查画面间距，压缩时卡片中心可以比原先更近。
+function bounds({ x, y, origin, stretch, shear }, size) {
+  const xs = [], ys = [];
+  for (const u of [-size / 2, size / 2]) {
+    for (const v of [-size / 2, size / 2]) {
+      xs.push(origin.x + x + (1 + stretch) * u + shear * v);
+      ys.push(origin.y + y + shear * u + (1 - stretch) * v);
+    }
+  }
+  return { left: Math.min(...xs), right: Math.max(...xs), top: Math.min(...ys), bottom: Math.max(...ys) };
+}
+
 test("拖动从抓取点向外传递，重新抓取时保留位置和惯性", () => {
   const motion = createDragMotion(row, 250, 30, -20);
   motion.grab(row[0], straight);
@@ -18,7 +30,7 @@ test("拖动从抓取点向外传递，重新抓取时保留位置和惯性", ()
   motion.step(1 / 30, 80, -20);
   assert.ok(near.x > next.x && next.x > far.x);
   assert.equal(far.x, 30);
-  const positions = () => motion.cards.map(({ x, y, vx, vy }) => [x, y, vx, vy]);
+  const positions = () => motion.cards.map(({ x, y, vx, vy, stretch, shear }) => [x, y, vx, vy, stretch, shear]);
   const before = positions();
   motion.grab(row[3], straight);
   assert.deepEqual(positions(), before);
@@ -60,7 +72,27 @@ test("同距离卡片的轨迹各有弧度，侧偏只在抓取时抽取，静�
   for (const card of motion.cards) assert.ok(Math.hypot(card.x - 192, card.y) < 0.05);
 });
 
-test("高速急停时后排追上并传递冲量，低速拖动保持间距", () => {
+test("单卡沿水平、竖直和对角线拉伸，停下后恢复方形", () => {
+  for (const [dx, dy] of [[1, 0], [0, 1], [1, 1], [-1, 1]]) {
+    const motion = createDragMotion([row[0]], 250, 0, 0);
+    motion.grab(row[0], straight);
+    const [card] = motion.cards;
+    for (let i = 1; i <= 15; i++) motion.step(1 / 60, dx * i * 12, dy * i * 12);
+    if (dx && dy) {
+      assert.ok(card.shear * dx * dy > 0.015);
+      assert.equal(card.stretch, 0);
+    } else {
+      assert.ok(card.stretch * (dx - dy) > 0.015);
+      assert.equal(card.shear, 0);
+    }
+    for (let i = 0; i < 75; i++) {
+      if (!motion.step(1 / 60, dx * 180, dy * 180)) break;
+    }
+    assert.ok(Math.abs(card.stretch) + Math.abs(card.shear) < 0.0002);
+  }
+});
+
+test("高速急停时前后两张卡片受撞压缩再回弹，低速拖动保持间距", () => {
   for (const hz of [30, 60, 120]) {
     for (const speed of [180, 1440]) {
       const motion = createDragMotion(row, 250, 0, 0);
@@ -69,15 +101,19 @@ test("高速急停时后排追上并传递冲量，低速拖动保持间距", ()
       for (let frame = 1; frame <= hz / 3; frame++) motion.step(1 / hz, speed * frame / hz, 0);
       const [front, behind] = motion.cards;
       let gap = Infinity, recoil = 0, active = true;
+      let compression = 0;
       for (let frame = 0; active && frame < hz * 2; frame++) {
         active = motion.step(1 / hz, end, 0);
-        gap = Math.min(gap, 20 + front.x - behind.x);
+        gap = Math.min(gap, bounds(front, 250).left - bounds(behind, 250).right);
+        compression = Math.max(compression, Math.min(-front.stretch, -behind.stretch));
         recoil = Math.max(recoil, front.x - end);
       }
       assert.ok(gap > 7);
       assert.ok(speed > 1000 ? gap < 10 && recoil > 0.3 : gap > 15 && recoil < 0.3);
+      assert.ok(speed > 1000 ? compression > 0.025 : compression < 0.005);
       assert.equal(active, false);
-      assert.ok(motion.cards.every((card) => Math.abs(card.x - end) < 0.05 && card.y === 0));
+      assert.ok(motion.cards.every((card) =>
+        Math.abs(card.x - end) < 0.05 && card.y === 0 && Math.abs(card.stretch) < 0.0002));
     }
   }
 });
@@ -89,11 +125,11 @@ test("错列与外围卡片连续反向斜拖不重叠，掉帧后仍能停止",
     motion.grab(points[0], () => 0.95);
     for (let i = 0; i < 90; i++) {
       motion.step([1 / 120, 1 / 30, 1 / 60, 0.2][i % 4], Math.sin(i * 0.75) * 390, Math.sin(i * 0.5) * 250);
-      for (const [index, a] of motion.cards.entries()) {
-        for (const b of motion.cards.slice(index + 1)) {
-          const dx = a.x + a.origin.x - b.x - b.origin.x;
-          const dy = a.y + a.origin.y - b.y - b.origin.y;
-          assert.ok(Math.max(Math.abs(dx), Math.abs(dy)) >= size);
+      const boxes = motion.cards.map((card) => bounds(card, size));
+      for (const [index, a] of boxes.entries()) {
+        assert.ok(Math.max(a.right - a.left, a.bottom - a.top) <= size * 1.055 + 1e-6);
+        for (const b of boxes.slice(index + 1)) {
+          assert.ok(a.right <= b.left || b.right <= a.left || a.bottom <= b.top || b.bottom <= a.top);
         }
       }
     }

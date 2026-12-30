@@ -100,6 +100,10 @@
   width: var(--tile);
   height: var(--tile);
 }
+.panning .project-slot {
+  transform-origin: center;
+  transform: var(--shape);
+}
 .project-tile {
   --icon-size: clamp(36px, calc(var(--tile) * 0.235), 60px);
   display: block;
