@@ -67,13 +67,14 @@ export function impactHead(tile: Tile, age: number, horizontal: boolean, sign: n
   };
 }
 
-// 回弹时正面露出叉眼和下弯的嘴角，撞向四条边时表情都保持朝上。
+// 回弹后只保留居中的两只叉眼，撞向四条边时都保持正面朝向。
 export function drawCrashFace(ctx: CanvasRenderingContext2D, tile: Tile, color: Color) {
   const { x, y, width, height } = tile;
   const side = Math.min(width, height);
   const unit = Math.min(side / 9, Math.max(1, Math.round(side / 10)));
   const cx = side < 9 ? x + width / 2 : Math.round(x + width / 2);
-  const cy = side < 9 ? y + height / 2 : Math.round(y + height / 2);
+  const top = y + (height - 3 * unit) / 2;
+  const eyeY = side < 9 ? top : Math.round(top);
   const alpha = ctx.globalAlpha;
   ctx.fillStyle = color("manual-head");
   ctx.globalAlpha = alpha * 0.4;
@@ -84,13 +85,10 @@ export function drawCrashFace(ctx: CanvasRenderingContext2D, tile: Tile, color: 
   ctx.fillStyle = color("page");
   for (const left of [cx - 4 * unit, cx + unit]) {
     for (let i = 0; i < 3; i++) {
-      ctx.fillRect(left + i * unit, cy + (i - 3) * unit, unit, unit);
-      if (i !== 1) ctx.fillRect(left + i * unit, cy - (i + 1) * unit, unit, unit);
+      ctx.fillRect(left + i * unit, eyeY + i * unit, unit, unit);
+      if (i !== 1) ctx.fillRect(left + i * unit, eyeY + (2 - i) * unit, unit, unit);
     }
   }
-  ctx.fillRect(cx - unit, cy + unit, 2 * unit, unit);
-  ctx.fillRect(cx - 2 * unit, cy + 2 * unit, unit, unit);
-  ctx.fillRect(cx + unit, cy + 2 * unit, unit, unit);
 }
 
 // 碎片从蛇头前缘向后散开，撞在棋盘边界时也能看到完整的冲击方向。

@@ -459,7 +459,7 @@ test("死亡后蛇头紧邻的四节保留逐渐变淡的红色，跳过动画�
   }
   assert.equal(crashWave(crashDuration, 5).red, 0);
 });
-test("死亡表情在窄格和正常棋盘都留在蛇头内，叉眼与嘴角左右对称", () => {
+test("死亡表情只画两只居中对称的叉眼，窄格下也不越出蛇头", () => {
   for (const side of [6, 7, 14, 18, 19, 28, 43]) {
     const marks = [];
     const ctx = {
@@ -471,7 +471,10 @@ test("死亡表情在窄格和正常棋盘都留在蛇头内，叉眼与嘴角�
     };
     drawCrashFace(ctx, { x: 0, y: 0, width: side, height: side }, (name) => name);
     assert.equal(ctx.globalAlpha, 0.8);
-    assert.equal(marks.length, 13);
+    assert.equal(marks.length, 10);
+    const top = Math.min(...marks.map(([, y]) => y));
+    const bottom = Math.max(...marks.map(([, y, , h]) => y + h));
+    assert.ok(Math.abs(top + bottom - side) <= 1);
     for (const [x, y, w, h] of marks) {
       assert.ok(marks.some(([other, row, width, height]) =>
         row === y && w === width && h === height && Math.abs(other + x + w - side) <= 1));
