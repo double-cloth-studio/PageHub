@@ -61,7 +61,7 @@ function exportTemplate() {
   try {
     if (!f.value.name || !f.value.id) return warn("请先填写应用名称和 ID");
     downloadSettings({ ...emptyFile(), applications: [templateOf(f.value,true)] }, f.value.id);
-    feedback.value?.show("已导出表单配置，不含安装文件、YAML 正文、主机目录和凭据");
+    feedback.value?.show("已生成表单配置，不含安装文件、YAML 正文、主机目录和凭据");
   } catch (cause) { fail(cause); }
 }
 async function loadTemplate(file: File) {

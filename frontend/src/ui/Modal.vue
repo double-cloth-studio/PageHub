@@ -29,7 +29,7 @@ onBeforeUnmount(() => {
     ref="dialog"
     :aria-label="label"
     aria-modal="true"
-    @cancel.prevent="emit('close')"
+    @cancel.self.prevent="emit('close')"
     @click.self="dismissible && emit('close')"
   >
     <div class="dialog-body"><slot /></div>
