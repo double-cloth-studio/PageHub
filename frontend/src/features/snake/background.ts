@@ -58,5 +58,5 @@ export function tileShade(profileDistance: number | null, level = neutral, stren
   const center = profileDistance === null ? 0 : Math.max(0, 1 - profileDistance * 1.4);
   const detail =
     (neutral - level) * (level > neutral ? 0.57 : 0.26) * (1 - 0.8 * center * center) * strength;
-  return Math.min(26, Math.round(16 * center + detail));
+  return Math.min(26, Math.round(12 * center + detail));
 }
