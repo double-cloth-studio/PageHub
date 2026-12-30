@@ -31,7 +31,6 @@ class TransferTest(unittest.TestCase):
         self.caddy = "sha256:" + "c" * 64
         self.image = "sha256:" + "a" * 64
         self.origin = "/srv/pagehub"
-        self.nonce = ""
         self.labels = {"com.docker.compose.project": "pagehub-demo", "com.docker.compose.volume": "db"}
         self.record = dict(manifest={"kind": "compose", "id": "demo"}, project="pagehub-demo",
                            digest="b" * 64, directory=self.origin + "/" + self.folder.as_posix())
@@ -136,9 +135,19 @@ class TransferTest(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "同名卷"):
                 transfer.check_target(info)
 
-    def test_resume_on_failed_snapshot(self):
-        with patch.object(transfer, "volume_tar", side_effect=ValueError("模拟磁盘已满")), self.assertRaises(ValueError):
+    def test_reject_mismatched_directory_before_docker(self):
+        self.record["directory"] = "/srv/other/" + self.folder.as_posix()
+        self.registry.write_text(json.dumps({"schema_version": 1, "apps": [self.record]}), encoding="utf-8")
+        with self.assertRaisesRegex(ValueError, "登记目录与原安装路径不一致"):
             self.pack()
+        self.assertFalse(self.calls)
+        self.assertFalse(self.archive.exists())
+
+    def test_resume_on_failed_snapshot(self):
+        with patch.object(transfer, "volume_tar", side_effect=ValueError("模拟磁盘已满")), \
+             self.assertRaisesRegex(ValueError, "模拟磁盘已满"):
+            self.pack()
+        self.assertIn(("stop", "--time", "60", "demo-container"), self.calls)
         self.assertIn(("start", "demo-container"), self.calls)
         self.assertFalse(self.archive.exists())
 

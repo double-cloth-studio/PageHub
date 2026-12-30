@@ -171,18 +171,19 @@ def database_check(path):
 
 
 def bundle(root, output, stage, canonical):
+    origin = root.as_posix()
     registry = root / "config/apps.yaml"
     snapshot = registry.read_bytes()
     records = json.loads(snapshot)["apps"] or []
     with ExitStack() as locks:
         for app in sorted(records, key=lambda item: item["manifest"]["id"]):
-            list(files_for_app(root, app))
+            list(files_for_app(origin, app))
             lock(locks, root / "state/locks" / (app["manifest"]["id"] + ".lock"))
         lock(locks, root / "state/routes.lock")
         lock(locks, root / "state/portal/settings.lock")
         require(registry.read_bytes() == snapshot, "应用登记已变化，请重试")
-        paths, info = inventory(root, root.as_posix(), records)
-        info.update(version=1, root=root.as_posix(), machine=platform.machine(), canonical=bool(canonical))
+        paths, info = inventory(root, origin, records)
+        info.update(version=1, root=origin, machine=platform.machine(), canonical=bool(canonical))
         (stage / "transfer.json").write_text(json.dumps(info), encoding="utf-8")
         docker("image", "save", "--output", str(stage / "images.tar"), *info["images"])
         snapshot_volumes(stage, info)
