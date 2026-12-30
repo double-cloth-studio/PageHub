@@ -134,6 +134,7 @@ func (m *Manager) Admin() http.Handler {
 	m.initJobs.Do(m.recoverJobs)
 	mux := http.NewServeMux()
 	m.portalRoutes(mux)
+	m.registrationRoutes(mux)
 	mux.HandleFunc("GET /admin/api/apps/{id}/plan", func(w http.ResponseWriter, r *http.Request) {
 		if !m.authorized(w, r) {
 			return

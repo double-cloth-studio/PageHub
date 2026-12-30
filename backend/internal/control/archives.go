@@ -1,0 +1,156 @@
+package control
+
+import (
+	"archive/zip"
+	"context"
+	"crypto/rand"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"io"
+	"net/http"
+	"os"
+	"path/filepath"
+	"sync"
+	"time"
+
+	"github.com/double-cloth-studio/PageHub/backend/internal/httpapi"
+	"github.com/double-cloth-studio/PageHub/backend/internal/importer"
+	"github.com/double-cloth-studio/PageHub/backend/internal/manifests"
+)
+
+type uploadReceipt struct {
+	Token  string `json:"token"`
+	SHA256 string `json:"sha256"`
+}
+
+// 只向管理端发放临时凭据，上传目录和实际文件名完全由 Runner 选择。
+type archiveStore struct {
+	slots chan struct{}
+	files sync.Map
+}
+
+func archiveFormat(format string) bool { return format == "zip" || format == "tar.gz" }
+
+func (s *archiveStore) discard(token string) {
+	if file, ok := s.files.LoadAndDelete(token); ok {
+		os.Remove(file.(string))
+		<-s.slots
+	}
+}
+
+func (s *archiveStore) upload(w http.ResponseWriter, r *http.Request) {
+	format := r.PathValue("format")
+	if !archiveFormat(format) {
+		httpapi.Fail(w, 400, "归档格式无效")
+		return
+	}
+	select {
+	case s.slots <- struct{}{}:
+	default:
+		httpapi.Fail(w, 429, "暂存数量已达上限")
+		return
+	}
+	saved := false
+	defer func() {
+		if !saved {
+			<-s.slots
+		}
+	}()
+	f, err := os.CreateTemp("", "pagehub-upload-*."+format)
+	if err != nil {
+		httpapi.Fail(w, 500, "暂存失败")
+		return
+	}
+	h := sha256.New()
+	n, err := io.Copy(io.MultiWriter(f, h), io.LimitReader(r.Body, importer.MaxArchive+1))
+	closeErr := f.Close()
+	if err != nil || closeErr != nil || n == 0 || n > importer.MaxArchive {
+		os.Remove(f.Name())
+		httpapi.Fail(w, 400, "上传失败或超过大小限制")
+		return
+	}
+	token := rand.Text()
+	s.files.Store(token, f.Name())
+	saved = true
+	time.AfterFunc(20*time.Minute, func() { s.discard(token) })
+	httpapi.JSON(w, 200, uploadReceipt{Token: token, SHA256: hex.EncodeToString(h.Sum(nil))})
+}
+
+func (m *Manager) uploadArchive(w http.ResponseWriter, r *http.Request) {
+	if !m.authorized(w, r) {
+		return
+	}
+	format := r.PathValue("format")
+	if !archiveFormat(format) || r.Header.Get("Content-Type") != "application/octet-stream" || r.ContentLength == 0 || r.ContentLength > importer.MaxArchive {
+		httpapi.Fail(w, 400, "请上传不超过 64 MiB 的 ZIP 或 TAR.GZ 文件")
+		return
+	}
+	var receipt uploadReceipt
+	if err := m.Runner.Call(r.Context(), "POST", "/archives/"+format, http.MaxBytesReader(w, r.Body, importer.MaxArchive), &receipt); err != nil || receipt.Token == "" {
+		httpapi.Fail(w, 409, "暂存失败，请检查文件大小或等待已上传的文件过期")
+		return
+	}
+	httpapi.JSON(w, 200, receipt)
+}
+
+func (s *archiveStore) prepare(ctx context.Context, c registration, dir string) (string, error) {
+	out := filepath.Join(dir, "app.zip")
+	if c.Archive != "" {
+		value, ok := s.files.Load(c.Archive)
+		if !ok {
+			return "", errors.New("上传已过期，请重新选择文件")
+		}
+		path := value.(string)
+		if c.Type != "node" {
+			return path, nil
+		}
+		source := filepath.Join(dir, "source")
+		if os.Mkdir(source, 0700) != nil {
+			return "", errors.New("无法准备 Node 源码")
+		}
+		if _, err := importer.ExtractSource(ctx, path, source); err != nil {
+			return "", errors.New("无法解压 Node 源码，请检查归档结构")
+		}
+		if err := importer.PackNode(ctx, source, out, importer.NodeOptions{ID: c.ID, Name: c.Name, Path: c.Path, Health: c.Health, Port: c.Port}); err != nil {
+			return "", errors.New("请检查根目录的 package.json、启动命令、端口和路径")
+		}
+		return out, nil
+	}
+	m := manifests.Manifest{SchemaVersion: 1, ID: c.ID, Name: c.Name, Description: c.Description, Kind: c.Type, Version: "1.0.0", Path: c.Path, Startup: c.Startup, Visibility: c.Visibility, RouteMode: c.RouteMode, Health: manifests.Health{Path: c.Health, IntervalSeconds: 15, TimeoutSeconds: 5}}
+	switch c.Type {
+	case "external":
+		m.Backup.Mode = "external"
+		m.Source.Upstream = c.Upstream
+		m.Lifecycle.Allow = []string{}
+	case "image":
+		m.Backup.Mode = "none"
+		m.Source.Image = c.Image
+		m.Source.ContainerPort = c.Port
+		m.Lifecycle.Allow = []string{"start", "stop", "restart"}
+	default:
+		return "", errors.New("请上传所选类型的应用包")
+	}
+	if err := m.Validate(false); err != nil {
+		return "", err
+	}
+	if err := manifestArchive(out, m); err != nil {
+		return "", errors.New("无法生成应用包")
+	}
+	return out, nil
+}
+
+// 不写入构建时间，同样的清单在预览和执行时得到相同的归档摘要。
+func manifestArchive(path string, m manifests.Manifest) error {
+	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
+	if err != nil {
+		return err
+	}
+	zw := zip.NewWriter(f)
+	entry, err := zw.Create("app.yaml")
+	if err == nil {
+		err = json.NewEncoder(entry).Encode(m)
+	}
+	return errors.Join(err, zw.Close(), f.Close())
+}

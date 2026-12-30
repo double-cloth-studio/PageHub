@@ -11,7 +11,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/double-cloth-studio/PageHub/backend/internal/adapters"
 	"github.com/double-cloth-studio/PageHub/backend/internal/manifests"
 	"github.com/double-cloth-studio/PageHub/backend/internal/presentation"
 	"github.com/double-cloth-studio/PageHub/backend/internal/registry"
@@ -57,7 +56,7 @@ func TestRunnerResponseBoundary(t *testing.T) {
 		t.Errorf("公开响应保留了无效的部分结果 %s", got)
 	}
 	file := store.Path("job.json")
-	m.executeJob(Job{ID: "job", AppID: "demo", Action: "start"}, file, adapters.ExecutionPlan{ID: "demo", Action: "start"})
+	m.executeJob(Job{ID: "job", AppID: "demo", Action: "start"}, file, "/execute", []byte(`{"id":"demo","action":"start"}`))
 	if job, err := m.readJob(file); err != nil || job.State != "error" || job.Error == "" {
 		t.Errorf("缺少执行结果时任务未报错 %+v %v", job, err)
 	}

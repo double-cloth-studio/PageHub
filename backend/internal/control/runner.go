@@ -28,6 +28,7 @@ func maintenanceAction(action string) bool {
 
 func RunnerHandler(service lifecycle.Service) http.Handler {
 	mux := http.NewServeMux()
+	runnerRegistrationRoutes(mux, service)
 	mux.HandleFunc("GET /managed/self/{id}", func(w http.ResponseWriter, r *http.Request) {
 		result, err := (managed.Service{Legacy: service}).SelfResult(r.Context(), r.PathValue("id"))
 		if err != nil {

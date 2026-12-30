@@ -1,0 +1,175 @@
+package control
+
+import (
+	"archive/zip"
+	"bytes"
+	"encoding/json"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"runtime"
+	"strings"
+	"testing"
+
+	"github.com/double-cloth-studio/PageHub/backend/internal/gateway"
+	"github.com/double-cloth-studio/PageHub/backend/internal/lifecycle"
+	"github.com/double-cloth-studio/PageHub/backend/internal/registry"
+)
+
+func TestRegistrationAccess(t *testing.T) {
+	root := t.TempDir()
+	store := registry.Store{Root: root}
+	file := store.Path("token")
+	if err := os.WriteFile(file, []byte("token"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	m := Manager{Store: store, TokenFile: file, Frontend: root}
+	handler := m.Admin()
+	for _, tc := range []struct {
+		path, body string
+		auth       bool
+		code       int
+	}{
+		{"archives/zip", "", false, 401},
+		{"archives/exe", "", true, 400},
+		{"registrations/preview", "{}", false, 401},
+		{"registrations/preview", `{"change":{"id":"self","mode":"create","type":"static"}}`, true, 400},
+		{"registrations/apply", `{"change":{"id":"demo","mode":"replace","type":"image"},"confirm_id":"wrong"}`, true, 400},
+		{"registrations/apply", `{"change":{"id":"demo","mode":"remove","type":"image"},"confirm_id":"demo","approved_plan_sha256":"` + strings.Repeat("a", 64) + `","password":"invalid"}`, true, 401},
+	} {
+		req := httptest.NewRequest("POST", "http://localhost/admin/api/"+tc.path, strings.NewReader(tc.body))
+		if tc.auth {
+			req.Header.Set("Authorization", "Bearer token")
+		}
+		w := httptest.NewRecorder()
+		handler.ServeHTTP(w, req)
+		if w.Code != tc.code {
+			t.Fatalf("%s: %d %s", tc.path, w.Code, w.Body)
+		}
+	}
+}
+
+func TestRegistrationLifecycle(t *testing.T) {
+	root := t.TempDir()
+	store := registry.Store{Root: root}
+	service := lifecycle.Service{Store: store, Gateway: gateway.Gateway{Store: store}}
+	if runtime.GOOS == "linux" {
+		// 只有隔离的模拟网关，测试不能调用宿主机 Docker。
+		if err := os.WriteFile(filepath.Join(root, "docker"), []byte("#!/bin/sh\nexit 0\n"), 0700); err != nil {
+			t.Fatal(err)
+		}
+		t.Setenv("PATH", root)
+	}
+	archives := archiveStore{slots: make(chan struct{}, 1)}
+	stage := func(name string) string {
+		t.Helper()
+		var data bytes.Buffer
+		zw := zip.NewWriter(&data)
+		for path, body := range map[string]string{"dist/index.html": "hello", "app.yaml": `schema_version: 1
+id: demo
+name: ` + name + `
+version: 1.0.0
+kind: static
+path: /demo/
+startup: always
+visibility: private
+route_mode: strip_prefix
+source:
+  static_dir: dist
+lifecycle:
+  allow: []
+backup:
+  mode: none
+`} {
+			w, err := zw.Create(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err = w.Write([]byte(body)); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := zw.Close(); err != nil {
+			t.Fatal(err)
+		}
+		req := httptest.NewRequest("POST", "/archives/zip", &data)
+		req.SetPathValue("format", "zip")
+		resp := httptest.NewRecorder()
+		archives.upload(resp, req)
+		var receipt uploadReceipt
+		if json.Unmarshal(resp.Body.Bytes(), &receipt) != nil || len(receipt.SHA256) != 64 || receipt.Token == "" {
+			t.Fatal(resp.Body.String())
+		}
+		t.Cleanup(func() { archives.discard(receipt.Token) })
+		return receipt.Token
+	}
+	req := registrationRequest{Change: registration{ID: "demo", Type: "static", Mode: "create", Archive: stage("第一版")}}
+	preview := func() registrationPreview {
+		t.Helper()
+		plan, err := archives.run(t.Context(), service, req)
+		if err != nil || len(plan.SHA256) != 64 {
+			t.Fatalf("计划异常 %v %v", plan, err)
+		}
+		return plan
+	}
+	plan := preview()
+	if _, err := store.Get("demo"); !os.IsNotExist(err) {
+		t.Fatal("预览不应写入登记")
+	}
+	if plan.Visibility != "private" || plan.Name != "第一版" {
+		t.Fatal(plan)
+	}
+	req.Approved = strings.Repeat("d", 64)
+	if _, err := archives.run(t.Context(), service, req); err == nil || !strings.Contains(err.Error(), "重新预览") {
+		t.Fatalf("错误摘要 %v", err)
+	}
+	req.Approved = ""
+	req.Change.ID = "other"
+	if _, err := archives.run(t.Context(), service, req); err == nil || strings.Contains(err.Error(), root) {
+		t.Fatal("不应接受错误目标或泄露文件路径")
+	}
+	req.Change.ID = "demo"
+	archives.discard(req.Change.Archive)
+	if _, err := archives.run(t.Context(), service, req); err == nil {
+		t.Fatal("废弃的上传仍可使用")
+	}
+	if runtime.GOOS != "linux" {
+		return
+	}
+	for _, mode := range []string{"create", "replace", "remove"} {
+		req = registrationRequest{Change: registration{ID: "demo", Type: "static", Mode: mode}}
+		if mode != "remove" {
+			req.Change.Archive = stage(mode)
+		}
+		req.Approved = preview().SHA256
+		if _, err := archives.run(t.Context(), service, req); err != nil {
+			t.Fatalf("%s: %v", mode, err)
+		}
+		archives.discard(req.Change.Archive)
+		a, err := store.Get("demo")
+		if mode == "remove" {
+			if !os.IsNotExist(err) {
+				t.Fatal("没有移除登记")
+			}
+		} else if err != nil || a.Manifest.Name != mode {
+			t.Fatal(mode, err)
+		}
+	}
+}
+
+func TestInlineRegistrationStable(t *testing.T) {
+	req := registration{ID: "demo", Type: "image", Name: "示例", Path: "/demo/", Port: 8080, Startup: "manual", RouteMode: "strip_prefix", Health: "/", Visibility: "private", Image: "example/app@sha256:" + strings.Repeat("a", 64)}
+	s := archiveStore{}
+	var first []byte
+	for range 2 {
+		file, err := s.prepare(t.Context(), req, t.TempDir())
+		if err != nil {
+			t.Fatal(err)
+		}
+		raw, err := os.ReadFile(file)
+		if err != nil || len(raw) == 0 || (first != nil && !bytes.Equal(first, raw)) {
+			t.Fatal("手工登记的应用包应当可重现")
+		}
+		first = raw
+	}
+}

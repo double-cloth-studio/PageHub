@@ -89,6 +89,11 @@ func (m *Manager) startJob(w http.ResponseWriter, r *http.Request) {
 		httpapi.Fail(w, 403, "应用未授权该操作")
 		return
 	}
+	payload, _ := json.Marshal(adapters.ExecutionPlan{ID: id, Action: action, Fingerprint: registry.Fingerprint(a), ApprovedPlan: approval.ApprovedPlan, Backup: approval.Backup})
+	m.queueJob(w, id, action, "/execute", payload)
+}
+
+func (m *Manager) queueJob(w http.ResponseWriter, id, action, endpoint string, payload []byte) {
 	m.mu.Lock()
 	if m.active[id] {
 		m.mu.Unlock()
@@ -98,27 +103,24 @@ func (m *Manager) startJob(w http.ResponseWriter, r *http.Request) {
 	m.active[id] = true
 	m.mu.Unlock()
 	random := make([]byte, 16)
-	if _, err = rand.Read(random); err != nil {
+	if _, err := rand.Read(random); err != nil {
 		m.release(id)
 		httpapi.Fail(w, 500, "生成任务失败")
 		return
 	}
 	job := Job{ID: hex.EncodeToString(random), AppID: id, Action: action, State: "queued", CreatedAt: time.Now().UTC(), UpdatedAt: time.Now().UTC()}
 	file := m.Store.Path("state", "manager", "jobs", job.ID+".json")
-	if err = m.writeJob(file, job); err != nil {
+	if err := m.writeJob(file, job); err != nil {
 		m.release(id)
 		httpapi.Fail(w, 500, "持久化任务失败")
 		return
 	}
-	p := adapters.ExecutionPlan{ID: id, Action: action, Fingerprint: registry.Fingerprint(a)}
-	p.ApprovedPlan = approval.ApprovedPlan
-	p.Backup = approval.Backup
 	// 按值交给执行协程，202 响应始终返回已持久化的 queued 快照。
-	go m.executeJob(job, file, p)
+	go m.executeJob(job, file, endpoint, payload)
 	httpapi.JSON(w, 202, job)
 }
 
-func (m *Manager) executeJob(job Job, file string, p adapters.ExecutionPlan) {
+func (m *Manager) executeJob(job Job, file, endpoint string, payload []byte) {
 	defer m.release(job.AppID)
 	job.State = "running"
 	job.UpdatedAt = time.Now().UTC()
@@ -129,13 +131,14 @@ func (m *Manager) executeJob(job Job, file string, p adapters.ExecutionPlan) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 31*time.Minute)
 	defer cancel()
-	payload, _ := json.Marshal(p)
 	var result map[string]string
-	err := m.Runner.Call(ctx, "POST", "/execute", bytes.NewReader(payload), &result)
+	err := m.Runner.Call(ctx, "POST", endpoint, bytes.NewReader(payload), &result)
 	switch {
 	case err != nil:
 		job.State = "error"
 		job.Error = err.Error()
+	case endpoint == "/registrations/apply" && result["state"] == "error" && result["error"] != "":
+		job.State, job.Error = "error", result["error"]
 	case result["state"] == "succeeded" && result["request_id"] == "":
 		job.State, job.Result = "succeeded", result
 	case job.Action == "update-self" && result["state"] == "running" && result["request_id"] != "":

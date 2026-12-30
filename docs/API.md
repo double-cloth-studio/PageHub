@@ -29,6 +29,9 @@
 | `GET /admin/api/apps/{id}/status` | 探测超时为 20 秒，结果可含管理诊断 `message` |
 | `GET /admin/api/apps/{id}/plan` | 返回含 `config`、`changes`、`adopt` 和 `sha256` 的更新计划。核对目标、路径和提交后使用最外层摘要。平台目标为 `self` |
 | `POST /admin/api/apps/{id}/{action}` | 按权限提交动作，返回 202 和 `queued` 任务快照 |
+| `POST /admin/api/archives/{format}` | 管理员以 `application/octet-stream` 暂存可信归档。格式为 `zip` 或 `tar.gz`，上限 64 MiB，返回 `{token,sha256}` |
+| `POST /admin/api/registrations/preview` | 接收 `{change}`，预检变更，返回目标、版本、路由、权限、警告、来源摘要与计划摘要 `sha256` |
+| `POST /admin/api/registrations/apply` | 提交同一 `change` 并提供 `confirm_id`、`password`、`approved_plan_sha256`。返回 202，任务分别记作 `register`、`replace`、`remove` |
 | `GET /admin/api/jobs/{jobId}` | 查询 32 位十六进制 ID 对应的任务 |
 | `GET /admin/api/audit` | 合并任务、门户审计与可用的 Runner 运维记录。无参数时保留最近 200 条数组。带分页参数返回 `{jobs,total}`，支持 `q` 匹配应用、操作、任务、操作人、错误、提交和收据，`action`、`state` 精确匹配 |
 | `GET /admin/api/portal` | 完整展示配置 |
@@ -71,4 +74,14 @@
 
 400 表示输入无效，401 表示缺少凭据或需重新验证，403 表示来源或权限被拒，404 表示目标不存在或不可见，409 表示冲突或计划不可用，415 表示弹幕媒体类型不符，429 表示限流并附 `Retry-After`，503 表示服务暂不可用。任务已被接受后的失败记录在任务对象中。
 
-Runner 只在受限 Unix Socket 上提供 `GET /status/{id}`、`GET /managed/plan/{id}`、`GET /managed/self/{id}`、`GET /managed/operations` 和 `POST /execute`。执行请求仅限结构化计划，运维层复核登记与审批。Manager 限制 Runner 响应为 1 MiB，并校验 UTF-8、完整 JSON、状态及执行结果。无效响应不会将任务标记为成功。详见[安全边界](SECURITY.md)。
+Runner 只在受限 Unix Socket 上提供 `GET /status/{id}`、`GET /managed/plan/{id}`、`GET /managed/self/{id}`、`GET /managed/operations`、`POST /execute`、`POST /archives/{format}` 和 `POST /registrations/{preview,apply}`。执行请求仅限结构化计划，运维层复核登记与审批。Manager 限制 Runner 响应为 1 MiB，并校验 UTF-8、完整 JSON、状态及执行结果。无效响应不会将任务标记为成功。详见[安全边界](SECURITY.md)。
+
+## 管理页登记应用
+
+`change` 必填 `id`、`mode`（create、replace 或 remove）和 `type`。旧登记的 ID、驱动和工程身份不能通过替换变更。管理端密码仅由 Manager 二次验证，不随任务或归档传给 Runner。Runner 在执行前重新生成计划并核对源内容、旧指纹、托管配置和预检结果，受控操作继续使用原有的应用锁、路由锁、恢复和审计流程。
+
+- `static`、`image`、`compose`、`external`、`external-compose` 可提供 `archive` 暂存凭据。归档根目录包含 [app.yaml](APP_SPEC.md)，目标 ID 和类型必须与清单一致。暂存仅在当前 Runner 有效，最多 8 个，20 分钟后过期，成功后立即清理。
+- `node` 使用源码归档，加上 `name`、`path`、`port`、`health`，按 pack-node 生成公开的 Compose 包。更新自有容器时，先在服务器的 `state/maintenance/<id>.json` 准备符合 CLI 要求的有效维护收据，备份目录不得由网页指定。
+- `external` 和 `image` 还可直接提供 `name`、`description`、`path`、`health`、`startup`、`visibility`、`routeMode`，分别填写 `upstream` 或固定摘要的 `image` 和 `port`。需要自定义生命周期、备份等清单字段时请使用完整应用包。
+- `managed-static` 和 `managed-compose` 使用已审核的 Git 预设，填写 `name`、`description`、`path`、`startup` 和可选 `branch`。首次部署仍需完成平台初始化和日记密码卷准备。已有工程的接管仍需由 CLI 审核。托管移除走原有的 uninstall 确认流程。
+- 非托管 remove 只需三个必填字段。移除应用路由和登记，保留数据卷和外部部署。门户展示仍须通过准入审核。
