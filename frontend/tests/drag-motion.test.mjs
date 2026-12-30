@@ -8,12 +8,12 @@ const row = [0, 1, 2, 3].map((i) => ({ x: -270 * i, y: 0 }));
 const straight = () => 0.5;
 
 // 用变换后的四角检查画面间距，压缩时卡片中心可以比原先更近。
-function bounds({ x, y, origin, stretch, shear }, size) {
+function bounds({ x, y, origin, stretch, shear }, size, pulse = 0) {
   const xs = [], ys = [];
   for (const u of [-size / 2, size / 2]) {
     for (const v of [-size / 2, size / 2]) {
-      xs.push(origin.x + x + (1 + stretch) * u + shear * v);
-      ys.push(origin.y + y + shear * u + (1 - stretch) * v);
+      xs.push(origin.x + x + (1 + pulse + stretch) * u + shear * v);
+      ys.push(origin.y + y + shear * u + (1 + pulse - stretch) * v);
     }
   }
   return { left: Math.min(...xs), right: Math.max(...xs), top: Math.min(...ys), bottom: Math.max(...ys) };
@@ -113,6 +113,36 @@ test("按住时的惯性跟随方向和速度，触边停稳、超过时限和�
   assert.equal(glide(sparse, 1001), undefined);
 });
 
+test("偏心滚轮缩放时指针处原地收放，外围卡片先滞后再回弹", () => {
+  const points = [850, 1120, 1390].map((x) => ({ x, y: -350 }));
+  for (const hz of [30, 60, 120]) {
+    for (const k of [0.84, 1.19]) {
+      const motion = createDragMotion(points, 250, -790, 280);
+      const pivot = points[0];
+      motion.grab(pivot, straight);
+      const x = -790 + pivot.x * (1 - k), y = 280 + pivot.y * (1 - k);
+      const direction = Math.sign(1 - k);
+      let lag = 0, recoil = 0, pulse = 0, rebound = 0, active = true;
+      for (let i = 0; i < hz * 2 && active; i++) {
+        active = motion.step(1 / hz, x, y, k);
+        const [anchor, , far] = motion.cards;
+        assert.ok(Math.hypot(anchor.x * k - x, anchor.y * k - y) < 0.01);
+        const offset = direction * (far.x * k - x);
+        lag = Math.max(lag, offset);
+        recoil = Math.max(recoil, -offset);
+        pulse = Math.max(pulse, direction * motion.pulse);
+        rebound = Math.max(rebound, -direction * motion.pulse);
+        const boxes = motion.cards.map((card) => bounds(card, 250, motion.pulse));
+        assert.ok(boxes[0].right < boxes[1].left && boxes[1].right < boxes[2].left);
+      }
+      assert.ok(lag > 10 && lag < 30 && recoil > 1 && recoil < 6);
+      assert.ok(pulse > 0.01 && pulse <= 0.024 && rebound > 0.001);
+      assert.equal(active, false);
+      assert.equal(motion.pulse, 0);
+    }
+  }
+});
+
 test("只改变缩放比例回正时，两侧卡片对称滞后、形变和回弹，中心不漂移", () => {
   const points = [-2, -1, 0, 1, 2].map((i) => ({ x: i * 270, y: 0 }));
   for (const start of [0.6, 1.2, 2.2]) {
@@ -128,7 +158,7 @@ test("只改变缩放比例回正时，两侧卡片对称滞后、形变和回�
       lag = Math.max(lag, Math.sign(start - 1) * right.x);
       strain = Math.max(strain, Math.abs(right.stretch));
       for (let i = 1; i < points.length; i++)
-        assert.ok(bounds(motion.cards[i], 250).left > bounds(motion.cards[i - 1], 250).right);
+        assert.ok(bounds(motion.cards[i], 250, motion.pulse).left > bounds(motion.cards[i - 1], 250, motion.pulse).right);
     }
     // 保留错峰和轻微拉伸，最远的卡片也不应触及 0.44 倍边长的硬限位。
     assert.ok(lag > 10 && lag < 80);

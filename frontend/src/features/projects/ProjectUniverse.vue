@@ -64,12 +64,9 @@ let slots: HTMLElement[] = [];
 let frame = 0;
 let lastFrame = 0;
 let grip: { x: number; y: number } | undefined;
+let wheelGrip: { x: number; y: number } | undefined;
 const edge = { x: 0, y: 0 };
 let viewport: { left: number; right: number; top: number; bottom: number };
-
-function nearViewport(x: number, y: number) {
-  return x >= viewport.left && x <= viewport.right && y >= viewport.top && y <= viewport.bottom;
-}
 
 function clearPullStyles() {
   panning.value = false;
@@ -87,22 +84,15 @@ function stopPull() {
   edge.x = edge.y = 0;
   clearPullStyles();
   slots = [];
-  pull = grip = undefined;
+  pull = grip = wheelGrip = undefined;
 }
 
-function grabCards(pointer?: { x: number; y: number }) {
+function grabCards(pointer?: { x: number; y: number }, wheel = false) {
   const bounds = surface.value!.getBoundingClientRect();
   const cx = width.value / 2, cy = layout.value.centerY;
-  // 回正时取全程最宽的可视范围，避免缩小过程中外围卡片突然出现。
-  const k = pointer ? camera.k : Math.min(camera.k, 1);
-  const left = (-bounds.left - cx) / k, top = (-bounds.top - cy) / k;
-  const margin = layout.value.size * 0.85;
-  viewport = {
-    left: left - margin,
-    right: left + window.innerWidth / k + margin,
-    top: top - margin,
-    bottom: top + window.innerHeight / k + margin,
-  };
+  wheelGrip = wheel ? pointer : undefined;
+  const left = -bounds.left - cx, top = -bounds.top - cy;
+  viewport = { left, top, right: left + window.innerWidth, bottom: top + window.innerHeight };
   if (!pull) {
     // 筛选重排也使用卡片的 transform，接管前先结束重排。
     if (animation && animation.progress() < 1) animation.progress(1);
@@ -145,6 +135,12 @@ function animatePull(time: number) {
   const shiftX = (correction.x - baseX) / camera.k;
   const shiftY = (correction.y - baseY) / camera.k;
   const panX = offsetX / camera.k, panY = offsetY / camera.k;
+  // 滚轮可在同一次手势中连续缩小，按当前比例更新可见范围，无需再次读取元素布局。
+  const margin = layout.value.size * 0.85;
+  const left = viewport.left / camera.k - margin, top = viewport.top / camera.k - margin;
+  const right = viewport.right / camera.k + margin, bottom = viewport.bottom / camera.k + margin;
+  const nearViewport = (x: number, y: number) => x >= left && x <= right && y >= top && y <= bottom;
+  const side = 1 + pull.pulse;
   pull.cards.forEach(({ origin, x, y, stretch, shear }, i) => {
     const slot = slots[i]!;
     const dx = x + shiftX;
@@ -157,7 +153,7 @@ function animatePull(time: number) {
     // 合并位移和形变，避免更新继承变量时连带重算卡片内的图文与阴影。
     if (!slot.classList.contains("moving")) slot.classList.add("moving");
     slot.style.transform =
-      `matrix(${1 + stretch},${shear},${shear},${1 - stretch},${dx - panX},${dy - panY})`;
+      `matrix(${side + stretch},${shear},${shear},${side - stretch},${dx - panX},${dy - panY})`;
   });
   if (moving) frame = requestAnimationFrame(animatePull);
 }
@@ -194,13 +190,18 @@ const behavior = zoom<HTMLElement, unknown>()
     const pointer = source.touches?.[0] ?? source;
     start = { x: pointer.clientX, y: pointer.clientY };
     startTransform = { ...camera };
-    if (!motion.matches && pan) grip = start;
+    if (!motion.matches && (pan || source.type === "wheel")) grip = start;
   })
   .on("zoom", (event: D3ZoomEvent<HTMLElement, unknown>) => {
     const position = event.transform;
     // 滚轮结束前调用 transform 时 d3 仍会附上旧事件，只让正在派发的输入打断回正。
     const source = event.sourceEvent?.currentTarget ? event.sourceEvent : undefined;
-    if (source?.type === "wheel") cameraTween?.kill();
+    if (source?.type === "wheel") {
+      cameraTween?.kill();
+      // 同一轮滚动保留卡片速度和延迟，指针换位或回正被打断时才重新抓取。
+      if (!wheelGrip || wheelGrip.x !== source.clientX || wheelGrip.y !== source.clientY)
+        grip = { x: source.clientX, y: source.clientY };
+    }
     if (source?.touches?.length > 1) samples = [];
     if (samples.length && (source?.type === "mousemove" || source?.type === "touchmove")) {
       samples.push({ x: position.x, y: position.y, time: source.timeStamp });
@@ -216,10 +217,10 @@ const behavior = zoom<HTMLElement, unknown>()
       Math.hypot(source.clientX - start.x, source.clientY - start.y) > 8
     )
       dragged = true;
-    if (motion.matches || source?.type === "wheel" || source?.touches?.length > 1) {
+    if (motion.matches || source?.touches?.length > 1) {
       stopPull();
     } else if (grip && source) {
-      grabCards(grip);
+      grabCards(grip, source.type === "wheel");
       grip = undefined;
     }
     Object.assign(camera, { x: position.x, y: position.y, k: position.k });
@@ -243,7 +244,7 @@ const behavior = zoom<HTMLElement, unknown>()
     move(camera.x + drift.x, camera.y + drift.y, camera.k, drift.duration, "glide");
   });
 function draw() {
-  // 回正时画布连续缩放，字号分档调整。仅平移时保留当前排版。
+  // 滚轮和回正时画布连续缩放，字号分档调整。仅平移时保留当前排版。
   if (scale.value !== camera.k) {
     scale.value = camera.k;
     cardScale.value = panning.value ? Math.min(1, Math.round(camera.k * 10) / 10) : camera.k;

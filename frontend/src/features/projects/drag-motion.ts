@@ -28,7 +28,7 @@ const maxDelay = 0.14;
 const maxStrain = 0.043;
 
 // 两个弹簧分别控制轴向和斜向形变。沿速度方向拉长、横向收窄，保持面积近似不变。
-function deform(card: Card, size: number, dt: number) {
+function deform(card: Card, size: number, dt: number, allowance: number) {
   const { vx, vy } = card;
   const pull = 0.03 / (vx * vx + vy * vy + (size * 2.5) ** 2);
   // 上一步各接触面传来的压力只改变弹簧目标，持续推挤不会逐次叠加回弹。
@@ -41,9 +41,9 @@ function deform(card: Card, size: number, dt: number) {
   card.stretch += card.stretchSpeed * dt;
   card.shear += card.shearSpeed * dt;
   const strain = Math.abs(card.stretch) + Math.abs(card.shear);
-  if (strain > maxStrain) {
-    card.stretch *= maxStrain / strain;
-    card.shear *= maxStrain / strain;
+  if (strain > allowance) {
+    card.stretch *= allowance / strain;
+    card.shear *= allowance / strain;
   }
 }
 
@@ -112,17 +112,15 @@ function contact(pair: Pair, size: number, span: number, corner: number, dt: num
 
 // 轨迹记录相对画布中心的屏幕位移和比例，卡片的弹簧和碰撞始终在未缩放的坐标中计算。
 export function createDragMotion(points: Point[], size: number, x: number, y: number, scale = 1) {
-  const cards: Card[] = points.map((origin) => {
-    // 大部分缩放跟随画布，只让一小段位移参与弹簧。外围卡片也不会瞬间撞到跟随限位。
-    const lag = 0.36 / (1 + Math.hypot(origin.x, origin.y) / (3 * size));
-    return {
-      origin, zoomOffset: { x: origin.x * lag, y: origin.y * lag },
-      x: x / scale, y: y / scale, vx: 0, vy: 0, delay: 0, mass: 1, stiffness: 0, damping: 0, bend: 0,
-      stretch: 0, shear: 0, stretchSpeed: 0, shearSpeed: 0, pressure: 0, shearPressure: 0,
-    };
-  });
+  const cards: Card[] = points.map((origin) => ({
+    origin, zoomOffset: { x: 0, y: 0 },
+    x: x / scale, y: y / scale, vx: 0, vy: 0, delay: 0, mass: 1, stiffness: 0, damping: 0, bend: 0,
+    stretch: 0, shear: 0, stretchSpeed: 0, shearSpeed: 0, pressure: 0, shearPressure: 0,
+  }));
   const path = [{ time: 0, x, y, k: scale, vx: 0, vy: 0, vk: 0 }];
   const center = { x, y };
+  let pivot = { x: 0, y: 0 };
+  let pulse = 0, pulseSpeed = 0;
   const limit = size * 0.44;
   const padding = Math.min(8, size * 0.04);
   const span = size + padding;
@@ -142,6 +140,7 @@ export function createDragMotion(points: Point[], size: number, x: number, y: nu
   }
 
   function grab(pointer: Point, random = Math.random) {
+    pivot = pointer;
     const last = path[path.length - 1]!;
     // 中途重新抓取时丢弃旧轨迹，保留各卡片的位置和速度。
     path.splice(0, path.length - 1);
@@ -151,6 +150,11 @@ export function createDragMotion(points: Point[], size: number, x: number, y: nu
     ));
     const nearest = Math.min(...distances);
     cards.forEach((card, i) => {
+      // 以指针为缩放中心，只让一小段径向位移参与弹簧，避免偏心缩放时整组横移。
+      const dx = card.origin.x - pivot.x, dy = card.origin.y - pivot.y;
+      const lag = 0.36 / (1 + Math.hypot(dx, dy) / (3 * size));
+      card.zoomOffset.x = pivot.x + dx * lag;
+      card.zoomOffset.y = pivot.y + dy * lag;
       const distance = (distances[i]! - nearest) / size;
       const grip = Math.exp(-2.4 * distance);
       // 每次抓取只取样一次。弹性和侧偏各有差异，拖动中不会逐帧抖动。
@@ -181,6 +185,15 @@ export function createDragMotion(points: Point[], size: number, x: number, y: nu
       const time = last.time + i * dt;
       const zoom = last.k + (k - last.k) * i / steps;
       const ratio = previous / zoom;
+      // 指针处没有径向位移，也要随比例变化轻轻收放。连续滚动共用弹簧和形变上限。
+      if (ratio !== 1) {
+        center.x += pivot.x * (previous - zoom);
+        center.y += pivot.y * (previous - zoom);
+      }
+      pulseSpeed -= (900 * pulse + 26 * pulseSpeed) * dt;
+      pulse = Math.max(-0.024, Math.min(0.024, pulse + pulseSpeed * dt + 0.18 * (ratio - 1)));
+      const allowance = maxStrain - Math.abs(pulse);
+      const currentSpan = span + size * pulse;
       previous = zoom;
       // 限位范围也要平滑跟进，快速甩动时远处卡片才不会被边界同时推走。
       center.x += (last.x + (x - last.x) * i / steps - center.x) * follow;
@@ -220,20 +233,21 @@ export function createDragMotion(points: Point[], size: number, x: number, y: nu
         card.vy = dy / dt;
         card.x += dx;
         card.y += dy;
-        deform(card, size, dt);
+        deform(card, size, dt, allowance);
       }
       // 长排卡片可能连锁挤压。只在出帧前仍明显挤入间隙时追加修正。
       const maxPasses = i === steps ? 24 : 8;
       for (let pass = 1; pass <= maxPasses; pass++) {
         let depth = 0;
         for (const pair of pairs)
-          depth = Math.max(depth, contact(pair, size, span, 2 * padding, dt));
+          depth = Math.max(depth, contact(pair, size, currentSpan, 2 * padding, dt));
         if (depth < 0.05 || (pass >= 8 && depth < padding / 4)) break;
       }
     }
     while (path.length > 2 && path[1]!.time <= end - maxDelay) path.shift();
     const panX = x / k, panY = y / k;
-    const moving = path.some((p) => p.x !== x || p.y !== y || p.k !== k) || cards.some((card) =>
+    const moving = Math.abs(pulse) > 0.0002 || Math.abs(pulseSpeed) > 0.005 ||
+      path.some((p) => p.x !== x || p.y !== y || p.k !== k) || cards.some((card) =>
       Math.abs(card.x - panX) + Math.abs(card.y - panY) > 0.04 ||
       Math.abs(card.vx) + Math.abs(card.vy) > 0.5 ||
       Math.abs(card.stretch) + Math.abs(card.shear) > 0.0002 ||
@@ -241,6 +255,7 @@ export function createDragMotion(points: Point[], size: number, x: number, y: nu
     );
     if (moving) return true;
     // 与移除变换后的画面精确对齐，停稳再拖时不带入残余弹力。
+    pulse = pulseSpeed = 0;
     for (const card of cards) {
       card.x = panX;
       card.y = panY;
@@ -249,5 +264,5 @@ export function createDragMotion(points: Point[], size: number, x: number, y: nu
     }
     return false;
   }
-  return { cards, grab, step };
+  return { cards, grab, step, get pulse() { return pulse; } };
 }
