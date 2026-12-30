@@ -84,6 +84,7 @@
   width: min(92%, 800px);
   padding: 12px 4px;
   text-align: center;
+  text-shadow: 0 1px 4px var(--page);
 }
 .avatar-button {
   display: block;

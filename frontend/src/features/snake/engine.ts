@@ -304,6 +304,9 @@ export class SnakeEngine {
     const current = vectors[this.direction];
     const next = vectors[direction];
     if (current.x + next.x === 0 && current.y + next.y === 0) return;
+    // 回路恰好在蛇头转弯时，开场方向与颈部方向不在同一轴上。
+    const [head, neck] = this.cells;
+    if (head!.x + next.x === neck!.x && head!.y + next.y === neck!.y) return;
     this.direction = direction;
     this.turned = true;
   }
@@ -375,8 +378,10 @@ export class SnakeEngine {
         this.recycling = true;
         this.colorPhase = 1 - this.colorPhase;
       }
-      if (this.recycling && this.steps % 3 === 0 && this.cells.length > this.initialLength)
+      if (this.recycling && this.steps % 3 === 0 && this.cells.length > this.initialLength) {
         this.cells.pop();
+        if (!this.food) this.placeFood();
+      }
       if (this.recycling && this.cells.length <= this.initialLength) this.recycling = false;
     } else if (!this.food) this.mode = "won";
     this.turned = false;

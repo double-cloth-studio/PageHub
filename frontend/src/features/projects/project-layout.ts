@@ -1,3 +1,11 @@
+export interface ProjectSource {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  color: string;
+}
+
 export function projectLayout(
   count: number,
   width: number,

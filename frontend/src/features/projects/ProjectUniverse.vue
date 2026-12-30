@@ -10,22 +10,21 @@ import SearchField from "../../ui/SearchField.vue";
 import "./projects.css";
 import Icon from "../../ui/Icon.vue";
 import ProjectIcon from "../../ui/ProjectIcon.vue";
-import { limitProjectPan, projectLayout } from "./project-layout";
+import { limitProjectPan, projectLayout, type ProjectSource } from "./project-layout";
 import { searchProjects } from "./project-search";
 
 const props = defineProps<{
   apps: AppEntry[];
   loading: boolean;
   failed: boolean;
-  sources: {
-    x: number;
-    y: number;
-    width: number;
-    height: number;
-    color: string;
-  }[];
+  sources: ProjectSource[];
 }>();
-const emit = defineEmits<{ close: []; ready: []; retry: []; prepare: [count: number] }>();
+const emit = defineEmits<{
+  close: [];
+  ready: [];
+  retry: [];
+  prepare: [count: number, bounds: DOMRectReadOnly];
+}>();
 const homeUrl = import.meta.env.BASE_URL;
 const root = ref<HTMLElement>();
 const plane = ref<HTMLElement>();
@@ -134,7 +133,8 @@ function visit(event: MouseEvent) {
 }
 
 function prepare() {
-  if (!leaving) emit("prepare", list.value ? 0 : layout.value.initialCount);
+  if (leaving || !surface.value) return;
+  emit("prepare", list.value ? 0 : layout.value.initialCount, surface.value.getBoundingClientRect());
 }
 function tiles() {
   return Array.from(plane.value?.querySelectorAll<HTMLElement>(".project-slot") ?? []);

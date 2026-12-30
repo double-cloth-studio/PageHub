@@ -312,11 +312,14 @@ export function createSnakeRenderer(
     }
     draw();
   }
-  function sources(count: number) {
+  function sources(count: number, bounds: DOMRectReadOnly) {
+    if (!count) {
+      restoreSources();
+      return [];
+    }
     const occupied = new Set(engine.cells.map((point) => point.y * engine.columns + point.x));
     if (engine.food) occupied.add(engine.food.y * engine.columns + engine.food.x);
     const rect = host.getBoundingClientRect();
-    const bounds = document.querySelector(".project-surface")?.getBoundingClientRect() ?? rect;
     const available = engine.route.filter(
       ({ x, y }) =>
         !occupied.has(y * engine.columns + x) &&

@@ -253,6 +253,15 @@ test("进食光带从头到尾依次经过，摸蛇向两侧传播并在长蛇�
   assert.equal(wave(420, -18, 36), 1);
   assert.equal(wave(840, 319, 320), 0);
 });
+test("手动重开恰在回路拐点时，不能转向颈部", () => {
+  const engine = new SnakeEngine(8, 8, () => 0);
+  engine.reset("manual");
+  assert.deepEqual(engine.cells.slice(0, 2), [{ x: 0, y: 0 }, { x: 1, y: 0 }]);
+  engine.turn("right");
+  engine.tick();
+  assert.equal(engine.mode, "manual");
+  assert.deepEqual(engine.cells[0], { x: 0, y: 1 });
+});
 test("手动游戏禁止掉头、同一步双转，正确计算合法尾格、撞墙与胜利", () => {
   const engine = new SnakeEngine(4, 4, () => 0);
   engine.cells = [
@@ -290,6 +299,11 @@ test("手动游戏禁止掉头、同一步双转，正确计算合法尾格、�
   engine.tick();
   assert.equal(engine.mode, "won");
   assert.equal(engine.score, 1);
+  assert.equal(engine.food, null);
+  engine.automatic();
+  for (let step = 0; step < 3; step++) engine.tick();
+  assert.equal(engine.mode, "auto");
+  assert.ok(engine.food, "满盘通关后转为自动，回收空格后应重新产生食物");
 });
 test("不同视口按实际首屏容量布局，外围坐标保持确定", () => {
   for (const [width, height] of [

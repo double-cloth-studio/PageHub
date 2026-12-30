@@ -155,7 +155,7 @@ defineExpose({
   pause,
   reset,
   automatic,
-  sources: (count: number) => renderer?.sources(count) ?? [],
+  sources: (count: number, bounds: DOMRectReadOnly) => renderer?.sources(count, bounds) ?? [],
   restoreSources: () => renderer?.restoreSources(),
 });
 watch(() => props.active, syncClock);

@@ -13,6 +13,7 @@ import PortalDock from "./features/app-catalog/PortalDock.vue";
 import GameHud from "./features/snake/GameHud.vue";
 import SnakeWorld from "./features/snake/SnakeWorld.vue";
 import ProjectUniverse from "./features/projects/ProjectUniverse.vue";
+import type { ProjectSource } from "./features/projects/project-layout";
 import type { Message } from "./features/social/messages";
 import Icon from "./ui/Icon.vue";
 import { assetUrl, defaultPresentation, type Presentation } from "./models/presentation";
@@ -51,7 +52,7 @@ const loginMethod = ref("password");
 const score = ref(0);
 const speed = ref(8);
 const desktop = ref(false);
-const sources = ref<{ x: number; y: number; width: number; height: number; color: string }[]>([]);
+const sources = ref<ProjectSource[]>([]);
 const isGame = computed(() => mode.value.startsWith("GAME_"));
 const inProjects = computed(
   () =>
@@ -260,6 +261,9 @@ function avatarClick() {
     if (isExample) void login();
     else mode.value = "ADMIN_AUTH_ENTRY";
   }
+}
+function prepareProjects(count: number, bounds: DOMRectReadOnly) {
+  sources.value = world.value?.sources(count, bounds) ?? [];
 }
 function openProjects(fromHistory = false) {
   if (mode.value !== "HOME_AUTO" || adminMode.value) return;
@@ -585,7 +589,7 @@ onBeforeUnmount(() => {
         :loading="loading"
         :failed="!!catalogError"
         @retry="refresh(true)"
-        @prepare="sources = world?.sources($event) ?? []"
+        @prepare="prepareProjects"
         @ready="mode === 'TRANSITION_TO_PROJECTS' && (mode = 'PROJECTS_VIEW')"
         @close="home()"
       />
