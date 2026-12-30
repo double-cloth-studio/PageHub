@@ -63,7 +63,7 @@ apps:
   - id: whalgebra
     name: Whalgebra
     description: 在浏览器里完成日常计算与数学运算。
-    icon_path: /assets/projects/whalgebra.ico
+    icon_path: /assets/projects/whalgebra.svg
     enabled: true
     path: /calc/
     source:

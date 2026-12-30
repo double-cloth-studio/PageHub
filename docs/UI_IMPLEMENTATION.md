@@ -34,7 +34,7 @@ Dock 在刷新、静态清单或读取失败时单独说明数据状态。已确
 
 ## 本地预览
 
-使用 `npm run example` 或[访问在线示例](https://double-cloth-studio.github.io/PageHub/)可体验十个项目。首页右上角的「管理演示」直接进入模拟管理端，点击「返回门户」或管理端标志即可在当前标签页查看修改。维护操作仍需核对应用 ID，无需输入密码。示例自带的图片路径为 `/assets/avatar.webp`、`/assets/projects/travel-diary.svg` 和 `/assets/projects/whalgebra.ico`。刷新恢复初始数据。
+使用 `npm run example` 或[访问在线示例](https://double-cloth-studio.github.io/PageHub/)可体验十个项目。首页右上角的「管理演示」直接进入模拟管理端，点击「返回门户」或管理端标志即可在当前标签页查看修改。维护操作仍需核对应用 ID，无需输入密码。示例自带的图片路径为 `/assets/avatar.webp`、`/assets/projects/travel-diary.svg` 和 `/assets/projects/whalgebra.svg`。刷新恢复初始数据。
 
 按[开发指南](DEVELOPMENT.md)运行 `dev:ui` 使用八个演示项目，或用 `dev` 连接测试服务器。默认资料采用 Double Cloth、Build. Explore. Create. 与原始本地头像。英文姓名使用 [Fraunces](https://github.com/google/fonts/tree/main/ofl/fraunces) 的拉丁字形，其他英文保留 Barlow。中文界面使用 [Noto Sans SC](https://github.com/google/fonts/tree/main/ofl/notosanssc) 的界面文案子集，新增文案或自定义内容缺字时由系统中文字体补足。字体和对应 OFL 许可证都位于 `frontend/public/assets/fonts/`，页面运行时无需访问外部字体或图片服务。
 
@@ -43,6 +43,8 @@ Dock 在刷新、静态清单或读取失败时单独说明数据状态。已确
 头像两秒内点击五次可发现管理入口，入口通过关闭按钮收起，连续点击头像及背景时保持打开。公网展示 SSH 转发说明。本机管理页面为 `http://127.0.0.1:8091/admin/`，公网网关拒绝 `/admin` 路由。
 
 登录前按[部署指南](DEPLOYMENT.md)设置密码并建立 SSH 转发。选择密码登录或兼容 Token，页面不向本地存储写入凭据。会话与来源校验详见[安全边界](SECURITY.md)。
+
+筛选和手机导航使用可通过方向键、Home、End、回车和 Esc 操作的列表框。展示开关用 SVG 标记开关状态，停机、删除与丢弃草稿的确认框默认聚焦取消，关闭后恢复触发控件的焦点。排序、消息和状态变化有短过渡，减少动态效果时跳过。内置项目图标使用 SVG，仍支持管理员已指定的本地资源。
 
 管理组件在登录后按需加载，退出或会话失效后返回登录页，取消状态探测、审计读取和任务轮询，已提交的后台任务继续执行。桌面使用左侧导航，窄屏从顶部选择应用管理、展示配置、任务与审计、弹幕管理和平台维护。
 

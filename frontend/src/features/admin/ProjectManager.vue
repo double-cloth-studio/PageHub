@@ -4,7 +4,9 @@ import type { AppEntry } from "../../models/app";
 import { assetUrl, type DisplayProject, type Presentation } from "../../models/presentation";
 import { ApiError, request, sessionExpired } from "../../api/client";
 import ProjectIcon from "../../ui/ProjectIcon.vue";
+import ConfirmDialog from "../../ui/ConfirmDialog.vue";
 import Icon from "../../ui/Icon.vue";
+const confirmation = ref<InstanceType<typeof ConfirmDialog>>();
 const props = defineProps<{
   settings: Presentation;
   apps: AppEntry[];
@@ -70,8 +72,15 @@ function add(app: AppEntry) {
   });
   dirty.value = true;
 }
-function remove(project: DisplayProject) {
-  if (!confirm("从主页移除此展示项？应用数据将保留。")) return;
+async function remove(project: DisplayProject) {
+  if (
+    !(await confirmation.value?.ask(
+      "移除展示项？",
+      `${project.titleOverride || project.appId} 将从主页移除，应用数据会保留。`,
+      "移除",
+    ))
+  )
+    return;
   draft.value.projects = draft.value.projects.filter((item) => item.id !== project.id);
   dirty.value = true;
 }
@@ -106,7 +115,11 @@ async function save() {
 }
 async function reload() {
   if (saving.value) return;
-  if (dirty.value && !confirm("重新加载会放弃当前修改，确认继续？")) return;
+  if (
+    dirty.value &&
+    !(await confirmation.value?.ask("重新加载最新版本？", "当前修改将丢失。", "重新加载"))
+  )
+    return;
   saving.value = true;
   try {
     const latest = await request<Presentation>("/admin/api/portal", props.token, "GET", signal);
@@ -124,8 +137,16 @@ async function reload() {
     saving.value = false;
   }
 }
-function canLeave() {
-  return !saving.value && (!dirty.value || confirm("退出将放弃未保存的展示修改，确认继续？"));
+async function canLeave() {
+  return (
+    !saving.value &&
+    (!dirty.value ||
+      (await confirmation.value?.ask(
+        "放弃未保存的修改？",
+        "退出后展示配置将恢复为上次保存的版本。",
+        "放弃并退出",
+      )))
+  );
 }
 defineExpose({ canLeave });
 function keywords(project: DisplayProject, event: Event) {
@@ -155,6 +176,7 @@ onBeforeUnmount(() => {
 </script>
 <template>
   <section class="manager-panel" aria-label="展示配置" :aria-busy="saving">
+    <ConfirmDialog ref="confirmation" />
     <div :inert="saving" @input="dirty = true">
       <h2>个人资料</h2>
       <div class="profile-fields">
@@ -173,7 +195,7 @@ onBeforeUnmount(() => {
       </div>
       <h2>项目排序</h2>
       <p class="muted">拖动或用上下按钮调整顺序。排在前面的项目优先出现在首屏。</p>
-      <ol class="editor-list">
+      <TransitionGroup tag="ol" class="editor-list" name="rows">
         <li
           v-for="(project, index) in draft.projects"
           :key="project.id"
@@ -215,18 +237,22 @@ onBeforeUnmount(() => {
                 >{{ project.titleOverride || byId.get(project.appId)?.name || project.appId
                 }}<code>{{ project.appId }}</code></span
               >
-              <Icon :name="expanded === project.id ? 'up' : 'down'" :size="17" />
+              <Icon name="down" :size="17" />
             </button>
             <div class="edit-controls">
-              <label class="checkbox-label">
-                <input
-                  v-model="project.displayEnabled"
-                  type="checkbox"
-                  @change="dirty = true"
-                />
-                <Icon name="check" :size="16" />
+              <button
+                class="visibility-switch"
+                role="switch"
+                :aria-label="`显示 ${project.titleOverride || project.appId}`"
+                :aria-checked="project.displayEnabled"
+                @click="
+                  project.displayEnabled = !project.displayEnabled;
+                  dirty = true;
+                "
+              >
+                <span><Icon :name="project.displayEnabled ? 'check' : 'minus'" :size="12" /></span>
                 显示
-              </label>
+              </button>
               <button
                 class="icon-button"
                 :disabled="index === 0"
@@ -243,7 +269,9 @@ onBeforeUnmount(() => {
               >
                 <Icon name="arrowDown" :size="17" />
               </button>
-              <button class="text-button danger" @click="remove(project)">移除</button>
+              <button class="text-button danger" @click="remove(project)">
+                <Icon name="trash" :size="16" />移除
+              </button>
             </div>
           </div>
           <div v-if="expanded === project.id" class="project-attributes">
@@ -274,7 +302,7 @@ onBeforeUnmount(() => {
             /></label>
           </div>
         </li>
-      </ol>
+      </TransitionGroup>
       <div v-if="unlisted.length" class="add-projects">
         <h3>添加已登记项目</h3>
         <p class="muted">可添加已启用的公开托管应用，其他应用须先通过当前版本的离线审核。</p>
@@ -285,7 +313,7 @@ onBeforeUnmount(() => {
           :disabled="!(app.displayReady ?? app.offlineReady)"
           @click="add(app)"
         >
-          {{ app.name }}
+          <Icon name="plus" :size="16" />{{ app.name }}
           <span>{{ (app.displayReady ?? app.offlineReady) ? "添加" : "暂不可展示" }}</span>
         </button>
       </div>
@@ -301,7 +329,9 @@ onBeforeUnmount(() => {
         <span role="status" :class="dirty ? 'unsaved' : 'muted'"
           >版本 {{ draft.revision }} · {{ dirty ? "未保存" : "已同步" }}</span
         >
-        <button class="text-button" :disabled="saving || !dirty" @click="undo">撤销修改</button>
+        <button class="text-button" :disabled="saving || !dirty" @click="undo">
+          <Icon name="reset" :size="16" />撤销修改
+        </button>
         <button class="button primary" :disabled="saving || !dirty || conflict" @click="save">
           {{ saving ? "处理中…" : "保存修改" }}<Icon name="check" :size="16" />
         </button>

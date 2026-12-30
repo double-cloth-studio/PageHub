@@ -7,10 +7,12 @@ const emit = defineEmits<{ close: []; pause: []; reset: [] }>();
   <section class="game-interface" aria-label="桌面贪吃蛇">
     <div class="game-hud">
       <div>
-        得分 <strong class="mono">{{ String(score).padStart(3, "0") }}</strong>
+        <Icon name="trophy" :size="16" />得分
+        <strong :key="score" class="mono">{{ String(score).padStart(3, "0") }}</strong>
       </div>
       <div>
-        速度 <strong class="mono">{{ speed }}</strong> 格/秒
+        <Icon name="speed" :size="16" />速度
+        <strong :key="speed" class="mono">{{ speed }}</strong> 格/秒
       </div>
       <button
         class="text-button"
@@ -30,6 +32,10 @@ const emit = defineEmits<{ close: []; pause: []; reset: [] }>();
       class="game-result"
       :class="{ collision: mode === 'GAME_DEAD' }"
     >
+      <Icon
+        :name="mode === 'GAME_DEAD' ? 'alert' : mode === 'GAME_WON' ? 'trophy' : 'pause'"
+        :size="32"
+      />
       <h2 aria-live="polite">
         {{ mode === "GAME_DEAD" ? "游戏结束" : mode === "GAME_WON" ? "已通关" : "游戏暂停" }}
       </h2>
@@ -39,9 +45,11 @@ const emit = defineEmits<{ close: []; pause: []; reset: [] }>();
           继续游戏<Icon name="play" :size="16" />
         </button>
         <button class="button" :class="{ primary: mode !== 'GAME_PAUSED' }" @click="emit('reset')">
-          重新开始
+          <Icon name="reset" :size="16" />重新开始
         </button>
-        <button class="text-button" @click="emit('close')">返回首页</button>
+        <button class="text-button" @click="emit('close')">
+          <Icon name="back" :size="16" />返回首页
+        </button>
       </div>
     </div>
     <p v-if="desktop" class="game-help">

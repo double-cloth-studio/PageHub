@@ -90,7 +90,7 @@ func TestRejectInvalidConfiguration(t *testing.T) {
 		"port collision":       strings.Replace(base, "port: 8091", "port: 8080", 1),
 		"admin exposure":       strings.Replace(base, "bind: 127.0.0.1", "bind: 0.0.0.0", 1),
 		"duplicate id":         strings.Replace(base, "id: whalgebra", "id: travel-diary", 1),
-		"remote icon":          strings.Replace(base, "/assets/projects/whalgebra.ico", "//example.com/icon.ico", 1),
+		"remote icon":          strings.Replace(base, "/assets/projects/whalgebra.svg", "//example.com/icon.ico", 1),
 		"overlapping route":    strings.Replace(base, "path: /calc/", "path: /diary/calc/", 1),
 		"traversal":            strings.Replace(base, "source_file: dist/Whalgebra.html", "source_file: ../outside.html", 1),
 		"secret":               strings.Replace(base, "      TRAVEL_WRITE_MODE: local", "      ADMIN_PASSWORD: secret", 1),

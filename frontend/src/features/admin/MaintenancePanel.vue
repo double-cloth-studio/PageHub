@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref } from "vue";
+import Icon from "../../ui/Icon.vue";
 import Modal from "../../ui/Modal.vue";
 import { isExample, request, sessionExpired } from "../../api/client";
 import {
@@ -142,7 +143,7 @@ onBeforeUnmount(() => {
     <p v-if="loading" role="status">正在核对远程 commit 与当前登记…</p>
     <div v-if="error" role="alert">
       <p>{{ error }}</p>
-      <button class="button" @click="loadPlan">重试读取计划</button>
+      <button class="button" @click="loadPlan"><Icon name="reset" :size="16" />重试读取计划</button>
     </div>
     <form autocomplete="off" @submit.prevent="submit">
       <label v-if="action === 'restore'"
@@ -165,7 +166,9 @@ onBeforeUnmount(() => {
         type="submit"
         :disabled="!ready"
       >
-        确认{{ actionLabels[action] }}
+        <Icon :name="action === 'backup' ? 'archive' : 'alert'" :size="17" />确认{{
+          actionLabels[action]
+        }}
       </button>
     </form>
   </Modal>

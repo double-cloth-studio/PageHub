@@ -140,7 +140,7 @@ export function createDemoApi({
         name: "Whalgebra",
         description: "在浏览器里完成日常计算与数学运算",
         path: "/calc/",
-        iconPath: "/assets/projects/whalgebra.ico",
+        iconPath: "/assets/projects/whalgebra.svg",
         managed: true,
         driver: "managed-static",
         commit: "d".repeat(40),

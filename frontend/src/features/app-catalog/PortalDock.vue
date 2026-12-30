@@ -50,7 +50,7 @@ const summary = computed(() =>
     <p v-if="catalogError" class="message error" role="alert">{{ catalogError }}</p>
     <p v-else-if="snapshot" class="message">正在使用静态清单，实时状态暂不可用。</p>
     <ul class="service-list">
-      <li v-for="app in apps" :key="app.id">
+      <li v-for="(app, index) in apps" :key="app.id" :style="{ '--order': Math.min(index, 6) }">
         <a :href="app.publicUrl || app.path" target="_blank" rel="noopener">
           <ProjectIcon :src="app.iconPath" :name="app.name" :id="app.id" />{{ app.name }}
           <AppStatus :state="app.state" />

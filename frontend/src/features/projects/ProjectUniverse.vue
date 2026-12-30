@@ -361,7 +361,11 @@ onBeforeUnmount(() => {
 <template>
   <main ref="root" class="project-universe" aria-label="项目空间" tabindex="-1">
     <header class="universe-header">
-      <a class="project-brand" :href="homeUrl" aria-label="PageHub 首页" @click.prevent="emit('close')"
+      <a
+        class="project-brand"
+        :href="homeUrl"
+        aria-label="PageHub 首页"
+        @click.prevent="emit('close')"
         ><Brand
       /></a>
       <button class="text-button back-button" aria-label="返回首页" @click="emit('close')">
@@ -427,7 +431,11 @@ onBeforeUnmount(() => {
         >
       </div>
       <ul v-if="list && matches.length" class="project-list" aria-label="项目列表">
-        <li v-for="app in matches" :key="app.id">
+        <li
+          v-for="(app, index) in matches"
+          :key="app.id"
+          :style="{ '--order': Math.min(index, 6) }"
+        >
           <a :href="app.publicUrl || app.path" target="_blank" rel="noopener">
             <ProjectIcon :src="app.iconPath" :name="app.name" :id="app.id" />
             <div>

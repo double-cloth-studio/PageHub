@@ -2,6 +2,7 @@
 import { onMounted, ref } from "vue";
 import { loadCatalog } from "../src/api/client";
 import { kindLabels, type AppEntry } from "../src/models/app";
+import "../src/ui/portal.css";
 import Brand from "../src/ui/Brand.vue";
 import Icon from "../src/ui/Icon.vue";
 import ProjectIcon from "../src/ui/ProjectIcon.vue";
@@ -41,7 +42,7 @@ onMounted(async () => {
           打开 {{ app.name }} 在线示例<Icon name="external" :size="16" />
         </a>
       </template>
-      <h1 v-else-if="!loading">未找到示例项目</h1>
+      <h1 v-else-if="!loading"><Icon name="search" />未找到示例项目</h1>
       <a class="button" href="./"><Icon name="back" :size="16" />返回示例首页</a>
     </section>
   </main>

@@ -1,6 +1,16 @@
 <script setup lang="ts">
 defineProps<{ name: string; size?: number }>();
 const paths: Record<string, string> = {
+  filter: "M3 4h18l-7 8v8l-4-2v-6z",
+  key: "M14 13a5.5 5.5 0 1 0-3-3l-8 8v3h4v-3h3v-2zM16 7h.01",
+  box: "m3 7 9-5 9 5v10l-9 5-9-5zM3 7l9 5 9-5M12 12v10",
+  layers: "m2 7 10-5 10 5-10 5zM2 12l10 5 10-5M2 17l10 5 10-5",
+  trash: "M3 6h18M9 6V3h6v3M6 6l1 15h10l1-15M10 10v7m4-7v7",
+  archive: "M3 4h18v5H3zM5 9v11h14V9m-9 4h4",
+  upload: "M12 16V3m-6 6 6-6 6 6M4 15v5h16v-5",
+  restore: "M12 3v13m-6-6 6 6 6-6M4 15v5h16v-5",
+  speed: "M3 18a10 10 0 1 1 18 0H3zm9-4 5-6",
+  trophy: "M7 3h10v6a5 5 0 1 1-10 0zM7 5H3v2a5 5 0 0 0 5 5M17 5h4v2a5 5 0 0 1-5 5M12 14v6m-5 1h10",
   list: "M8 6h13M8 12h13M8 18h13M3 6h1m-1 6h1m-1 6h1",
   square: "M5 5h14v14H5z",
   stop: "M5 5h14v14H5z",
@@ -42,6 +52,7 @@ const paths: Record<string, string> = {
 </script>
 <template>
   <svg
+    :data-icon="name"
     :width="size || 20"
     :height="size || 20"
     viewBox="0 0 24 24"

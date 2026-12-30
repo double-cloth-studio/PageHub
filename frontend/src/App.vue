@@ -89,7 +89,9 @@ const homeUrl = import.meta.env.BASE_URL;
 const apps = ref<AppEntry[]>([]);
 const tokenInput = ref("");
 const token = ref("");
-const adminMode = computed(() => isExample ? !!token.value : /^\/admin\/?$/.test(location.pathname));
+const adminMode = computed(() =>
+  isExample ? !!token.value : /^\/admin\/?$/.test(location.pathname),
+);
 const loading = ref(false);
 const notice = ref("");
 const error = ref("");
@@ -665,6 +667,7 @@ onBeforeUnmount(() => {
                 credentialField?.focus();
               "
             >
+              <Icon :name="method === 'password' ? 'lock' : 'key'" :size="16" />
               {{ method === "password" ? "密码登录" : "兼容 Token" }}
             </button>
           </div>
@@ -683,7 +686,11 @@ onBeforeUnmount(() => {
           />
           <p v-if="error" class="message error" role="alert">{{ error }}</p>
           <p v-if="notice" class="message" role="status">{{ notice }}</p>
-          <button class="button primary" :disabled="loginBusy || !tokenInput.trim()">
+          <button
+            class="button primary"
+            :aria-busy="loginBusy"
+            :disabled="loginBusy || !tokenInput.trim()"
+          >
             {{ loginBusy ? "验证中…" : "连接管理端" }}<Icon name="arrow" :size="18" />
           </button>
         </form>

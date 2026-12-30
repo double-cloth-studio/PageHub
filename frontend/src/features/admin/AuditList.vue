@@ -15,7 +15,9 @@ function formatTime(value?: string) {
 <template>
   <section class="audit-panel" aria-label="最近任务与审计" :aria-busy="loading">
     <p v-if="!jobs.length && !failed" class="empty-copy" role="status">
-      {{ loading ? "正在读取任务…" : "暂无任务记录。" }}
+      <Icon :name="loading ? 'clock' : 'tasks'" :size="28" />{{
+        loading ? "正在读取任务…" : "暂无任务记录。"
+      }}
     </p>
     <details v-for="job in jobs" :key="job.id">
       <summary>

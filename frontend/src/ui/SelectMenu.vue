@@ -1,0 +1,164 @@
+<script setup lang="ts">
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, useId } from "vue";
+import Icon from "./Icon.vue";
+
+const props = defineProps<{
+  label: string;
+  options: readonly { title: string; value: string; icon: string }[];
+  icon?: string;
+}>();
+const value = defineModel<string>({ required: true });
+const selected = computed(() => props.options.findIndex((item) => item.value === value.value));
+const id = useId();
+const field = ref<HTMLElement>();
+const active = ref(-1);
+const open = computed(() => active.value >= 0);
+function highlight(index: number) {
+  active.value = (index + props.options.length) % props.options.length;
+  nextTick(() =>
+    document.getElementById(id + "-" + active.value)?.scrollIntoView({ block: "nearest" }),
+  );
+}
+function choose(index: number) {
+  value.value = props.options[index]!.value;
+  active.value = -1;
+}
+function keyboard(event: KeyboardEvent) {
+  if (event.altKey || event.ctrlKey || event.metaKey || event.isComposing) return;
+  switch (event.key) {
+    case "ArrowDown":
+    case "ArrowUp":
+      highlight(open.value ? active.value + (event.key === "ArrowDown" ? 1 : -1) : selected.value);
+      break;
+    case "Home":
+      highlight(0);
+      break;
+    case "End":
+      highlight(props.options.length - 1);
+      break;
+    case "Escape":
+      if (!open.value) return;
+      active.value = -1;
+      break;
+    case "Enter":
+    case " ":
+      if (open.value) choose(active.value);
+      else highlight(selected.value);
+      break;
+    default:
+      return;
+  }
+  event.preventDefault();
+  event.stopPropagation();
+}
+function outside(event: PointerEvent) {
+  if (!field.value?.contains(event.target as Node)) active.value = -1;
+}
+onMounted(() => document.addEventListener("pointerdown", outside));
+onBeforeUnmount(() => document.removeEventListener("pointerdown", outside));
+</script>
+<template>
+  <div ref="field" class="select-field">
+    <button
+      type="button"
+      class="select-trigger"
+      role="combobox"
+      aria-haspopup="listbox"
+      :aria-label="label"
+      :aria-expanded="open"
+      :aria-controls="id"
+      :aria-activedescendant="open ? id + '-' + active : undefined"
+      @keydown="keyboard"
+      @blur="active = -1"
+      @click="open ? (active = -1) : highlight(selected)"
+    >
+      <Icon :name="icon || options[selected]?.icon || 'grid'" :size="17" />
+      {{ options[selected]?.title }}
+      <Icon name="down" :size="16" />
+    </button>
+    <ul v-show="open" :id="id" role="listbox" :aria-label="label" @mousedown.prevent>
+      <li
+        v-for="(item, index) in options"
+        :id="id + '-' + index"
+        :key="item.value"
+        role="option"
+        :aria-selected="value === item.value"
+        :class="{ highlighted: active === index }"
+        @pointermove="active = index"
+        @click="choose(index)"
+      >
+        <Icon :name="item.icon" :size="17" />{{ item.title }}
+        <Icon v-if="value === item.value" name="check" :size="16" />
+      </li>
+    </ul>
+  </div>
+</template>
+<style scoped>
+.select-field {
+  position: relative;
+  min-width: 0;
+}
+.select-trigger,
+li {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 12px;
+  width: 100%;
+  min-height: 42px;
+  border-radius: var(--radius);
+  white-space: nowrap;
+  cursor: pointer;
+}
+.select-trigger {
+  background: var(--surface);
+  border: 1px solid var(--control);
+  box-shadow: var(--inset);
+}
+.select-trigger:is(:hover, [aria-expanded="true"]) {
+  border-color: var(--muted);
+  background: var(--raised);
+}
+svg:last-child {
+  margin-left: auto;
+  transition: transform var(--ease);
+}
+[aria-expanded="true"] svg:last-child {
+  transform: rotate(180deg);
+}
+ul {
+  position: absolute;
+  z-index: 4;
+  inset: calc(100% + 6px) 0 auto auto;
+  min-width: max(100%, 172px);
+  overflow-y: auto;
+  max-height: min(320px, 50dvh);
+  background: var(--surface);
+  border: 1px solid var(--edge);
+  box-shadow: var(--shadow);
+  border-radius: 12px;
+  padding: 4px;
+  animation: reveal var(--panel);
+}
+li {
+  color: var(--muted);
+}
+li.highlighted {
+  color: var(--fg);
+  background: var(--hover);
+}
+li[aria-selected="true"] {
+  color: var(--strong);
+}
+li[aria-selected="true"] svg:last-child {
+  color: var(--success);
+}
+@media (pointer: coarse), (max-width: 767px) {
+  .select-trigger,
+  li {
+    min-height: 44px;
+    gap: 6px;
+    padding-inline: 8px;
+  }
+}
+</style>

@@ -13,6 +13,8 @@ import type { Presentation } from "../../models/presentation";
 import { searchProjects } from "../projects/project-search";
 import Icon from "../../ui/Icon.vue";
 import { gsap } from "gsap";
+import ConfirmDialog from "../../ui/ConfirmDialog.vue";
+import SelectMenu from "../../ui/SelectMenu.vue";
 import Brand from "../../ui/Brand.vue";
 import SearchField from "../../ui/SearchField.vue";
 import AuditList from "./AuditList.vue";
@@ -45,6 +47,23 @@ const sections = [
 ] as const;
 type Section = (typeof sections)[number]["title"];
 const section = ref<Section>("应用管理");
+const confirmation = ref<InstanceType<typeof ConfirmDialog>>();
+const modules = sections.map((item) => ({ ...item, value: item.title }));
+const typeIcons: Record<AppEntry["kind"], string> = {
+  static: "code",
+  image: "box",
+  compose: "layers",
+  external: "external",
+  "external-compose": "layers",
+};
+const types = [
+  { title: "全部类型", value: "all", icon: "grid" },
+  ...Object.entries(kindLabels).map(([value, title]) => ({
+    value,
+    title,
+    icon: typeIcons[value as AppEntry["kind"]],
+  })),
+];
 const exitLabel = isExample ? "返回门户" : "退出登录";
 const workspace = ref<HTMLElement>();
 const content = ref<HTMLElement>();
@@ -67,7 +86,11 @@ async function action(app: AppEntry, operation: Action, approval?: unknown) {
   if (
     !approval &&
     operation !== "start" &&
-    !window.confirm(`确认${actionLabels[operation]} ${app.name}？当前连接可能中断。`)
+    !(await confirmation.value?.ask(
+      `${actionLabels[operation]} ${app.name}？`,
+      "当前连接可能中断。",
+      "确认" + actionLabels[operation],
+    ))
   )
     return;
   busy.value[app.id] = true;
@@ -144,8 +167,8 @@ function beginPlatformUpdate() {
   );
 }
 
-function logout() {
-  if (!editor.value || editor.value.canLeave()) emit("logout");
+async function logout() {
+  if ((!editor.value || (await editor.value.canLeave())) && !signal.aborted) emit("logout");
 }
 
 watch(section, async (next) => {
@@ -197,10 +220,23 @@ onBeforeUnmount(() => {
 <template>
   <div class="admin-dashboard">
     <nav aria-label="管理导航">
-      <a v-if="isExample" href="./" class="admin-brand" aria-label="返回门户" @click.prevent="logout">
+      <a
+        v-if="isExample"
+        href="./"
+        class="admin-brand"
+        aria-label="返回门户"
+        @click.prevent="logout"
+      >
         <Brand />
       </a>
-      <a v-else href="/" class="admin-brand" target="_blank" rel="noopener" aria-label="打开 PageHub 首页">
+      <a
+        v-else
+        href="/"
+        class="admin-brand"
+        target="_blank"
+        rel="noopener"
+        aria-label="打开 PageHub 首页"
+      >
         <Brand />
       </a>
       <button
@@ -212,19 +248,16 @@ onBeforeUnmount(() => {
       >
         <Icon :name="item.icon" :size="19" />{{ item.title }}
       </button>
-      <div class="select-field">
-        <select v-model="section" aria-label="管理模块">
-          <option v-for="item in sections" :key="item.title">{{ item.title }}</option>
-        </select>
-        <Icon name="down" :size="18" />
-      </div>
+      <SelectMenu v-model="section" label="管理模块" :options="modules" />
       <button class="logout" :aria-label="exitLabel" :title="exitLabel" @click="logout">
         <Icon :name="isExample ? 'back' : 'logout'" :size="18" /><span>{{ exitLabel }}</span>
       </button>
     </nav>
     <main ref="workspace" class="workspace">
       <div class="admin-inner">
-        <p v-if="isExample" class="muted">管理演示 · 操作只在当前标签页生效，刷新即可还原。</p>
+        <p v-if="isExample" class="muted demo-hint">
+          管理演示 · 操作只在当前标签页生效，刷新即可还原。
+        </p>
         <header class="admin-heading">
           <h1>{{ section }}</h1>
           <button
@@ -269,15 +302,7 @@ onBeforeUnmount(() => {
           <template v-if="section === '应用管理'">
             <div class="toolbar">
               <SearchField v-model="query" label="搜索应用" />
-              <div class="select-field">
-                <select v-model="kind" aria-label="应用类型">
-                  <option value="all">全部类型</option>
-                  <option v-for="(label, value) in kindLabels" :value="value" :key="value">
-                    {{ label }}
-                  </option>
-                </select>
-                <Icon name="down" :size="18" />
-              </div>
+              <SelectMenu v-model="kind" label="应用类型" :options="types" icon="filter" />
             </div>
             <AppCatalog
               v-if="filtered.length"
@@ -286,9 +311,13 @@ onBeforeUnmount(() => {
               @action="action"
               @maintenance="beginMaintenance"
             />
-            <p v-else-if="loading" class="empty-copy" role="status">正在加载应用…</p>
+            <p v-else-if="loading" class="empty-copy" role="status">
+              <Icon name="clock" />正在加载应用…
+            </p>
             <p v-else-if="!catalogError" class="empty-copy">
-              {{ apps.length ? "没有匹配的应用。" : "暂无已登记的应用。" }}
+              <Icon name="search" :size="28" />{{
+                apps.length ? "没有匹配的应用。" : "暂无已登记的应用。"
+              }}
               <button
                 v-if="apps.length"
                 class="text-button"
@@ -323,7 +352,7 @@ onBeforeUnmount(() => {
             @expired="emit('expired')"
           />
           <section v-if="section === '平台维护'" class="maintenance-intro">
-            <h2>更新 PageHub</h2>
+            <h2><Icon name="upload" :size="22" />更新 PageHub</h2>
             <p>
               读取更新计划并核对当前版本与目标版本。更新期间管理服务会重启，已提交的任务可在重新登录后查看。
             </p>
@@ -334,6 +363,7 @@ onBeforeUnmount(() => {
         </div>
       </div>
     </main>
+    <ConfirmDialog ref="confirmation" />
     <MaintenancePanel
       v-if="maintenance"
       :key="maintenance.app.id + maintenance.action"

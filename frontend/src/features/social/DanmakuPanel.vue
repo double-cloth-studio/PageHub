@@ -2,8 +2,10 @@
 import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { ApiError, isExample, request, sessionExpired } from "../../api/client";
 import Modal from "../../ui/Modal.vue";
+import ConfirmDialog from "../../ui/ConfirmDialog.vue";
 import Icon from "../../ui/Icon.vue";
 import { insertMessage, mergeHistory, type Message } from "./messages";
+const confirmation = ref<InstanceType<typeof ConfirmDialog>>();
 const props = defineProps<{ open: boolean; token: string }>();
 const emit = defineEmits<{ close: []; expired: []; message: [message: Message] }>();
 const flying = defineModel<boolean>("flying", { default: false });
@@ -125,7 +127,16 @@ async function send() {
   }
 }
 async function remove(message: Message) {
-  if (deleting.value || !confirm("删除这条弹幕？访客将无法再看到它。")) return;
+  if (
+    deleting.value ||
+    !(await confirmation.value?.ask(
+      "删除这条弹幕？",
+      `“${message.content}” 将从访客的消息列表移除。`,
+      "确认删除",
+    )) ||
+    signal.aborted
+  )
+    return;
   deleting.value = message.id;
   error.value = "";
   try {
@@ -247,6 +258,7 @@ onBeforeUnmount(() => {
 });
 </script>
 <template>
+  <ConfirmDialog ref="confirmation" />
   <component
     :is="token ? 'section' : Modal"
     v-if="open"
@@ -264,6 +276,7 @@ onBeforeUnmount(() => {
         <Icon name="close" />
       </button>
       <button v-else class="button" :disabled="changing || !available" @click="toggle">
+        <Icon :name="enabled ? 'pause' : 'play'" :size="16" />
         {{ changing ? "处理中…" : enabled ? "暂停发布" : "恢复发布" }}
       </button>
     </div>
@@ -308,7 +321,7 @@ onBeforeUnmount(() => {
     <h3 class="history-heading">
       最近弹幕 <span class="mono muted">{{ messages.length }}</span>
     </h3>
-    <ol class="message-history">
+    <TransitionGroup tag="ol" class="message-history" name="rows">
       <li v-for="message in messages" :key="message.id">
         <div>
           <p>{{ message.content }}</p>
@@ -322,11 +335,13 @@ onBeforeUnmount(() => {
           :disabled="!!deleting"
           @click="remove(message)"
         >
-          {{ deleting === message.id ? "删除中…" : "删除" }}
+          <Icon name="trash" :size="16" />{{ deleting === message.id ? "删除中…" : "删除" }}
         </button>
       </li>
-    </ol>
-    <p v-if="!messages.length && available" class="empty-copy">还没有人留言。</p>
+    </TransitionGroup>
+    <p v-if="!messages.length && available" class="empty-copy">
+      <Icon name="message" :size="24" />还没有人留言。
+    </p>
   </component>
 </template>
 <style scoped>
@@ -378,7 +393,26 @@ textarea {
   font-size: 15px;
 }
 .social-management {
-  max-width: 800px;
+  max-width: 820px;
+  background: var(--sheet);
+  padding: clamp(14px, 2vw, 24px);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+}
+.message-history li {
+  transition: background-color var(--ease);
+}
+.message-history li:hover {
+  background: var(--surface);
+}
+.history-heading span {
+  display: inline-block;
+  padding: 0 7px;
+  background: var(--raised);
+  border-radius: 5px;
+}
+.composer-bottom .mono {
+  transition: color var(--ease);
 }
 @media (max-width: 359px) {
   .composer-bottom {
