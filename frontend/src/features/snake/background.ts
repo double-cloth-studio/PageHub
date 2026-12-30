@@ -1,5 +1,5 @@
-export const bitesPerSlide = 3;
-export const secondsWithoutFood = 60;
+export const bitesPerSlide = 5;
+export const secondsWithoutFood = 90;
 
 // 只累计棋盘运行时未进食的时长。进食重置计时，切图才清空次数。
 export function createSlideClock() {

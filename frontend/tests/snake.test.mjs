@@ -15,42 +15,48 @@ const { searchProjects } = await loadModule(
   "../src/features/projects/project-search.ts",
 );
 
-test("每次进食重新计时，累计运行超过 60 秒仍等到第 3 次进食才切图", () => {
+test("每次进食重新计时，累计运行超过 90 秒仍等到第 5 次进食才切图", () => {
   const clock = createSlideClock();
   assert.equal(clock.tick(0, false), undefined);
-  assert.equal(clock.tick(59_000, true), undefined);
-  assert.equal(clock.tick(60_000, false), undefined);
-  assert.equal(clock.tick(118_000, true), undefined);
-  assert.equal(clock.tick(177_999, false), undefined);
-  assert.equal(clock.tick(178_000, true), "bite");
-  assert.equal(clock.tick(178_125, false), undefined);
-  assert.equal(clock.tick(237_999, false), undefined);
-  assert.equal(clock.tick(238_000, false), "timer");
+  assert.equal(clock.tick(89_000, true), undefined);
+  assert.equal(clock.tick(90_000, false), undefined);
+  assert.equal(clock.tick(178_000, true), undefined);
+  assert.equal(clock.tick(200_000, true), undefined);
+  assert.equal(clock.tick(220_000, true), undefined);
+  assert.equal(clock.tick(267_999, false), undefined);
+  assert.equal(clock.tick(268_000, true), "bite");
+  assert.equal(clock.tick(268_125, false), undefined);
+  assert.equal(clock.tick(357_999, false), undefined);
+  assert.equal(clock.tick(358_000, false), "timer");
 });
 
-test("连续 60 秒未进食才超时，暂停不计时，切图后清空进食次数", () => {
+test("连续 90 秒未进食才超时，暂停不计时，切图后清空进食次数", () => {
   const clock = createSlideClock();
   assert.equal(clock.tick(0, false), undefined);
-  assert.equal(clock.tick(60_000, false), "timer");
-  assert.equal(clock.tick(65_000, true), undefined);
-  assert.equal(clock.tick(70_000, true), undefined);
-  assert.equal(clock.tick(80_000, false), undefined);
+  assert.equal(clock.tick(90_000, false), "timer");
+  assert.equal(clock.tick(95_000, true), undefined);
+  assert.equal(clock.tick(100_000, true), undefined);
+  assert.equal(clock.tick(110_000, false), undefined);
   clock.pause();
-  assert.equal(clock.tick(180_000, false), undefined);
-  assert.equal(clock.tick(229_999, false), undefined);
-  assert.equal(clock.tick(230_000, false), "timer");
-  assert.equal(clock.tick(231_000, true), undefined);
-  assert.equal(clock.tick(232_000, true), undefined);
-  assert.equal(clock.tick(233_000, true), "bite");
+  assert.equal(clock.tick(210_000, false), undefined);
+  assert.equal(clock.tick(289_999, false), undefined);
+  assert.equal(clock.tick(290_000, false), "timer");
+  assert.equal(clock.tick(291_000, true), undefined);
+  assert.equal(clock.tick(292_000, true), undefined);
+  assert.equal(clock.tick(292_250, true), undefined);
+  assert.equal(clock.tick(292_500, true), undefined);
+  assert.equal(clock.tick(293_000, true), "bite");
 });
 
 test("与超时同一步进食时优先计入进食，不额外切图", () => {
   const clock = createSlideClock();
   assert.equal(clock.tick(0, false), undefined);
-  assert.equal(clock.tick(60_000, true), undefined);
-  assert.equal(clock.tick(120_000, true), undefined);
-  assert.equal(clock.tick(180_000, true), "bite");
-  assert.equal(clock.tick(180_125, true), undefined);
+  assert.equal(clock.tick(90_000, true), undefined);
+  assert.equal(clock.tick(180_000, true), undefined);
+  assert.equal(clock.tick(270_000, true), undefined);
+  assert.equal(clock.tick(360_000, true), undefined);
+  assert.equal(clock.tick(450_000, true), "bite");
+  assert.equal(clock.tick(450_125, true), undefined);
 });
 
 test("切图波纹从被吃掉的食物中心扩散，未进食时从画面中心扩散", () => {
