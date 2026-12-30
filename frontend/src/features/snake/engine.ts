@@ -21,6 +21,52 @@ export function hamiltonian(columns: number, rows: number): Cell[] {
   return route;
 }
 
+// 每组数字是依次经过的行（纵向移动时为列）。同一图形可以向两侧翻转。
+function* pathLevels(span: number, start: number, end: number, width: number, score: number) {
+  const middle = Math.round((start + end) / 2);
+  // 两次折返最多多走四倍波幅，额外路程不超过直达距离的一半或 16 格。
+  const drift = Math.abs(end - start);
+  const distance = span + drift;
+  const height = Math.min(4, Math.floor(distance / 8));
+  const offsets = score % 4 < 2 ? [height, -height] : [-height, height];
+  const bends = offsets.map((h) => [start, middle + h, middle - h, end]);
+  const waves = offsets.map((h) => [start, start + h, middle, end + h, end]);
+  const patterns = score % 2 ? [waves, bends] : [bends, waves];
+
+  const steps = Math.min(5, Math.floor(span / 4), Math.floor(drift / 3));
+  if (steps >= 2) {
+    const stairs = Array.from({ length: steps + 1 }, (_, i) =>
+      start + Math.round(((end - start) * i) / steps),
+    );
+    if (score % 3 === 2 || drift >= span / 2) patterns.unshift([stairs]);
+    else patterns.push([stairs]);
+  } else if (score % 3 === 2) {
+    const arches = offsets.map((h) => [start, start + h, middle + 2 * h, end + h, end]);
+    patterns.unshift(arches);
+  }
+
+  // 跨距较短或没有空间容纳完整图形时，尝试简单的单次折返。
+  const rise = Math.min(5, Math.floor(distance / 4));
+  patterns.push([
+    [start, Math.min(start, end) - rise, end],
+    [start, Math.max(start, end) + rise, end],
+  ]);
+  for (const pair of patterns) {
+    const valid = pair.filter(
+      (levels) =>
+        levels.length * 3 <= span &&
+        levels.every((value, i) =>
+          value >= 0 && value < width && (!i || Math.abs(value - levels[i - 1]!) >= 2),
+        ),
+    );
+    if (!valid.length) continue;
+    yield valid;
+    // 去掉首段或尾段，可从侧面起步或进食，不必紧贴蛇身打小弯。
+    yield valid.map((levels) => levels.slice(1));
+    yield valid.map((levels) => levels.slice(0, -1));
+  }
+}
+
 export class SnakeEngine {
   cells: Cell[] = [];
   food: Cell | null = null;
@@ -228,37 +274,110 @@ export class SnakeEngine {
     return this.search(body, body[0]!, body[body.length - 1]!);
   }
 
+  // 模拟吞食后的蛇身，确认还能追到尾巴才采用整条路线。
+  private safeMeal(path: Cell[]) {
+    const length = this.cells.length + (this.recycling ? 0 : 1);
+    const future = [...path].reverse().concat(this.cells).slice(0, length);
+    return this.escape(future).reachable;
+  }
+
+  // 按首页的窄屏和矮屏布局估算文字范围，不把文字当成碰撞边界。
+  private overText({ x, y }: Cell) {
+    const narrow = this.columns < 32;
+    const compact = this.rows <= 26 && this.columns > this.rows;
+    return (
+      Math.abs((x + 0.5) / this.columns - 0.5) < (narrow ? 0.38 : 0.18) &&
+      Math.abs((y + 0.5) / this.rows - (compact ? 0.33 : 0.48)) < (narrow ? 0.06 : 0.09)
+    );
+  }
+
+  private patternedPath(target: Cell) {
+    const [head, neck, third] = this.cells;
+    const horizontal = Math.abs(target.x - head.x) >= Math.abs(target.y - head.y);
+    const along = horizontal ? "x" : "y";
+    const across = horizontal ? "y" : "x";
+    const delta = target[along] - head[along];
+    const span = Math.abs(delta);
+    if (span < 9) return;
+
+    const width = horizontal ? this.rows : this.columns;
+    const patterns = pathLevels(span, head[across], target[across], width, this.score);
+    // 进食前每步至少腾出一格，只穿过在上一步就已腾空的旧蛇身。
+    const release = new Map(this.cells.map((cell, i) => [this.key(cell), this.cells.length - i]));
+    // 主轴只向目标推进，每段至少推进三格，路线不会自交。
+    const trace = (lanes: number[]) => {
+      const path: Cell[] = [];
+      let point = head;
+      const line = (axis: "x" | "y", to: number) => {
+        const step = Math.sign(to - point[axis]);
+        while (point[axis] !== to) {
+          point = { ...point, [axis]: point[axis] + step };
+          if ((release.get(this.key(point)) ?? 0) > path.length) return false;
+          path.push(point);
+        }
+        return true;
+      };
+      for (const [i, level] of lanes.entries()) {
+        const stop = head[along] + Math.round((delta * (i + 1)) / lanes.length);
+        if (!line(across, level) || !line(along, stop)) return;
+      }
+      if (line(across, target[across])) return path;
+    };
+
+    const justTurned = third && head.x !== third.x && head.y !== third.y;
+    let fallback: Cell[] | undefined;
+    for (const pair of patterns) {
+      let best: Cell[] | undefined;
+      let bestOverlap = Infinity;
+      for (const lanes of pair) {
+        const path = trace(lanes);
+        if (!path || (best && path.length > best.length)) continue;
+        if (justTurned && path[0]!.x !== neck.x && path[0]!.y !== neck.y) {
+          if (!fallback && this.safeMeal(path)) fallback = path;
+          continue;
+        }
+        // 偶尔在同一图形的两个朝向间比较文字遮挡，不为避字增加路程或拐角。
+        let overlap = 0;
+        if (this.score % 3 === 0 && pair.length > 1) {
+          for (const cell of path) if (this.overText(cell)) overlap++;
+        }
+        if (overlap >= bestOverlap || !this.safeMeal(path)) continue;
+        if (!overlap) return path;
+        best = path;
+        bestOverlap = overlap;
+      }
+      if (best) return best;
+    }
+    return fallback;
+  }
+
   private foodPath(target: Cell) {
+    const pattern = this.patternedPath(target);
+    if (pattern) return pattern;
     const path: Cell[] = [];
     let point = this.cells[0]!;
-    if (!this.search(this.cells, target, point).reachable) return path;
+    if (!this.search(this.cells, target, point).reachable) return;
     let steps = this.distances[this.key(point)]! - 1;
     let heading = vectors[this.direction];
-    // 等长路线间随机选择，偏好直行，避免每格都拐弯。
+    // 近处或空间不足时沿距离递减的方向走，能直行就不额外拐弯。
     while (steps > 0) {
       const choices = directions.filter(({ x, y }) => {
         const next = { x: point.x + x, y: point.y + y };
         return this.inside(next) && this.distances[this.key(next)] === steps;
       });
-      if (!choices.includes(heading) || (choices.length > 1 && this.random() < 0.4))
-        heading = choices[Math.floor(this.random() * choices.length)]!;
+      if (!choices.includes(heading)) heading = choices[0]!;
       point = { x: point.x + heading.x, y: point.y + heading.y };
       path.push(point);
       steps--;
     }
-    return path;
+    if (path.length && this.safeMeal(path)) return path;
   }
 
   private autoNext(head: Cell): Cell {
     const destination = this.plan.at(-1);
     if (this.food && (!destination || !same(destination, this.food))) {
       const path = this.foodPath(this.food);
-      if (path.length) {
-        // 模拟吞食后的蛇身，确认还能追到尾巴才采用整条路线。
-        const length = this.cells.length + (this.recycling ? 0 : 1);
-        const future = [...path].reverse().concat(this.cells).slice(0, length);
-        if (this.escape(future).reachable) this.plan = path;
-      }
+      if (path) this.plan = path;
     }
     // 中途投喂的新目标暂时不安全时，沿已验证的路线走一步，再尝试改道。
     if (this.plan.length) return this.plan.shift()!;
@@ -266,7 +385,7 @@ export class SnakeEngine {
       const index = this.indices[this.key(head)]!;
       return this.route[(index + 1) % this.route.length]!;
     }
-    // 脱离回路后，随机挑选仍有退路的邻格，避免紧贴尾巴原地绕圈。
+    // 脱离回路后先找仍有退路的邻格，条件相同时延续当前朝向。
     const body = this.cells.slice(0, -1);
     const free = directions
       .map(({ x, y }) => ({ x: head.x + x, y: head.y + y }))
@@ -280,7 +399,9 @@ export class SnakeEngine {
     });
     const best = Math.max(...options.map(({ room }) => room));
     const choices = options.filter(({ room }) => room === best);
-    return choices[Math.floor(this.random() * choices.length)]!.point;
+    const heading = vectors[this.direction];
+    const straight = { x: head.x + heading.x, y: head.y + heading.y };
+    return (choices.find(({ point }) => same(point, straight)) ?? choices[0]!).point;
   }
 
   interact(point: Cell) {
