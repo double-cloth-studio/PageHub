@@ -10,7 +10,7 @@ import SearchField from "../../ui/SearchField.vue";
 import "./projects.css";
 import Icon from "../../ui/Icon.vue";
 import ProjectIcon from "../../ui/ProjectIcon.vue";
-import { limitProjectPan, projectLayout, type ProjectSource } from "./project-layout";
+import { glide, limitProjectPan, projectLayout, type ProjectSource } from "./project-layout";
 import { searchProjects } from "./project-search";
 
 const props = defineProps<{
@@ -50,6 +50,7 @@ let observer: ResizeObserver;
 let animation: gsap.core.Timeline | undefined;
 let cameraTween: gsap.core.Tween | undefined;
 let dragged = false;
+let samples: { x: number; y: number; time: number }[] = [];
 let start = { x: 0, y: 0 };
 let startTransform = { x: 0, y: 0, k: 1 };
 let opening = true;
@@ -68,7 +69,11 @@ const behavior = zoom<HTMLElement, unknown>()
   )
   .constrain(({ x, y, k }) => constrained(x, y, k))
   .on("start", (event: D3ZoomEvent<HTMLElement, unknown>) => {
-    if (event.sourceEvent) cameraTween?.kill();
+    if (!event.sourceEvent) return;
+    cameraTween?.kill();
+    samples = event.sourceEvent.type === "mousedown"
+      ? [{ x: camera.x, y: camera.y, time: event.sourceEvent.timeStamp }]
+      : [];
     dragged = false;
     start = {
       x: event.sourceEvent?.clientX ?? 0,
@@ -78,6 +83,10 @@ const behavior = zoom<HTMLElement, unknown>()
   })
   .on("zoom", (event: D3ZoomEvent<HTMLElement, unknown>) => {
     const position = event.transform;
+    if (samples.length && event.sourceEvent?.type === "mousemove") {
+      samples.push({ x: position.x, y: position.y, time: event.sourceEvent.timeStamp });
+      if (samples.length > 24) samples.shift();
+    }
     if (
       Math.abs(position.x - startTransform.x) + Math.abs(position.y - startTransform.y) > 8 ||
       Math.abs(position.k - startTransform.k) > 0.01
@@ -90,6 +99,13 @@ const behavior = zoom<HTMLElement, unknown>()
       dragged = true;
     Object.assign(camera, { x: position.x, y: position.y, k: position.k });
     draw();
+  })
+  .on("end", (event: D3ZoomEvent<HTMLElement, unknown>) => {
+    if (event.sourceEvent?.type !== "mouseup") return;
+    const drift = glide(samples, event.sourceEvent.timeStamp);
+    samples = [];
+    if (!drift || !dragged || leaving || list.value || motion.matches || camera.k !== startTransform.k) return;
+    move(camera.x + drift.x, camera.y + drift.y, camera.k, drift.duration);
   });
 function draw() {
   scale.value = camera.k;
@@ -99,7 +115,7 @@ function constrained(x: number, y: number, k: number) {
   const position = limitProjectPan(x, y, k, width.value, height.value, layout.value);
   return zoomIdentity.translate(position.x, position.y).scale(k);
 }
-function move(x: number, y: number, k = camera.k) {
+function move(x: number, y: number, k = camera.k, duration = 0.32) {
   cameraTween?.kill();
   // 补间使用独立对象，避免边界修正反过来修改补间目标。
   const to = { ...camera };
@@ -107,8 +123,8 @@ function move(x: number, y: number, k = camera.k) {
     x,
     y,
     k,
-    duration: motion.matches ? 0 : 0.32,
-    ease: "power3.out",
+    duration: motion.matches ? 0 : duration,
+    ease: "power2.out",
     onUpdate: () => {
       if (surface.value)
         select(surface.value).call(behavior.transform, constrained(to.x, to.y, to.k));
@@ -374,9 +390,6 @@ onBeforeUnmount(() => {
         @click.prevent="emit('close')"
         ><Brand
       /></a>
-      <button class="text-button back-button" aria-label="返回首页" @click="emit('close')">
-        <Icon name="back" />首页
-      </button>
       <h1>
         项目空间
         <span class="mono" aria-live="polite"
@@ -404,6 +417,9 @@ onBeforeUnmount(() => {
           <Icon name="list" />
         </button>
       </div>
+      <button class="button back-button" aria-label="返回首页" @click="emit('close')">
+        <Icon name="back" :size="17" />首页
+      </button>
     </header>
     <section
       ref="surface"
@@ -411,8 +427,8 @@ onBeforeUnmount(() => {
       :class="{
         'as-list': list,
         compact: layout.size < 190,
-        tight: layout.size < 164,
-        minimal: layout.size * scale < 148,
+        tight: Math.min(layout.size, layout.size * scale) < 228,
+        minimal: Math.min(layout.size, layout.size * scale) < 136,
       }"
       :style="{ '--tile': layout.size + 'px', '--scale': scale }"
       aria-label="项目搜索结果"

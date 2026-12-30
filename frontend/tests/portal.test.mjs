@@ -3,8 +3,18 @@ import assert from "node:assert/strict";
 import { loadModule } from "./load-module.mjs";
 
 const { serviceSummary } = await loadModule("../src/features/app-catalog/summary.ts");
-const { projectLayout } = await loadModule("../src/features/projects/project-layout.ts");
+const { glide, projectLayout } = await loadModule("../src/features/projects/project-layout.ts");
 const { SnakeEngine } = await loadModule("../src/features/snake/engine.ts");
+
+test("松手沿最新拖动方向减速，静止、旧样本和边界均不会产生惯性", () => {
+  const samples = [{ x: 0, y: 0, time: 0 }, { x: 90, y: -30, time: 60 }];
+  const fast = glide(samples, 61);
+  assert.ok(fast.x > glide(samples, 112).x && fast.x < 520);
+  assert.ok(Math.abs(fast.x / fast.y + 3) < 0.001);
+  assert.equal(glide(samples, 151), undefined);
+  assert.equal(glide([...samples, { ...samples[1], time: 180 }], 185), undefined);
+  assert.equal(glide([], 0), undefined);
+});
 
 test("服务汇总仅在全部正常时使用健康标记，异常优先于部分在线", () => {
   for (const [states, expected] of [

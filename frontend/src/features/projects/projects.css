@@ -55,6 +55,9 @@
     display: none;
   }
 }
+.back-button {
+  white-space: nowrap;
+}
 .view-mode,
 .zoom-controls {
   display: flex;
@@ -112,6 +115,7 @@
   touch-action: none;
   transition:
     transform var(--ease),
+    box-shadow var(--ease),
     background-color var(--ease),
     border-color var(--ease);
 }
@@ -138,13 +142,15 @@
   overflow: hidden;
   -webkit-box-orient: vertical;
   -webkit-line-clamp: 2;
+  flex: none;
+  overflow-wrap: anywhere;
 }
 .project-tile h2 {
   font-size: calc(19px * var(--inv));
-  flex: none;
+  line-height: 1.3;
+  -webkit-line-clamp: 1;
 }
 .tile-description {
-  text-wrap: balance;
   color: var(--muted);
   margin-top: 5px;
   font-size: calc(14px * var(--inv));
@@ -183,6 +189,9 @@
   font-size: 13px;
   line-height: 1.4;
 }
+.tight .tile-top {
+  margin-bottom: 8px;
+}
 .tight .tile-description {
   -webkit-line-clamp: 1;
 }
@@ -196,7 +205,6 @@
   }
 }
 .project-tile:active {
-  transform: scale(0.985);
   transition-duration: var(--quick);
 }
 .universe-bottom {
@@ -300,7 +308,7 @@
 @media (max-width: 680px) and (min-height: 521px) {
   .universe-header {
     display: grid;
-    grid-template-columns: auto 1fr auto;
+    grid-template-columns: 1fr auto auto;
     padding: calc(8px + env(safe-area-inset-top)) var(--pad) 12px;
   }
   .universe-header .search kbd {
@@ -318,7 +326,7 @@
     font-size: 13px;
   }
   .back-button {
-    padding: 0 4px;
+    padding: 0 8px;
     gap: 4px;
     white-space: nowrap;
   }
@@ -414,10 +422,22 @@
   color: var(--error);
 }
 .project-tile {
-  background-image: linear-gradient(145deg, #ffffff05, transparent 55%);
+  background-image: linear-gradient(145deg, #ffffff09, transparent 58%);
   box-shadow:
-    var(--inset),
-    0 6px 20px #0002;
+    inset 0 1px #ffffff14,
+    1px 1px #41505a,
+    1px 2px #384650,
+    2px 3px #34404a,
+    2px 4px #303b45,
+    3px 5px #28343c,
+    3px 6px #263139,
+    4px 7px #202a31,
+    4px 8px #10161a,
+    5px 13px 16px #0007;
+}
+.project-tile:active {
+  transform: translate(2px, 4px);
+  box-shadow: var(--inset), 1px 2px #384650, 2px 4px #202a31, 2px 7px 10px #0005;
 }
 .project-tile[style*="background-color"] {
   background-image: none;

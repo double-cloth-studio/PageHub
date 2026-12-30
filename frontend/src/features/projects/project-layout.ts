@@ -6,6 +6,24 @@ export interface ProjectSource {
   color: string;
 }
 
+// 松手前短时间内的实际位移决定惯性。停住再松手或触边时避免长滑行。
+export function glide(samples: { x: number; y: number; time: number }[], release: number) {
+  const last = samples.at(-1);
+  if (!last || release - last.time >= 90) return;
+  const first = samples.find((point) => last.time - point.time <= 100);
+  if (!first || first === last) return;
+  const dx = last.x - first.x;
+  const dy = last.y - first.y;
+  const distance = Math.hypot(dx, dy);
+  const speed = Math.min(2.4, distance / Math.max(16, last.time - first.time)) *
+    (1 - Math.max(0, release - last.time) / 90);
+  if (speed < 0.08) return;
+  // 三次缓出曲线的起始速度是平均速度的三倍。
+  const duration = 0.24 + speed * 0.17;
+  const factor = (speed * duration * 1000) / (3 * distance);
+  return { x: dx * factor, y: dy * factor, duration };
+}
+
 export function projectLayout(
   count: number,
   width: number,
