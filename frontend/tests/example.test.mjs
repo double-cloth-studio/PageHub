@@ -37,6 +37,17 @@ test("静态示例在标签页内完成管理、展示和弹幕操作，刷新�
   assert.notEqual(previewGit.github.revision, gallery.github.revision);
   await request("/admin/api/archives/discard",auth,"POST",signal,{token:resolved.token});
   await assert.rejects(request("/admin/api/registrations/preview",auth,"POST",signal,{change:changeGit}),{status:409});
+  const { github: {repository,ref,kind} } = entries.find(a => a.id === "notes");
+  const nextImage = await request("/admin/api/github/resolve",auth,"POST",signal,{type:"image",source: {repository,ref,kind}});
+  const imageChange = { id:"notes", type:"image", mode:"replace", refresh:true, archive:nextImage.token };
+  const imagePlan = await request("/admin/api/registrations/preview",auth,"POST",signal,{change:imageChange});
+  assert.equal(imagePlan.needsMaintenance,true);
+  assert.equal(imagePlan.github.revision, "sha256:" + nextImage.sha256);
+  await assert.rejects(request("/admin/api/registrations/apply",auth,"POST",signal,{
+    change: imageChange, confirm_id:"notes", password:"example", approved_plan_sha256:imagePlan.sha256,
+    maintenance:{backup:"test",restore_verified:false},
+  }),{status:409});
+  await request("/admin/api/archives/discard",auth,"POST",signal,{token:nextImage.token});
   const diary = entries.find((app) => app.id === "travel-diary");
   assert.equal(diary.driver, "managed-compose");
   const plan = await request("/admin/api/apps/travel-diary/plan", auth);

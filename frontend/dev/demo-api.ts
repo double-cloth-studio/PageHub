@@ -83,6 +83,9 @@ export function createDemoApi({
     },
     {
       id: "notes",
+      github: { kind: "ghcr", repository: "example/notes", ref: "stable",
+        revision: "sha256:" + "d".repeat(64), sha256: "d".repeat(64) },
+      template: { port: "8080", health: "/", routeMode: "strip_prefix" },
       name: "随手记",
       description: "留住转瞬即逝的灵感",
       path: "/notes/",
@@ -354,9 +357,13 @@ export function createDemoApi({
       if (reviewFields.length) actions.splice(0, actions.length, ...(c.actions || []));
       if (payload.initialInput !== undefined || payload.diaryPassword !== undefined)
         return failure(400, "请在启动后通过部署终端回答");
+      const needsMaintenance = !!github && c.mode === "replace" && (kind === "compose" || kind === "image");
       if (url.endsWith("/preview"))
-        return Response.json({ id: c.id, name, path, actions, startup, visibility, sha256, github, version: c.version || "示例版本",
+        return Response.json({ id: c.id, name, path, actions, startup, visibility, sha256, github, needsMaintenance, version: c.version || "示例版本",
           reviewFields, configSha256: reviewFields.length ? sha256 : undefined });
+      const confirmation = payload.maintenance as {backup?: string; restore_verified?: boolean} | undefined;
+      if (needsMaintenance && (!confirmation?.backup?.trim() || confirmation.restore_verified !== true))
+        return failure(409,"请确认已验证的备份记录");
       if (JSON.stringify(payload.reviewed ?? []) !== JSON.stringify(reviewFields))
         return failure(409, "请逐项确认既有工程权限");
       if (payload.confirm_id !== c.id || !payload.password || payload.approved_plan_sha256 !== sha256)
@@ -366,8 +373,8 @@ export function createDemoApi({
       else {
         const next: AppEntry = {
           ...current, id: c.id, name, path, kind, managed, actions, startup, github,
-          description: c.description, offlineReady: visibility === "public",
-          template: {
+          description: c.refresh ? current?.description : c.description, offlineReady: visibility === "public",
+          template: c.refresh ? current?.template : {
             version:c.version, port:c.port ? String(c.port) : undefined, health:c.health,
             webService:c.webService, image:c.image, fallback:c.fallback, routeMode:c.routeMode, branch:c.branch,
           },

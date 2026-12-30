@@ -54,32 +54,37 @@ type registration struct {
 }
 
 type registrationRequest struct {
-	Change   registration `json:"change"`
-	Reviewed []string     `json:"reviewed,omitempty"`
-	terminal *docker.Terminal
-	Approved string `json:"approved_plan_sha256,omitempty"`
+	Maintenance *maintenanceConfirmation `json:"maintenance,omitempty"`
+	Change      registration             `json:"change"`
+	Reviewed    []string                 `json:"reviewed,omitempty"`
+	terminal    *docker.Terminal
+	Approved    string `json:"approved_plan_sha256,omitempty"`
 }
 
 func (r registrationRequest) validApproval() bool {
+	if r.Maintenance != nil && (r.Approved == "" || r.Change.Mode != "replace" || !r.Maintenance.valid() || !slices.Contains([]string{"node", "compose", "image"}, r.Change.Type)) {
+		return false
+	}
 	return len(r.Reviewed) == 0 || r.Approved != "" && r.Change.Type == "external-compose" && r.Change.Mode != "remove"
 }
 
 // 不向页面返回部署清单、宿主机路径和预检命令输出。
 type registrationPreview struct {
-	GitHub       *registry.GitHub `json:"github,omitempty"`
-	ID           string           `json:"id"`
-	Name         string           `json:"name"`
-	Path         string           `json:"path"`
-	Startup      string           `json:"startup"`
-	Visibility   string           `json:"visibility"`
-	Version      string           `json:"version,omitempty"`
-	Actions      []string         `json:"actions"`
-	Warnings     []string         `json:"warnings,omitempty"`
-	SHA256       string           `json:"sha256"`
-	Source       string           `json:"source,omitempty"`
-	Problem      string           `json:"problem,omitempty"`
-	ConfigSHA256 string           `json:"configSha256,omitempty"`
-	ReviewFields []string         `json:"reviewFields,omitempty"`
+	NeedsMaintenance bool             `json:"needsMaintenance,omitempty"`
+	GitHub           *registry.GitHub `json:"github,omitempty"`
+	ID               string           `json:"id"`
+	Name             string           `json:"name"`
+	Path             string           `json:"path"`
+	Startup          string           `json:"startup"`
+	Visibility       string           `json:"visibility"`
+	Version          string           `json:"version,omitempty"`
+	Actions          []string         `json:"actions"`
+	Warnings         []string         `json:"warnings,omitempty"`
+	SHA256           string           `json:"sha256"`
+	Source           string           `json:"source,omitempty"`
+	Problem          string           `json:"problem,omitempty"`
+	ConfigSHA256     string           `json:"configSha256,omitempty"`
+	ReviewFields     []string         `json:"reviewFields,omitempty"`
 }
 
 func (c registration) action() string {
@@ -312,6 +317,8 @@ func (s *archiveStore) run(ctx context.Context, service lifecycle.Service, req r
 		if e != nil {
 			return plan, errors.New("预检未通过，请检查应用包、清单中的 ID 和类型、路径冲突及运行环境")
 		}
+		plan = summary(preview.Manifest, preview.SHA256)
+		plan.GitHub = source
 		if opts.Update {
 			if c.Refresh {
 				m, o := preview.Manifest, old.Manifest
@@ -323,11 +330,12 @@ func (s *archiveStore) run(ctx context.Context, service lifecycle.Service, req r
 				return plan, errors.New("该版本已经登记，无需重复提交")
 			}
 			if importer.CheckMaintenance(ctx, opts.MaintenanceReceipt, old) != nil {
-				return plan, errors.New("容器更新需要服务器上有效的维护收据和已验证备份")
+				if source == nil || old.Manifest.Backup.Mode == "volume" {
+					return plan, errors.New("容器更新需要服务器上有效的维护收据和已验证备份")
+				}
+				plan.NeedsMaintenance = true
 			}
 		}
-		plan = summary(preview.Manifest, preview.SHA256)
-		plan.GitHub = source
 		if c.Type == "external-compose" && c.Archive == "" {
 			plan.ConfigSHA256 = preview.Manifest.Source.ConfigSHA256
 			plan.ReviewFields = slices.Sorted(maps.Keys(preview.Manifest.Source.Approvals))
@@ -341,7 +349,17 @@ func (s *archiveStore) run(ctx context.Context, service lifecycle.Service, req r
 			opts.Terminal = req.terminal
 		}
 		opts.DryRun, opts.ApprovedSHA256 = false, preview.SHA256
-		apply = func() error { _, e := imp.Import(ctx, path, opts); return e }
+		apply = func() error {
+			if plan.NeedsMaintenance {
+				receipt, err := req.Maintenance.record(service.Store, old)
+				if err != nil {
+					return err
+				}
+				opts.MaintenanceReceipt = receipt
+			}
+			_, e := imp.Import(ctx, path, opts)
+			return e
+		}
 	}
 	plan.SHA256 = desired.Digest(struct {
 		Change            registration
@@ -350,6 +368,9 @@ func (s *archiveStore) run(ctx context.Context, service lifecycle.Service, req r
 	}{c, fingerprint, base, plan})
 	if req.Approved == "" {
 		return plan, nil
+	}
+	if plan.NeedsMaintenance != (req.Maintenance != nil) || !req.validApproval() {
+		return plan, errors.New("维护确认不完整或收据状态变化，请重新预览")
 	}
 	if !slices.Equal(req.Reviewed, plan.ReviewFields) {
 		return plan, errors.New("请逐项确认既有工程权限并重新预览")

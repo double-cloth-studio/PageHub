@@ -31,6 +31,7 @@ export interface Registration {
   routeMode?: "strip_prefix" | "preserve_prefix";
 }
 export interface Preview {
+  needsMaintenance?: boolean;
   github?: GitHubVersion;
   id: string;
   name: string;
@@ -46,6 +47,7 @@ export interface Preview {
   configSha256?: string;
 }
 export interface Approval {
+  maintenance?: { backup: string; restore_verified: boolean };
   change: Registration;
   confirm_id: string;
   approved_plan_sha256: string;

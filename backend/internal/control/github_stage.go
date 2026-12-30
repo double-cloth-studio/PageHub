@@ -151,6 +151,9 @@ func (s *archiveStore) bindSource(c *registration, old registry.Record) (*regist
 		if old.Managed != nil || source == nil || old.GitHub == nil || !sameGitHub(*source, *old.GitHub) {
 			return nil, errors.New("来源已变更或暂存已过期，请刷新后重试")
 		}
+		if source.SHA256 == old.GitHub.SHA256 {
+			return nil, errors.New("该版本已经登记，无需重复提交")
+		}
 		// 一键更新只切换产物，从锁定的现有登记恢复所有路由和部署参数。
 		*c = registration{ID: m.ID, Type: c.Type, Mode: "replace", Refresh: true, Archive: c.Archive, Name: m.Name, Description: m.Description, Path: m.Path, Startup: m.Startup, Visibility: m.Visibility, Health: m.Health.Path, Port: m.Source.ContainerPort, Version: m.Version, RouteMode: m.RouteMode, Fallback: m.Source.Fallback, ComposeFile: m.Source.ComposeFile, WebService: m.Source.WebService, Script: old.NpmScript}
 	}

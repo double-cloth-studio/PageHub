@@ -40,12 +40,13 @@ const controller = new AbortController();
 const { signal } = controller;
 const pending = ref("");
 const problem = ref<Problem>();
-const approval = reactive({ id: "", password: "", fields: [] as string[] });
+const approval = reactive({ id: "", password: "", fields: [] as string[], backup: "", verified: false });
 const plan = ref<Preview>();
 const change = ref<Registration>();
 const review = computed(() => !!plan.value || remove || refresh);
 const disabled = computed(() => !!pending.value || (!!plan.value && (
   approval.id !== plan.value.id || (!isExample && !approval.password) ||
+  (plan.value.needsMaintenance && (!approval.backup || !approval.verified)) ||
   plan.value.reviewFields?.some(field => !approval.fields.includes(field)))));
 const submitLabel = computed(() => {
   if (pending.value) return pending.value;
@@ -108,6 +109,8 @@ function back() {
   plan.value = undefined;
   approval.id = "";
   approval.fields = [];
+  approval.backup = "";
+  approval.verified = false;
   resetSecrets();
   focusArea();
 }
@@ -308,6 +311,8 @@ async function submit() {
       const payload: Approval = {
         change: change.value, confirm_id: approval.id, approved_plan_sha256: plan.value.sha256,
         password: isExample ? "example" : approval.password,
+        maintenance: plan.value.needsMaintenance ?
+          { backup: approval.backup, restore_verified: approval.verified } : undefined,
         reviewed: plan.value.reviewFields?.filter(field => approval.fields.includes(field)),
       };
       const job = await runAction(plan.value.id, registrationAction[props.mode], props.token, payload, signal);
@@ -421,6 +426,17 @@ onBeforeUnmount(() => {
               class="registration-hint" style="color:var(--muted)">
               <Icon name="terminal" :size="17" />启动时如需交互，可在部署终端按提示回答。
             </p>
+            <section v-if="plan.needsMaintenance" class="maintenance-proof">
+              <h3><Icon name="archive" :size="16" />确认备份与维护时间</h3>
+              <label>备份位置或可追溯的记录编号
+                <input v-model.trim="approval.backup" @input="approval.verified = false" maxlength="240" placeholder="填写已验证的备份记录，请勿输入密码或密钥"
+                  :disabled="!!pending" autocomplete="off" spellcheck="false" />
+              </label>
+              <label class="confirm-line">
+                <input v-model="approval.verified" class="select-row" type="checkbox" :disabled="!!pending || !approval.backup" />
+                我已验证当前版本的备份可恢复，同意在接下来 15 分钟内开始维护
+              </label>
+            </section>
             <div class="confirm-inputs">
               <label>输入 {{ plan.id }} 确认
                 <input v-model.trim="approval.id" autocomplete="off" :placeholder="plan.id" :disabled="!!pending" />

@@ -142,6 +142,19 @@ dialog.registration {
 .registration .approval-fields { margin-top: 20px; }
 .registration .approval-fields p { color: var(--muted); font-size: 13px; margin-bottom: 10px; }
 .registration .confirm-line { min-height: 36px; cursor: pointer; }
+.registration .maintenance-proof {
+  display: grid;
+  gap: 12px;
+  margin-top: 18px;
+  padding: 16px;
+  background: var(--sheet);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+}
+.maintenance-proof h3 { display: flex; align-items: center; gap: 8px; font-size: 14px; }
+.maintenance-proof label { display: grid; gap: 6px; font-size: 13px; min-width: 0; }
+.maintenance-proof .confirm-line { display: flex; gap: 10px; color: var(--muted); line-height: 1.6; }
+.maintenance-proof .select-row { flex-shrink: 0; }
 .registration .confirm-inputs { display: flex; gap: 16px; margin-top: 18px; }
 .registration .confirm-inputs label { flex: 1; min-width: 0; display: grid; align-content: end; gap: 6px; font-size: 13px; }
 .registration-hint { align-items: flex-start; color: var(--warning); font-size: 13px; margin: 16px 0 6px; }
@@ -177,6 +190,7 @@ dialog.registration {
   .registration .registration-scroll :is(input:not([type=checkbox],[type=file]),textarea) { font-size: 16px; }
   .registration footer { padding-block: 10px calc(10px + env(safe-area-inset-bottom)); gap: 6px; }
   .registration footer button { padding-inline: 9px; font-size: 13px; }
+  .registration .maintenance-proof { padding: 12px; grid-template-columns: minmax(0, 1fr); }
   .registration .confirm-inputs { flex-direction: column; gap: 12px; }
   .registration .feedback { bottom: calc(76px + env(safe-area-inset-bottom)); }
 }

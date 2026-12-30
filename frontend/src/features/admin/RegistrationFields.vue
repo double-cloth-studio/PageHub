@@ -202,7 +202,7 @@ const portPlaceholder = computed(() => props.create ? "例如 8080" : "留空保
         </div>
       </section>
     </template>
-    <p v-if="!demo && !create && ['node','compose','image'].includes(type)" class="hint">更新容器需已验证备份和有效的维护收据。</p>
+    <p v-if="!demo && !create && ['node','compose','image'].includes(type)" class="hint">{{ f.input === 'github' ? '请先验证备份可恢复。非卷应用可在下一步确认维护，卷应用需已有核验收据。' : '更新容器需已验证备份和有效的维护收据。' }}</p>
   </fieldset>
 </template>
 

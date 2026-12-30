@@ -38,6 +38,8 @@
 sudo pagehub update my-app /srv/uploads/my-app-v2.zip --maintenance-receipt /srv/approved/maintenance.json
 ```
 
+从 GitHub 更新非卷容器时，已有有效维护收据会直接沿用。缺少有效收据时，管理员可以在审批页填写已验证的外部备份位置或可追溯编号，明确确认已演练恢复并同意在接下来 15 分钟内开始维护。Runner 把该声明写入 `state/maintenance/approved/` 下的独立文件，绑定当前登记摘要，无需手工编写 JSON。请勿在备份编号中填写密码或令牌。该操作不会自动执行备份，卷应用仍需真实的归档文件和校验记录。
+
 回滚前先确认旧镜像兼容当前数据，重新备份并演练当前版本，生成新的维护收据。只回退容器版本不会撤销数据库迁移。
 
 ```bash

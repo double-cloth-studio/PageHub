@@ -78,6 +78,15 @@ func ReadBackup(ctx context.Context, directory string, a registry.Record) (Backu
 	return r, nil
 }
 
+// MaintenanceReceipt 描述当前版本的运维确认。卷应用还必须核对实际备份和演练文件。
+type MaintenanceReceipt struct {
+	ID              string    `json:"id"`
+	Digest          string    `json:"digest"`
+	Backup          string    `json:"backup"`
+	RestoreVerified bool      `json:"restore_verified"`
+	Expires         time.Time `json:"expires_at"`
+}
+
 // CheckMaintenance 在读取一次维护声明后绑定版本、备份收据与实际演练结果。
 func CheckMaintenance(ctx context.Context, file string, a registry.Record) error {
 	if !a.Manifest.OwnsContainers() {
@@ -90,13 +99,7 @@ func CheckMaintenance(ctx context.Context, file string, a registry.Record) error
 	if err != nil {
 		return err
 	}
-	var approval struct {
-		ID              string    `json:"id"`
-		Digest          string    `json:"digest"`
-		Backup          string    `json:"backup"`
-		RestoreVerified bool      `json:"restore_verified"`
-		Expires         time.Time `json:"expires_at"`
-	}
+	var approval MaintenanceReceipt
 	if json.Unmarshal(b, &approval) != nil || approval.ID != a.Manifest.ID || approval.Digest != a.Digest || approval.Backup == "" || !approval.RestoreVerified || !time.Now().Before(approval.Expires) {
 		return errors.New("维护收据无效或已过期")
 	}
