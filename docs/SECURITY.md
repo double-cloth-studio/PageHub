@@ -26,3 +26,9 @@
 ## 依赖与发布
 
 按[测试指南](TESTING.md#环境与日常检查)运行模块完整性校验、`govulncheck` 和 `npm audit`。依赖扫描范围取决于构建目标、锁定版本及可用公告库。自定义镜像、外部应用、代理、宿主机和离线介质需在发布环境单独审查。使用可信渠道取得发布包及摘要。
+
+### 公开 GitHub 来源
+
+GitHub 读取只在已鉴权的 Manager 和 Runner 间开放。Git 使用一次性浅克隆，禁用交互凭据、重定向、其他协议和递归子模块，归档不带仓库历史。Release 从 GitHub API 按附件编号读取，重定向仅允许 GitHub 附件域名，检查声明长度和上游提供的 SHA-256。GHCR 使用匿名只读令牌，令牌不离开 Runner。不要将私有仓库凭据放入来源字段。来源请求限时，文件暂存和人工上传共用 8 个名额、64 MiB 归档上限和 20 分钟有效期。
+
+来源与当前固定版本一同保存在应用登记中，切换版本时保留上一份来源。公开目录、主页和审计不携带这些字段。来源匹配只能确定所选产物，不能证明应用可信。确认前仍应审核提交、附件、镜像和共享站点权限。请参阅 [Release 附件接口](https://docs.github.com/en/rest/releases/assets#get-a-release-asset) 和 [GHCR 镜像摘要](https://docs.github.com/en/packages/working-with-a-github-packages-registry/working-with-the-container-registry)。

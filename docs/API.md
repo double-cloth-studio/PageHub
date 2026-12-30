@@ -29,6 +29,7 @@
 | `GET /admin/api/apps/{id}/status` | 探测超时为 20 秒，结果可含管理诊断 `message` |
 | `GET /admin/api/apps/{id}/plan` | 返回含 `config`、`changes`、`adopt` 和 `sha256` 的更新计划。核对目标、路径和提交后使用最外层摘要。平台目标为 `self` |
 | `POST /admin/api/apps/{id}/{action}` | 按权限提交动作，返回 202 和 `queued` 任务快照 |
+| `POST /admin/api/github/resolve` | 管理员读取公开仓库、Release 或 GHCR，返回只在当前 Runner 内有效的暂存凭据、来源及固定版本。不会执行应用 |
 | `POST /admin/api/archives/{format}` | 管理员以 `application/octet-stream` 暂存可信归档。格式为 `zip`、`tar.gz`、`html` 或 `yaml`，上限 64 MiB，返回 `{token,sha256}`。安装包加 `?manifest=1` 核对根清单并返回 `id` 和 `kind` |
 | `POST /admin/api/archives/discard` | 以 `{token}` 释放尚未提交的暂存文件，重复释放无副作用 |
 | `POST /admin/api/registrations/preview` | 接收 `{change}`，预检变更，返回目标、版本、路由、权限、警告、来源摘要与计划摘要 `sha256` |
@@ -75,7 +76,7 @@
 
 400 表示输入无效，401 表示缺少凭据或需重新验证，403 表示来源或权限被拒，404 表示目标不存在或不可见，409 表示冲突或计划不可用，415 表示弹幕媒体类型不符，429 表示限流并附 `Retry-After`，503 表示服务暂不可用。任务已被接受后的失败记录在任务对象中。
 
-Runner 只在受限 Unix Socket 上提供 `GET /status/{id}`、`GET /managed/plan/{id}`、`GET /managed/self/{id}`、`GET /managed/operations`、`POST /execute`、`POST /archives/{format,discard}`、`POST /registrations/{preview,apply}` 和运行期的 `GET /terminals/{id}`、`POST /terminals/{id}`。执行请求仅限结构化计划，运维层复核登记与审批。Manager 限制 Runner 响应为 1 MiB，并校验 UTF-8、完整 JSON、状态及执行结果。无效响应不会将任务标记为成功。详见[安全边界](SECURITY.md)。
+Runner 只在受限 Unix Socket 上提供 `GET /status/{id}`、`GET /managed/plan/{id}`、`GET /managed/self/{id}`、`GET /managed/operations`、`POST /execute`、`POST /archives/{format,discard}`、`POST /github/resolve`、`POST /registrations/{preview,apply}` 和运行期的 `GET /terminals/{id}`、`POST /terminals/{id}`。执行请求仅限结构化计划，运维层复核登记与审批。Manager 限制 Runner 响应为 1 MiB，并校验 UTF-8、完整 JSON、状态及执行结果。无效响应不会将任务标记为成功。详见[安全边界](SECURITY.md)。
 
 ## 管理页登记应用
 
@@ -89,3 +90,25 @@ Runner 只在受限 Unix Socket 上提供 `GET /status/{id}`、`GET /managed/pla
 - `managed-static` 和 `managed-compose` 使用已审核的 Git 预设，填写 `name`、`description`、`path`、`startup` 和可选 `branch`。平台须已初始化。首次创建日记时按实际卷状态在部署终端设置口令。已有工程的接管仍需由 CLI 审核。托管移除走原有的 uninstall 确认流程。
 - 首次新增常驻单镜像、Compose、Node.js 或托管日记，若任务带 `terminal: true`，从 `GET /admin/api/jobs/{id}/terminal` 读取 `{state, ready, seq, output?, private?}`。仅在 ready 时，通过同路径 POST `{seq, line}` 发送一行。空字符串表示回车，拒绝行内回车、换行、NUL、过期序号、单行超过 4095 字节和超过 128 次输入。私有容器完成初始化时发送 `{seq, finish: true}`。输出限制 16 KiB，序号以返回值为准，发送失败不可无条件重放。完成后仅返回任务状态。预览及确认请求均不接受问答内容。
 - 非托管 remove 只需三个必填字段。移除应用路由和登记，保留数据卷和外部部署。门户展示仍须通过准入审核。
+
+### GitHub 来源和一键更新
+
+向 `POST /admin/api/github/resolve` 提交下列一种请求。仓库名仅接受公开的所有者与项目名，地址在 Runner 构造。可选的 `directory` 为仓库或归档内的相对目录，静态站点选含 `index.html` 的目录，Node.js 选择含 `package.json` 的目录。除 Node.js 外可指定 `package: true` 从该目录的 `app.yaml` 读取完整静态、Compose 或镜像应用包。
+
+```json
+{"type":"node","source":{"kind":"git","repository":"example/notes","ref":"main","directory":"web"}}
+```
+
+```json
+{"type":"static","source":{"kind":"release","repository":"example/site","asset":"site-*.zip","directory":"dist"}}
+```
+
+```json
+{"type":"image","source":{"kind":"ghcr","repository":"example/api","ref":"stable"}}
+```
+
+Git 未填 `ref` 时跟随默认分支。Release 未填 `ref` 时请求[最新正式版](https://docs.github.com/en/rest/releases/releases#get-the-latest-release)，指定时固定版本标签，`asset` 是文件名或含一个星号且只匹配一个已发布附件的模式。支持 ZIP、TAR.GZ、TGZ、静态 HTML 和 Compose YAML。GHCR 按镜像标签读取公开清单，核对响应的内容摘要后固定到 `ghcr.io/所有者/镜像@sha256:…`。只在批准部署后由 Docker 拉取镜像。
+
+成功返回 `token`、`sha256`、`github` 和可用的 `bytes`、`scripts`、`id`、`kind`、`image`。其中 `github` 含来源参数、`revision`（提交、版本标签或镜像摘要）、`sha256` 和可选的实际附件名 `filename`。客户端将 token 写入登记的 `change.archive`，沿用预览、审批、任务和暂存释放协议。GitHub 静态站点使用 `directory`，不重复传 `staticDir`。仅管理目录返回来源。
+
+一键更新重新读取原来源，再发送 `{"change":{"id":"notes","type":"node","mode":"replace","refresh":true,"archive":"暂存凭据"}}` 预览。Runner 复核来源，取现有登记中的路径、启动方式、服务和脚本，审批摘要绑定当前登记、来源和产物。内容相同不产生任务。容器更新继续使用维护收据，托管预设沿用原有的更新计划。应用包改变访问路径、权限、端口或备份策略时需转到编辑流程。手动上传的应用不接受来源刷新。

@@ -25,6 +25,7 @@ import (
 )
 
 type registration struct {
+	Refresh     bool     `json:"refresh,omitempty"`
 	ID          string   `json:"id"`
 	Mode        string   `json:"mode"`
 	Type        string   `json:"type"`
@@ -65,22 +66,26 @@ func (r registrationRequest) validApproval() bool {
 
 // 不向页面返回部署清单、宿主机路径和预检命令输出。
 type registrationPreview struct {
-	ID           string   `json:"id"`
-	Name         string   `json:"name"`
-	Path         string   `json:"path"`
-	Startup      string   `json:"startup"`
-	Visibility   string   `json:"visibility"`
-	Version      string   `json:"version,omitempty"`
-	Actions      []string `json:"actions"`
-	Warnings     []string `json:"warnings,omitempty"`
-	SHA256       string   `json:"sha256"`
-	Source       string   `json:"source,omitempty"`
-	Problem      string   `json:"problem,omitempty"`
-	ConfigSHA256 string   `json:"configSha256,omitempty"`
-	ReviewFields []string `json:"reviewFields,omitempty"`
+	GitHub       *registry.GitHub `json:"github,omitempty"`
+	ID           string           `json:"id"`
+	Name         string           `json:"name"`
+	Path         string           `json:"path"`
+	Startup      string           `json:"startup"`
+	Visibility   string           `json:"visibility"`
+	Version      string           `json:"version,omitempty"`
+	Actions      []string         `json:"actions"`
+	Warnings     []string         `json:"warnings,omitempty"`
+	SHA256       string           `json:"sha256"`
+	Source       string           `json:"source,omitempty"`
+	Problem      string           `json:"problem,omitempty"`
+	ConfigSHA256 string           `json:"configSha256,omitempty"`
+	ReviewFields []string         `json:"reviewFields,omitempty"`
 }
 
 func (c registration) action() string {
+	if c.Refresh && c.Mode != "replace" {
+		return ""
+	}
 	if c.Files && (c.Archive == "" || c.Type != "static" && c.Type != "compose" || c.Mode == "remove") {
 		return ""
 	}
@@ -103,6 +108,7 @@ func (c registration) action() string {
 
 func (m *Manager) registrationRoutes(mux *http.ServeMux) {
 	m.terminalRoutes(mux)
+	mux.HandleFunc("POST /admin/api/github/resolve", m.resolveGitHub)
 	mux.HandleFunc("POST /admin/api/archives/{format}", m.uploadArchive)
 	mux.HandleFunc("POST /admin/api/archives/discard", func(w http.ResponseWriter, r *http.Request) {
 		if !m.authorized(w, r) {
@@ -186,6 +192,7 @@ func runnerRegistrationRoutes(mux *http.ServeMux, service lifecycle.Service) {
 	var terminals sync.Map
 	runnerTerminalRoutes(mux, &terminals)
 	archives := &archiveStore{slots: make(chan struct{}, 8)}
+	mux.HandleFunc("POST /github/resolve", archives.resolveGitHub)
 	mux.HandleFunc("POST /archives/{format}", archives.upload)
 	mux.HandleFunc("POST /archives/discard", func(w http.ResponseWriter, r *http.Request) {
 		var payload archiveCancellation
@@ -232,16 +239,6 @@ func runnerRegistrationRoutes(mux *http.ServeMux, service lifecycle.Service) {
 	}
 }
 
-func registrationType(a registry.Record) string {
-	if a.Managed != nil {
-		return a.Managed.Config.Deployment.Driver
-	}
-	if a.Node && a.Manifest.Kind == "compose" {
-		return "node"
-	}
-	return a.Manifest.Kind
-}
-
 func (s *archiveStore) run(ctx context.Context, service lifecycle.Service, req registrationRequest) (registrationPreview, error) {
 	c := req.Change
 	var plan registrationPreview
@@ -254,10 +251,14 @@ func (s *archiveStore) run(ctx context.Context, service lifecycle.Service, req r
 	}
 	fingerprint := ""
 	if err == nil {
-		if registrationType(old) != c.Type {
+		if old.ApplicationType() != c.Type {
 			return plan, errors.New("应用类型不一致，不允许直接切换工程")
 		}
 		fingerprint = registry.Fingerprint(old)
+	}
+	source, e := s.bindSource(&c, old)
+	if e != nil {
+		return plan, e
 	}
 	var apply func() error
 	var base string
@@ -303,7 +304,7 @@ func (s *archiveStore) run(ctx context.Context, service lifecycle.Service, req r
 			return plan, e
 		}
 		imp := importer.Importer{Store: service.Store, Adapter: service.Adapter, Gateway: service.Gateway}
-		opts := importer.Options{ExpectedID: c.ID, ExpectedKind: c.Type, ExpectedFingerprint: fingerprint, Update: c.Mode == "replace", DryRun: true, MaintenanceReceipt: service.Store.Path("state", "maintenance", c.ID+".json")}
+		opts := importer.Options{GitHub: source, ExpectedID: c.ID, ExpectedKind: c.Type, ExpectedFingerprint: fingerprint, Update: c.Mode == "replace", DryRun: true, MaintenanceReceipt: service.Store.Path("state", "maintenance", c.ID+".json")}
 		if c.Type == "node" {
 			opts.ExpectedKind = "compose"
 		}
@@ -312,6 +313,12 @@ func (s *archiveStore) run(ctx context.Context, service lifecycle.Service, req r
 			return plan, errors.New("预检未通过，请检查应用包、清单中的 ID 和类型、路径冲突及运行环境")
 		}
 		if opts.Update {
+			if c.Refresh {
+				m, o := preview.Manifest, old.Manifest
+				if m.Path != o.Path || m.Visibility != o.Visibility || m.RouteMode != o.RouteMode || m.Startup != o.Startup || m.Backup != o.Backup || m.Source.WebService != o.Source.WebService || m.Source.ContainerPort != o.Source.ContainerPort || !slices.Equal(m.Lifecycle.Allow, o.Lifecycle.Allow) {
+					return plan, errors.New("上游修改了运行配置，请通过编辑应用核对新版本")
+				}
+			}
 			if preview.SHA256 == old.Digest {
 				return plan, errors.New("该版本已经登记，无需重复提交")
 			}
@@ -320,6 +327,7 @@ func (s *archiveStore) run(ctx context.Context, service lifecycle.Service, req r
 			}
 		}
 		plan = summary(preview.Manifest, preview.SHA256)
+		plan.GitHub = source
 		if c.Type == "external-compose" && c.Archive == "" {
 			plan.ConfigSHA256 = preview.Manifest.Source.ConfigSHA256
 			plan.ReviewFields = slices.Sorted(maps.Keys(preview.Manifest.Source.Approvals))

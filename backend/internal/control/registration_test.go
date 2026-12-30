@@ -36,6 +36,8 @@ func TestRegistrationAccess(t *testing.T) {
 		auth       bool
 		code       int
 	}{
+		{"github/resolve", "{}", false, 401},
+		{"github/resolve", `{"type":"node","source":{"kind":"git","repository":"https://host/user/app"}}`, true, 400},
 		{"archives/zip", "", false, 401},
 		{"archives/exe", "", true, 400},
 		{"archives/discard", "{}", false, 401},

@@ -30,6 +30,7 @@ type Importer struct {
 	Gateway gateway.Gateway
 }
 type Options struct {
+	GitHub              *registry.GitHub `json:"-"`
 	DryRun              bool
 	ApprovedSHA256      string
 	Update              bool
@@ -152,6 +153,12 @@ func (i Importer) Import(ctx context.Context, archive string, opts Options) (pla
 	a := registry.Record{Manifest: m, Digest: digest, Directory: content, Project: plan.Project, UpdatedAt: time.Now().UTC()}
 	a.NpmScript = nodeScript(content, m)
 	a.Node = a.NpmScript != ""
+	if opts.GitHub != nil {
+		if !opts.GitHub.Valid(a.ApplicationType()) || opts.AdoptProject != "" || old != nil && old.Adopted {
+			return plan, errors.New("GitHub 来源与应用类型不匹配")
+		}
+		a.GitHub = opts.GitHub
+	}
 	if err = r.CheckRegistration(a, old); err != nil {
 		return plan, err
 	}

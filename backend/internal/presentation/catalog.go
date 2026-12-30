@@ -9,14 +9,15 @@ import (
 
 // 只提供可复用的非敏感表单项。部署主机上的目录、工程身份、环境和上游地址不属于模板。
 type TemplateFields struct {
-	Version    string `json:"version,omitempty"`
-	Branch     string `json:"branch,omitempty"`
-	Health     string `json:"health,omitempty"`
-	RouteMode  string `json:"routeMode,omitempty"`
-	Port       string `json:"port,omitempty"`
-	WebService string `json:"webService,omitempty"`
-	Image      string `json:"image,omitempty"`
-	Fallback   string `json:"fallback,omitempty"`
+	Version     string `json:"version,omitempty"`
+	Branch      string `json:"branch,omitempty"`
+	Health      string `json:"health,omitempty"`
+	RouteMode   string `json:"routeMode,omitempty"`
+	Port        string `json:"port,omitempty"`
+	WebService  string `json:"webService,omitempty"`
+	ComposeFile string `json:"composeFile,omitempty"`
+	Image       string `json:"image,omitempty"`
+	Fallback    string `json:"fallback,omitempty"`
 }
 
 func templateFields(a registry.Record) *TemplateFields {
@@ -42,31 +43,35 @@ func templateFields(a registry.Record) *TemplateFields {
 		}
 		if m.Kind == "compose" && !a.Node {
 			t.WebService = m.Source.WebService
+			if a.GitHub != nil && manifests.RelativeFile(m.Source.ComposeFile) {
+				t.ComposeFile = m.Source.ComposeFile
+			}
 		}
 	}
 	return t
 }
 
 type AppEntry struct {
-	Template     *TemplateFields `json:"template,omitempty"`
-	Visibility   string          `json:"visibility,omitempty"`
-	NpmScript    string          `json:"npmScript,omitempty"`
-	DisplayReady bool            `json:"displayReady"`
-	Managed      bool            `json:"managed,omitempty"`
-	Commit       string          `json:"commit,omitempty"`
-	Image        string          `json:"image,omitempty"`
-	Driver       string          `json:"driver,omitempty"`
-	ID           string          `json:"id"`
-	Name         string          `json:"name"`
-	Description  string          `json:"description,omitempty"`
-	IconPath     string          `json:"iconPath,omitempty"`
-	Path         string          `json:"path"`
-	PublicURL    string          `json:"publicUrl,omitempty"`
-	Kind         string          `json:"kind"`
-	Startup      string          `json:"startup"`
-	State        string          `json:"state"`
-	Actions      []string        `json:"actions"`
-	OfflineReady bool            `json:"offlineReady"`
+	GitHub       *registry.GitHub `json:"github,omitempty"`
+	Template     *TemplateFields  `json:"template,omitempty"`
+	Visibility   string           `json:"visibility,omitempty"`
+	NpmScript    string           `json:"npmScript,omitempty"`
+	DisplayReady bool             `json:"displayReady"`
+	Managed      bool             `json:"managed,omitempty"`
+	Commit       string           `json:"commit,omitempty"`
+	Image        string           `json:"image,omitempty"`
+	Driver       string           `json:"driver,omitempty"`
+	ID           string           `json:"id"`
+	Name         string           `json:"name"`
+	Description  string           `json:"description,omitempty"`
+	IconPath     string           `json:"iconPath,omitempty"`
+	Path         string           `json:"path"`
+	PublicURL    string           `json:"publicUrl,omitempty"`
+	Kind         string           `json:"kind"`
+	Startup      string           `json:"startup"`
+	State        string           `json:"state"`
+	Actions      []string         `json:"actions"`
+	OfflineReady bool             `json:"offlineReady"`
 }
 
 func catalogEntry(store registry.Store, a registry.Record) AppEntry {
@@ -96,6 +101,9 @@ func AdminCatalog(store registry.Store, r registry.Registry) []AppEntry {
 	for _, a := range r.Apps {
 		entry := catalogEntry(store, a)
 		entry.Template = templateFields(a)
+		if a.GitHub != nil && a.GitHub.Valid(a.ApplicationType()) {
+			entry.GitHub = a.GitHub
+		}
 		entry.Visibility = a.Manifest.Visibility
 		if a.Node && a.Manifest.Kind == "compose" {
 			entry.Driver = "node"

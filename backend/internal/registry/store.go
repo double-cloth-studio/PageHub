@@ -18,6 +18,7 @@ import (
 )
 
 type Record struct {
+	GitHub        *GitHub            `json:"github,omitempty"`
 	Manifest      manifests.Manifest `json:"manifest"`
 	Digest        string             `json:"digest"`
 	Directory     string             `json:"directory"`
@@ -42,6 +43,16 @@ type Managed struct {
 	Image         string      `json:"image,omitempty"`
 	RuntimeSHA256 string      `json:"runtime_sha256,omitempty"`
 	ConfigSHA256  string      `json:"config_sha256"`
+}
+
+func (a Record) ApplicationType() string {
+	if a.Managed != nil {
+		return a.Managed.Config.Deployment.Driver
+	}
+	if a.Node && a.Manifest.Kind == "compose" {
+		return "node"
+	}
+	return a.Manifest.Kind
 }
 
 func (a Record) Public() bool {
@@ -116,6 +127,9 @@ var (
 )
 
 func (s Store) Validate(a Record) error {
+	if a.GitHub != nil && (a.Managed != nil || a.Adopted || !a.GitHub.Valid(a.ApplicationType())) {
+		return errors.New("GitHub 来源登记无效")
+	}
 	if err := a.Manifest.Validate(os.Getenv("PAGEHUB_DEV_IMAGES") == "true"); err != nil {
 		return err
 	}

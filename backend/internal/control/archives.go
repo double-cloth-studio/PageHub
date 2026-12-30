@@ -18,19 +18,29 @@ import (
 	"github.com/double-cloth-studio/PageHub/backend/internal/httpapi"
 	"github.com/double-cloth-studio/PageHub/backend/internal/importer"
 	"github.com/double-cloth-studio/PageHub/backend/internal/manifests"
+	"github.com/double-cloth-studio/PageHub/backend/internal/registry"
 )
 
 type archiveCancellation struct {
 	Token string `json:"token"`
 }
 
+type stagedArchive struct {
+	path   string
+	kind   string
+	source *registry.GitHub
+}
+
 type uploadReceipt struct {
-	Token   string   `json:"token"`
-	ID      string   `json:"id,omitempty"`
-	Kind    string   `json:"kind,omitempty"`
-	Scripts []string `json:"scripts,omitempty"`
-	Problem string   `json:"problem,omitempty"`
-	SHA256  string   `json:"sha256"`
+	GitHub  *registry.GitHub `json:"github,omitempty"`
+	Bytes   int64            `json:"bytes,omitempty"`
+	Image   string           `json:"image,omitempty"`
+	Token   string           `json:"token"`
+	ID      string           `json:"id,omitempty"`
+	Kind    string           `json:"kind,omitempty"`
+	Scripts []string         `json:"scripts,omitempty"`
+	Problem string           `json:"problem,omitempty"`
+	SHA256  string           `json:"sha256"`
 }
 
 // 只向管理端发放临时凭据，上传目录和实际文件名完全由 Runner 选择。
@@ -45,7 +55,9 @@ func archiveFormat(format string) bool {
 
 func (s *archiveStore) discard(token string) {
 	if file, ok := s.files.LoadAndDelete(token); ok {
-		os.Remove(file.(string))
+		if path := file.(stagedArchive).path; path != "" {
+			os.Remove(path)
+		}
 		<-s.slots
 	}
 }
@@ -101,7 +113,7 @@ func (s *archiveStore) upload(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	token := rand.Text()
-	s.files.Store(token, f.Name())
+	s.files.Store(token, stagedArchive{path: f.Name()})
 	saved = true
 	time.AfterFunc(20*time.Minute, func() { s.discard(token) })
 	receipt.Token, receipt.Scripts, receipt.SHA256 = token, scripts, hex.EncodeToString(h.Sum(nil))
@@ -149,7 +161,7 @@ func (s *archiveStore) prepare(ctx context.Context, c registration, dir string, 
 		if !ok {
 			return "", errors.New("上传已过期，请重新选择文件")
 		}
-		path := value.(string)
+		path := value.(stagedArchive).path
 		if c.Files {
 			return sourcePackage(ctx, c, path, out, previous)
 		}
