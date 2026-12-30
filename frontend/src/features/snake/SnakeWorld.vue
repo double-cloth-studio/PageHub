@@ -1,7 +1,16 @@
 <script setup lang="ts">
 import { onMounted, onUnmounted, ref, watch } from "vue";
 import { gsap } from "gsap";
-import { SnakeEngine, type Direction } from "./engine";
+import { SnakeEngine, type Cell, type Direction } from "./engine";
+import {
+  drawBite,
+  drawFood,
+  drawHeart,
+  fillTile,
+  placementDuration,
+  reactionDuration,
+  wave,
+} from "./effects";
 
 const props = defineProps<{ active: boolean }>();
 const emit = defineEmits<{
@@ -25,6 +34,39 @@ let colorPhase = 0;
 const liftedCells = new Set<string>();
 const trail = new Map<number, { x: number; y: number; start: number }>();
 let lastHover = -1;
+type Reaction = { type: "bite" | "pet"; point: Cell; index: number; start: number };
+let reactions: Reaction[] = [];
+let foodStart = -Infinity;
+let placed = false;
+
+function clearEffects() {
+  trail.clear();
+  lastHover = -1;
+  reactions.length = 0;
+  foodStart = -Infinity;
+}
+
+function interact(clientX: number, clientY: number) {
+  if (!context || !engine || !props.active || document.hidden) return;
+  const bounds = context.canvas.getBoundingClientRect();
+  const point = {
+    x: Math.floor(((clientX - bounds.left) * engine.columns) / bounds.width),
+    y: Math.floor(((clientY - bounds.top) * engine.rows) / bounds.height),
+  };
+  const result = engine.interact(point);
+  if (result && !reducedMotion.matches) {
+    const start = performance.now();
+    if (result.type === "pet") {
+      reactions = reactions.filter((item) => item.type !== "pet");
+      reactions.push({ ...result, point, start });
+    } else {
+      foodStart = start;
+      placed = true;
+    }
+  }
+  draw();
+}
+
 function ripple(event: PointerEvent) {
   if (
     !engine?.isAutomatic ||
@@ -115,6 +157,7 @@ function resize() {
   const rows = Math.max(4, Math.floor(height / targetCell));
   if (!engine) engine = new SnakeEngine(columns, rows);
   else if (rotating || engine.columns !== columns || engine.rows !== rows) {
+    clearEffects();
     const rotation = landscape ? "clockwise" : "counterclockwise";
     engine.resize(columns, rows, rotating ? rotation : undefined);
   }
@@ -174,8 +217,9 @@ function draw() {
   ctx.clearRect(0, 0, boardWidth, boardHeight);
   ctx.drawImage(background.canvas, 0, 0, boardWidth, boardHeight);
   const auto = engine.isAutomatic;
+  const now = performance.now();
+  if (reducedMotion.matches) clearEffects();
   if (auto && trail.size) {
-    const now = performance.now();
     ctx.fillStyle = color("nose");
     for (const [key, cell] of trail) {
       const t = (now - cell.start) / 600;
@@ -189,37 +233,53 @@ function draw() {
       ctx.fillRect(rect.x, rect.y, rect.width, rect.height);
     }
   }
+  if (reactions.length)
+    reactions = reactions.filter(({ start }) => now - start < reactionDuration);
+  const opacity = (point: Cell) =>
+    auto ? Math.max(0.15, Math.min(1, distance(point.x, point.y) * 2)) : 1;
   const headColor = color(auto ? "nose" : "manual-head");
   const body = gsap.utils.interpolate(auto ? colors.snake : color("body"), headColor);
   for (const [index, point] of engine.cells.entries()) {
     const rect = box(point.x, point.y);
-    ctx.globalAlpha = auto ? Math.max(0.15, Math.min(1, distance(point.x, point.y) * 2)) : 1;
+    ctx.globalAlpha = opacity(point);
     ctx.fillStyle = body((1 - index / engine.cells.length) ** 3);
     if (index === 0 && engine.mode === "dead") ctx.fillStyle = color("error");
     ctx.fillRect(rect.x, rect.y, rect.width, rect.height);
+    for (const reaction of reactions) {
+      const strength = wave(now - reaction.start, index - reaction.index, engine.cells.length);
+      if (!strength) continue;
+      ctx.globalAlpha = opacity(point) * strength;
+      ctx.fillStyle = color(reaction.type === "bite" ? "error" : "manual-head");
+      fillTile(ctx, rect, 1 + strength * 0.18);
+    }
+  }
+  for (const { point, start, type } of reactions) {
+    ctx.globalAlpha = opacity(point);
+    const paint = type === "bite" ? drawBite : drawHeart;
+    paint(ctx, box(point.x, point.y), now - start, color);
   }
   const head = engine.cells[0]!;
-  ctx.globalAlpha = auto ? Math.max(0.15, Math.min(1, distance(head.x, head.y) * 2)) : 1;
+  ctx.globalAlpha = opacity(head);
   const rect = box(head.x, head.y);
   const horizontal = engine.direction === "left" || engine.direction === "right";
   const front = engine.direction === "left" || engine.direction === "up" ? 0.28 : 0.72;
   const side = Math.max(1, Math.round(0.16 * Math.min(rect.width, rect.height)));
+  const blink = reactions.some(({ start }) => now - start < 125);
+  const eyeWidth = blink && horizontal ? Math.ceil(side / 3) : side;
+  const eyeHeight = blink && !horizontal ? Math.ceil(side / 3) : side;
   ctx.fillStyle = color("page");
   for (const eye of [0.3, 0.7]) {
     ctx.fillRect(
-      Math.round(rect.x + rect.width * (horizontal ? front : eye) - side / 2),
-      Math.round(rect.y + rect.height * (horizontal ? eye : front) - side / 2),
-      side,
-      side,
+      Math.round(rect.x + rect.width * (horizontal ? front : eye) - eyeWidth / 2),
+      Math.round(rect.y + rect.height * (horizontal ? eye : front) - eyeHeight / 2),
+      eyeWidth,
+      eyeHeight,
     );
   }
   if (engine.food) {
     const food = box(engine.food.x, engine.food.y);
-    ctx.fillStyle = color("brand");
-    ctx.globalAlpha =
-      (1 - pulse) *
-      (auto ? Math.max(0.18, Math.min(1, distance(engine.food.x, engine.food.y) * 2)) : 1);
-    ctx.fillRect(food.x, food.y, food.width, food.height);
+    ctx.globalAlpha = (1 - pulse) * Math.max(0.18, opacity(engine.food));
+    drawFood(ctx, food, now - foodStart, placed, color);
   }
   ctx.globalAlpha = 1;
 }
@@ -233,13 +293,19 @@ function clock() {
   accumulator += elapsed;
   const interval = 1000 / (engine.isAutomatic ? 12 : engine.speed);
   if (accumulator < interval) {
-    if (trail.size) draw();
+    if (trail.size || reactions.length || now - foodStart < placementDuration) draw();
     return;
   }
   accumulator %= interval;
   const previousMode = engine.mode;
   const previousScore = engine.score;
   engine.tick();
+  if (engine.mode === "dead" || engine.mode === "won") clearEffects();
+  else if (engine.score > previousScore && !reducedMotion.matches) {
+    reactions.push({ type: "bite", point: engine.cells[0]!, index: 0, start: now });
+    foodStart = now;
+    placed = false;
+  }
   const glow = reducedMotion.matches ? 0 : 0.04 * (1 - Math.cos(now / 2800));
   if (Math.abs(glow - pulse) >= 0.012 || (glow === 0 && pulse !== 0)) {
     pulse = glow;
@@ -266,9 +332,8 @@ function clock() {
 // 暂停、手动终局及页面不可见时解除逐帧回调，自动死亡仍需计时重开。
 function syncClock() {
   gsap.ticker.remove(clock);
-  trail.clear();
-  lastHover = -1;
-  if (!props.active || document.hidden) {
+  clearEffects();
+  if (!props.active || document.hidden || engine?.mode === "paused") {
     gsap.killTweensOf(colors);
     colors.tile = color(colorPhase ? "tail" : "grid");
     colors.snake = color(colorPhase ? "grid" : "tail");
@@ -287,9 +352,9 @@ function syncClock() {
 }
 function start(direction: Direction) {
   engine?.manual(direction);
+  syncClock();
   drawGrid();
   draw();
-  syncClock();
   report();
 }
 function turn(direction: Direction) {
@@ -313,9 +378,9 @@ function reset(manual = false) {
 }
 function automatic() {
   engine?.automatic();
+  syncClock();
   drawGrid();
   draw();
-  syncClock();
   report();
 }
 function sources(count: number) {
@@ -354,6 +419,7 @@ function restoreSources() {
 }
 
 defineExpose({
+  interact,
   start,
   turn,
   speed,

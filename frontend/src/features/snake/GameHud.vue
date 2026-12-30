@@ -45,7 +45,7 @@ const emit = defineEmits<{ close: []; pause: []; reset: [] }>();
       </div>
     </div>
     <p v-if="desktop" class="game-help">
-      方向键转向　 Shift + <Icon name="arrowUp" :size="16" /> /
+      方向键或点击棋盘转向　 Shift + <Icon name="arrowUp" :size="16" /> /
       <Icon name="arrowDown" :size="16" /> 调速　 空格暂停　 Esc 退出
     </p>
   </section>

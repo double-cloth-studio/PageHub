@@ -5,6 +5,7 @@ import { loadModule } from "./load-module.mjs";
 const { SnakeEngine, hamiltonian } = await loadModule(
   "../src/features/snake/engine.ts",
 );
+const { wave } = await loadModule("../src/features/snake/effects.ts");
 const { limitProjectPan, projectLayout } = await loadModule(
   "../src/features/projects/project-layout.ts",
 );
@@ -42,7 +43,7 @@ test("多尺寸与随机种子下自动蛇持续生存、反色与回收", () =>
       let value = seed;
       const random = () => {
         value = (value * 16807) % 2147483647;
-        return 0.002 + 0.998 * (value - 1) / 2147483646;
+        return (value - 1) / 2147483646;
       };
       const engine = new SnakeEngine(columns, rows, random);
       let flipped = false;
@@ -87,12 +88,60 @@ test("成长阈值触发单次反色，回收后继续增长", () => {
   assert.ok(engine.cells.length < length);
   assert.equal(engine.recycling, false);
 });
-test("随机冒险可触发撞墙，自动等待后重启，手动死亡不重启", () => {
-  let roll = 0.5;
-  const engine = new SnakeEngine(8, 8, () => roll);
-  // 强制下一次随机选择向上，蛇头此时位于上边缘。
-  engine.cells = [{ x: 4, y: 0 }, { x: 3, y: 0 }];
-  roll = 0;
+test("自动蛇在等长的安全路线间变化，随机值为零时也会避墙", () => {
+  const starts = [0, 0.9].map((roll) => {
+    const engine = new SnakeEngine(8, 8, () => roll);
+    engine.cells = [{ x: 4, y: 0 }, { x: 3, y: 0 }, { x: 2, y: 0 }];
+    engine.direction = "right";
+    engine.food = { x: 6, y: 2 };
+    engine.tick();
+    const first = engine.cells[0];
+    for (let i = 0; i < 3; i++) engine.tick();
+    assert.equal(engine.mode, "auto");
+    assert.equal(engine.score, 1);
+    assert.deepEqual(engine.cells[0], { x: 6, y: 2 });
+    return first;
+  });
+  assert.notDeepEqual(starts[0], starts[1]);
+});
+test("食物被围住时先绕行，避免进食后被困或只追着尾巴转圈", () => {
+  const engine = new SnakeEngine(4, 7, () => 0.5);
+  engine.cells = [
+    { x: 1, y: 3 }, { x: 2, y: 3 }, { x: 2, y: 2 }, { x: 2, y: 1 },
+    { x: 1, y: 1 }, { x: 0, y: 1 }, { x: 0, y: 2 }, { x: 0, y: 3 },
+  ];
+  engine.food = { x: 1, y: 2 };
+  engine.tick();
+  assert.equal(engine.score, 0);
+  for (let i = 0; i < 28 && !engine.score; i++) engine.tick();
+  assert.equal(engine.mode, "auto");
+  assert.equal(engine.score, 1);
+});
+test("缩窗后蛇身横断棋盘时优先走向较大的空区", () => {
+  const engine = new SnakeEngine(10, 8, () => 0);
+  engine.cells = [
+    { x: 3, y: 0 },
+    ...[3, 2, 1, 0].map((x) => ({ x, y: 1 })),
+    ...Array.from({ length: 8 }, (_, x) => ({ x, y: 2 })),
+    ...[7, 6, 5, 4].map((x) => ({ x, y: 3 })),
+  ];
+  engine.direction = "up";
+  engine.food = { x: 2, y: 0 };
+  engine.resize(8, 8);
+  engine.tick();
+  assert.deepEqual(engine.cells[0], { x: 4, y: 0 });
+  for (let i = 0; i < 10; i++) {
+    engine.tick();
+    assert.equal(engine.mode, "auto");
+  }
+});
+test("自动蛇无路可走时等待后重启，手动死亡不重启", () => {
+  const engine = new SnakeEngine(8, 8, () => 0);
+  engine.cells = [
+    { x: 0, y: 0 }, { x: 1, y: 0 }, { x: 1, y: 1 },
+    { x: 0, y: 1 }, { x: 0, y: 2 },
+  ];
+  engine.food = { x: 7, y: 7 };
   engine.tick();
   assert.equal(engine.mode, "dead");
   assert.equal(engine.isAutomatic, true);
@@ -109,6 +158,52 @@ test("随机冒险可触发撞墙，自动等待后重启，手动死亡不重�
   for (let step = 0; step < 30; step++) engine.tick();
   assert.equal(engine.mode, "dead");
   assert.equal(engine.isAutomatic, false);
+});
+test("点击投喂立即改道，摸蛇和无效点击不改变食物、蛇身或得分", () => {
+  const engine = new SnakeEngine(12, 10, () => 0.8);
+  engine.cells = [{ x: 4, y: 3 }, { x: 3, y: 3 }, { x: 2, y: 3 }];
+  engine.direction = "right";
+  engine.food = { x: 10, y: 3 };
+  engine.tick();
+  const before = structuredClone(engine.cells);
+  const target = { x: 5, y: 4 };
+  assert.equal(engine.interact(target).type, "feed");
+  assert.deepEqual(engine.interact(engine.cells[1]), { type: "pet", index: 1 });
+  for (const point of [{ x: -1, y: 0 }, { x: 1, y: 10 }, { x: 1.2, y: 2 }])
+    assert.equal(engine.interact(point), undefined);
+  assert.deepEqual(engine.food, target);
+  assert.deepEqual(engine.cells, before);
+  assert.equal(engine.score, 0);
+  engine.tick();
+  assert.deepEqual(engine.cells[0], target);
+  assert.equal(engine.score, 1);
+  assert.equal(engine.cells.length, before.length + 1);
+});
+test("手动点击与键盘共用转向限制，暂停和终局忽略点击", () => {
+  const engine = new SnakeEngine(12, 10, () => 0.5);
+  engine.mode = "manual";
+  engine.cells = [{ x: 4, y: 3 }, { x: 3, y: 3 }, { x: 2, y: 3 }];
+  engine.direction = "right";
+  const food = engine.food;
+  engine.interact({ x: 0, y: 3 });
+  assert.equal(engine.direction, "right");
+  engine.interact({ x: 5, y: 9 });
+  engine.turn("left");
+  assert.equal(engine.direction, "down");
+  engine.tick();
+  for (const mode of ["paused", "dead", "won"]) {
+    engine.mode = mode;
+    engine.interact({ x: 0, y: 4 });
+    assert.equal(engine.direction, "down");
+    assert.deepEqual(engine.food, food);
+  }
+});
+test("进食光带从头到尾依次经过，摸蛇向两侧传播并在长蛇上及时消退", () => {
+  assert.equal(wave(120, 0, 36), 1);
+  assert.equal(wave(120, 10, 36), 0);
+  assert.equal(wave(420, 18, 36), 1);
+  assert.equal(wave(420, -18, 36), 1);
+  assert.equal(wave(840, 319, 320), 0);
 });
 test("手动游戏禁止掉头、同一步双转，正确计算合法尾格、撞墙与胜利", () => {
   const engine = new SnakeEngine(4, 4, () => 0);
@@ -245,7 +340,7 @@ test("触屏横竖切换时蛇身、食物和前进方向共同旋转，返回�
 test("连续改变棋盘尺寸后蛇身相邻、边界合法且自动运行不中断", () => {
   let seed = 123;
   const random = () => ((seed = (seed * 16807) % 2147483647) - 1) / 2147483646;
-  const engine = new SnakeEngine(64, 40, () => 0.002 + 0.998 * random());
+  const engine = new SnakeEngine(64, 40, random);
   for (let round = 0; round < 60; round++) {
     const length = engine.cells.length;
     const score = engine.score;

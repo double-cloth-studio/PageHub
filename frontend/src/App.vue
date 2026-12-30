@@ -343,6 +343,23 @@ function checkDesktop() {
   desktop.value = matchMedia("(hover: hover) and (pointer: fine) and (min-width: 768px)").matches;
   if (!desktop.value && mode.value === "GAME_RUNNING") world.value?.pause();
 }
+function clickBoard(event: MouseEvent) {
+  if (
+    (mode.value !== "HOME_AUTO" && mode.value !== "GAME_RUNNING") ||
+    event.defaultPrevented ||
+    event.button !== 0 ||
+    event.ctrlKey ||
+    event.metaKey ||
+    event.altKey ||
+    event.shiftKey ||
+    !(event.target instanceof Element) ||
+    !event.target.closest(".snake-world,.home-stage,.site-header") ||
+    event.target.closest("a,button") ||
+    window.getSelection()?.isCollapsed === false
+  )
+    return;
+  world.value?.interact(event.clientX, event.clientY);
+}
 function keyboard(event: KeyboardEvent) {
   if (adminMode.value || event.defaultPrevented) return;
   if (
@@ -504,7 +521,11 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <div class="portal-shell" :class="{ 'game-active': isGame, 'projects-active': inProjects }">
+  <div
+    class="portal-shell"
+    :class="{ 'game-active': isGame, 'projects-active': inProjects }"
+    @click="clickBoard"
+  >
     <template v-if="!adminMode">
       <SnakeWorld
         ref="world"
@@ -565,7 +586,7 @@ onBeforeUnmount(() => {
               <kbd v-for="key in ['arrowUp', 'arrowDown', 'back', 'arrow']" :key="key"
                 ><Icon :name="key" :size="16"
               /></kbd>
-              <span>方向键接管小蛇</span>
+              <span>方向键接管小蛇<template v-if="!paused"> · 点击棋盘投喂</template></span>
             </p>
           </div>
         </main>
