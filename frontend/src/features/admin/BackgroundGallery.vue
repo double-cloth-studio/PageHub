@@ -1,8 +1,8 @@
 <script setup lang="ts">
-import { computed, ref } from "vue";
+import { computed, ref, useId } from "vue";
 import { assetUrl, defaultBackgrounds, maxBackgrounds } from "../../models/presentation";
 import Icon from "../../ui/Icon.vue";
-import { bitesPerSlide, secondsPerSlide } from "../snake/background";
+import { bitesPerSlide, secondsWithoutFood } from "../snake/background";
 
 const props = defineProps<{
   paths: string[];
@@ -12,6 +12,7 @@ const props = defineProps<{
 }>();
 const emit = defineEmits<{ change: [paths: string[]]; upload: [files: File[]] }>();
 const input = ref<HTMLInputElement>();
+const hintId = useId();
 const hovering = ref(false);
 const images = computed(() => props.paths.length ? props.paths : defaultBackgrounds);
 
@@ -37,20 +38,22 @@ function move(from: number, step: number) {
     @dragleave.self="hovering = false" @drop.prevent="drop">
     <div class="heading">
       <h3>首页背景</h3>
-      <span class="muted">{{ paths.length ? paths.length + " / " + maxBackgrounds : "默认山水" }}</span>
+      <span v-if="paths.length" class="source">自定义 {{ paths.length }} / {{ maxBackgrounds }}</span>
+      <span v-else class="source built-in"><Icon name="layers" :size="14" />默认图集</span>
+      <p class="rule muted">
+        {{ images.length === 1 ? "单张固定显示" :
+          `小蛇进食 ${bitesPerSlide} 次或连续 ${secondsWithoutFood} 秒未进食时换图` }}
+      </p>
       <button v-if="paths.length" class="text-button" type="button" aria-label="恢复默认背景图集"
         @click="emit('change', [])"><Icon name="reset" :size="14" />恢复默认</button>
-      <button v-else class="button" type="button" @click="input?.click()">
-        <Icon name="upload" :size="16" />{{ uploading ? "上传中…" : hovering ? "松开以上传" : "上传图集" }}
+      <button v-else class="button" type="button" :aria-describedby="hintId" title="多选或拖入图片，替换默认图集"
+        @click="input?.click()">
+        <Icon name="upload" :size="16" />{{ uploading ? "上传中…" : hovering ? "松开上传" : "上传图集" }}
       </button>
     </div>
-    <p class="muted">
-      {{ images.length === 1 ? "单张固定显示，添加图片后自动轮播。" :
-        `贪吃蛇每吃到 ${bitesPerSlide} 个食物或棋盘运行满 ${secondsPerSlide} 秒，切换到下一张。` }}
-    </p>
     <div class="strip" :class="{ defaults: !paths.length }">
       <div v-for="(path, i) in images" :key="path" class="photo">
-        <img :src="assetUrl(preview(path) || '') || undefined" :alt="`背景图 ${i + 1}`" />
+        <img :src="assetUrl(preview(path) || '') || undefined" :alt="`${paths.length ? '自定义' : '默认'}背景图 ${i + 1}`" />
         <div v-if="paths.length" class="actions">
           <button type="button" :aria-label="`前移第 ${i + 1} 张背景图`" :disabled="i === 0"
             @click="move(i,-1)"><Icon name="back" :size="15" /></button>
@@ -62,13 +65,17 @@ function move(from: number, step: number) {
       </div>
       <input ref="input" type="file" hidden multiple aria-label="选择背景图" accept="image/jpeg,image/png,image/webp"
         @input.stop @change="select" />
-      <button v-if="paths.length && paths.length < maxBackgrounds" type="button" class="add" @click="input?.click()">
+      <button v-if="paths.length && paths.length < maxBackgrounds" type="button" class="add"
+        :aria-describedby="hintId" @click="input?.click()">
         <Icon name="plus" :size="20" />
-        {{ uploading ? "上传中…" : hovering ? "松开以上传" : "添加图片" }}
+        {{ uploading ? "上传中…" : hovering ? "松开上传" : "添加图片" }}
       </button>
     </div>
     <p v-if="error" class="error" role="alert">{{ error }}</p>
-    <p class="muted">可多选或拖入最多 {{ maxBackgrounds }} 张 PNG、JPG 或 WebP，单张不超过 5 MB。彩色图片自动转为黑白，保存后公开缩略图。</p>
+    <p :id="hintId" class="hint muted">
+      <span>可拖入 PNG / JPG / WebP · 最多 {{ maxBackgrounds }} 张 · 每张 ≤ 5 MB</span>
+      <span><Icon name="eye" :size="14" />保存后公开黑白缩略图</span>
+    </p>
   </section>
 </template>
 
@@ -76,17 +83,35 @@ function move(from: number, step: number) {
 .gallery {
   grid-column: 1 / -1;
   min-width: 0;
-  padding-top: 14px;
+  padding-top: 16px;
   border-top: 1px solid var(--line);
   font-size: 13px;
 }
-.heading, .strip, .actions { display: flex; align-items: center; }
-.heading { min-height: 32px; gap: 12px; }
-.heading h3 { font-size: 16px; font-weight: 600; }
-.heading button { margin-left: auto; font-size: 13px; padding-inline: 10px; }
-.strip { align-items: stretch; flex-wrap: wrap; gap: 12px; margin: 12px 0; }
-.defaults { display: grid; grid-template-columns: repeat(8, minmax(0, 1fr)); }
-.defaults .photo { width: 100%; }
+.heading, .source, .actions, .hint, .hint span { display: flex; align-items: center; }
+.heading { gap: 4px 12px; flex-wrap: wrap; }
+.source {
+  gap: 5px;
+  padding: 2px 8px;
+  border-radius: 6px;
+  background: var(--raised);
+  color: var(--fg);
+  font-weight: 500;
+  font-size: 12px;
+}
+.built-in {
+  color: var(--success);
+  background: color-mix(in srgb, var(--success) 12%, var(--sheet));
+}
+.heading button { margin-left: auto; padding-inline: 10px; }
+.strip { display: flex; flex-wrap: wrap; gap: 12px; margin: 12px 0; }
+.defaults {
+  display: grid;
+  grid-template-columns: repeat(8, minmax(0, 1fr));
+  gap: 4px;
+  overflow: hidden;
+  border-radius: var(--radius);
+}
+.defaults .photo { width: 100%; border: 0; border-radius: 0; }
 .photo, .add {
   width: 120px;
   overflow: hidden;
@@ -122,13 +147,22 @@ function move(from: number, step: number) {
 }
 .add:hover, .hovering :is(.add, .button) { color: var(--fg); border-color: var(--muted); background: var(--raised); }
 .hovering > * { pointer-events: none; }
+.hint { justify-content: space-between; flex-wrap: wrap; gap: 4px 16px; font-size: 12px; }
+.hint span { gap: 6px; text-wrap: balance; }
 .error { margin-bottom: 6px; }
 @container (max-width: 840px) {
   .defaults { grid-template-columns: repeat(4, minmax(0, 1fr)); }
 }
+@container (max-width: 640px) {
+  .heading { column-gap: 8px; }
+  .rule { order: 1; flex-basis: 100%; }
+}
 @container (max-width: 490px) {
-  .strip { gap: 8px; }
+  .strip:not(.defaults) { gap: 8px; }
   .photo, .add { width: calc((100% - 8px) / 2); }
   .actions button { min-height: 44px; }
+}
+@container (max-width: 340px) {
+  .heading button svg { display: none; }
 }
 </style>

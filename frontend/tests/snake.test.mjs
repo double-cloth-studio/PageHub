@@ -15,21 +15,42 @@ const { searchProjects } = await loadModule(
   "../src/features/projects/project-search.ts",
 );
 
-test("第 3 次进食或满 60 秒切图，共用重置，暂停时间不计入", () => {
+test("每次进食重新计时，累计运行超过 60 秒仍等到第 3 次进食才切图", () => {
   const clock = createSlideClock();
   assert.equal(clock.tick(0, false), undefined);
-  assert.equal(clock.tick(3500, true), undefined);
-  assert.equal(clock.tick(5000, true), undefined);
-  assert.equal(clock.tick(59000, true), "bite");
-  assert.equal(clock.tick(60000, true), undefined);
+  assert.equal(clock.tick(59_000, true), undefined);
+  assert.equal(clock.tick(60_000, false), undefined);
+  assert.equal(clock.tick(118_000, true), undefined);
+  assert.equal(clock.tick(177_999, false), undefined);
+  assert.equal(clock.tick(178_000, true), "bite");
+  assert.equal(clock.tick(178_125, false), undefined);
+  assert.equal(clock.tick(237_999, false), undefined);
+  assert.equal(clock.tick(238_000, false), "timer");
+});
+
+test("连续 60 秒未进食才超时，暂停不计时，切图后清空进食次数", () => {
+  const clock = createSlideClock();
+  assert.equal(clock.tick(0, false), undefined);
+  assert.equal(clock.tick(60_000, false), "timer");
+  assert.equal(clock.tick(65_000, true), undefined);
+  assert.equal(clock.tick(70_000, true), undefined);
+  assert.equal(clock.tick(80_000, false), undefined);
   clock.pause();
-  assert.equal(clock.tick(160000, false), undefined);
-  assert.equal(clock.tick(218999, true), undefined);
-  assert.equal(clock.tick(219000, false), "timer");
-  assert.equal(clock.tick(219500, true), undefined);
-  assert.equal(clock.tick(220000, true), undefined);
-  assert.equal(clock.tick(279000, true), "bite");
-  assert.equal(clock.tick(279125, false), undefined);
+  assert.equal(clock.tick(180_000, false), undefined);
+  assert.equal(clock.tick(229_999, false), undefined);
+  assert.equal(clock.tick(230_000, false), "timer");
+  assert.equal(clock.tick(231_000, true), undefined);
+  assert.equal(clock.tick(232_000, true), undefined);
+  assert.equal(clock.tick(233_000, true), "bite");
+});
+
+test("与超时同一步进食时优先计入进食，不额外切图", () => {
+  const clock = createSlideClock();
+  assert.equal(clock.tick(0, false), undefined);
+  assert.equal(clock.tick(60_000, true), undefined);
+  assert.equal(clock.tick(120_000, true), undefined);
+  assert.equal(clock.tick(180_000, true), "bite");
+  assert.equal(clock.tick(180_125, true), undefined);
 });
 
 test("背景按亮度换算，透明区域保留原色，资料区和反色时收窄色差", () => {
@@ -279,13 +300,14 @@ test("手动点击与键盘共用转向限制，暂停和终局忽略点击", ()
     assert.deepEqual(engine.food, food);
   }
 });
-test("鼠标轨迹比邻格更亮，短暂亮起后逐渐消退", () => {
+test("鼠标轨迹比邻格更亮，400 毫秒内消退", () => {
   for (const direct of [true, false]) {
     assert.equal(rippleOpacity(-10, direct), 0);
     assert.equal(rippleOpacity(0, direct), 0);
     assert.ok(rippleOpacity(40, direct) > rippleOpacity(160, direct));
     assert.ok(rippleOpacity(160, direct) > rippleOpacity(300, direct));
     assert.equal(rippleOpacity(rippleDuration, direct), 0);
+    assert.equal(rippleOpacity(400, direct), 0);
   }
   assert.ok(rippleOpacity(40, true) > rippleOpacity(40, false));
 });

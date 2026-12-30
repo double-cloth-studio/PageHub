@@ -6,7 +6,7 @@ const highlightTime = 240;
 export const reactionDuration = travelTime + highlightTime;
 export const crashDuration = reactionDuration / 2;
 export const placementDuration = 420;
-export const rippleDuration = 440;
+export const rippleDuration = 340;
 
 // 鼠标经过的格子先亮，周围格子延迟亮起并保持较低的亮度。
 export function rippleOpacity(age: number, direct: boolean) {

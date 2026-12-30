@@ -98,8 +98,8 @@ export function createSnakeRenderer(
       const direct = dx === 0 && dy === 0;
       if (!direct && trail.get(key)?.direct) continue;
       trail.delete(key);
-      trail.set(key, { x: x + dx, y: y + dy, start: now + (direct ? 0 : 50), direct });
-      if (trail.size > 60) trail.delete(trail.keys().next().value!);
+      trail.set(key, { x: x + dx, y: y + dy, start: now + (direct ? 0 : 40), direct });
+      if (trail.size > 48) trail.delete(trail.keys().next().value!);
     }
     requestEffect();
   }
@@ -323,7 +323,7 @@ export function createSnakeRenderer(
       lastHover = -1;
     }
     if (auto && trail.size) {
-      ctx.fillStyle = color("nose");
+      ctx.fillStyle = color("strong");
       for (const [key, cell] of trail) {
         const age = now - cell.start;
         if (age >= rippleDuration) {

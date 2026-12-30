@@ -1,23 +1,26 @@
 export const bitesPerSlide = 3;
-export const secondsPerSlide = 60;
+export const secondsWithoutFood = 60;
 
-// 复用蛇移动时钟，暂停期间不累计时间。两种触发条件共用一次重置。
+// 只累计棋盘运行时未进食的时长。进食重置计时，切图才清空次数。
 export function createSlideClock() {
   let last: number | undefined;
-  let elapsed = 0;
+  let idleMs = 0;
   let bites = 0;
   return {
     pause() {
       last = undefined;
     },
     tick(now: number, ate: boolean) {
-      if (last !== undefined) elapsed += now - last;
+      if (ate) {
+        bites++;
+        idleMs = 0;
+      } else if (last !== undefined) {
+        idleMs += now - last;
+      }
       last = now;
-      if (ate) bites++;
-      if (bites < bitesPerSlide && elapsed < secondsPerSlide * 1000) return;
-      const trigger = bites >= bitesPerSlide ? "bite" : "timer";
-      elapsed = bites = 0;
-      return trigger;
+      if (bites < bitesPerSlide && idleMs < secondsWithoutFood * 1000) return;
+      idleMs = bites = 0;
+      return ate ? "bite" : "timer";
     },
   };
 }
