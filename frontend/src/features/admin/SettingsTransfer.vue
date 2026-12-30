@@ -254,7 +254,7 @@ function info(scope: Scope) {
         <Icon name="code" :size="16" />粘贴 JSON<Icon :name="paste?'up':'down'" :size="15" />
       </button>
       <template v-if="paste">
-        <TextEditor title="配置 JSON" code v-model="text" :rows="10" placeholder="在这里粘贴配置内容" />
+        <TextEditor title="配置 JSON" code="json" v-model="text" :rows="10" placeholder="在这里粘贴配置内容" />
         <button class="button" :disabled="!text.trim() || !!busy" @click="readFile()">校验并预览</button>
       </template>
     </div>

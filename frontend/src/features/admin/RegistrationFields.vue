@@ -85,7 +85,7 @@ const portPlaceholder = computed(() => props.create ? "例如 8080" : "留空保
         @resolve="emit('resolve')" @clear="emit('clear')" />
       <RegistrationUpload v-else-if="files" :kind="files" :file="f.upload" :demo="demo" :busy="pending === '正在上传…'"
         :aria-invalid="invalid('upload')" @choose="emit('upload',$event)" @invalid="emit('invalid',$event)" @clear="emit('clear')" />
-      <TextEditor v-else-if="f.input === 'editor'" v-model="f.yaml" title="compose.yaml" label="Compose YAML" code
+      <TextEditor v-else-if="f.input === 'editor'" v-model="f.yaml" title="compose.yaml" label="Compose YAML" code="yaml"
         help="仅填写 Compose 定义，请勿粘贴密钥" :invalid="invalid('yaml')" :rows="6"
         placeholder="services:&#10;  web:&#10;    image: registry.example.org/web@sha256:…" />
       <div v-if="isPackage(f)" class="fields">
