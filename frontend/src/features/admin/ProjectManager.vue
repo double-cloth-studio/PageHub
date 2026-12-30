@@ -18,6 +18,7 @@ import { uploadImage } from "./project-images";
 import ImagePicker from "./ImagePicker.vue";
 import ProjectIcon from "../../ui/ProjectIcon.vue";
 import ConfirmDialog from "../../ui/ConfirmDialog.vue";
+import TextEditor from "../../ui/TextEditor.vue";
 import Icon from "../../ui/Icon.vue";
 const confirmation = ref<InstanceType<typeof ConfirmDialog>>();
 const props = defineProps<{
@@ -454,19 +455,8 @@ onBeforeUnmount(() => {
                       @blur="keywordInput = undefined"
                     />
                   </label>
-                  <label class="project-description">
-                    <span
-                      >项目描述<small
-                        >{{ project.descriptionOverride?.length || 0 }} / 200</small
-                      ></span
-                    >
-                    <textarea
-                      v-model="project.descriptionOverride"
-                      :placeholder="byId.get(project.appId)?.description || '简要介绍项目的用途'"
-                      maxlength="200"
-                      rows="2"
-                    />
-                  </label>
+                  <TextEditor v-model="project.descriptionOverride" class="project-description" title="项目描述"
+                    :placeholder="byId.get(project.appId)?.description || '简要介绍项目的用途'" :maxlength="200" :rows="2" />
                 </div>
               </div>
             </div>

@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, ref } from "vue";
+import TextEditor from "../../ui/TextEditor.vue";
 import Icon from "../../ui/Icon.vue";
 import SelectMenu from "../../ui/SelectMenu.vue";
 import { actionLabels } from "../../models/app";
@@ -48,7 +49,6 @@ const scripts = computed(() => {
   if (props.demo) items.push({ value: "__custom__", title: "其他脚本", icon: "edit" });
   return items;
 });
-const numbers = ref<HTMLElement>();
 const targets = computed(() => [
   { value: "form" as const, label: type.value === "static" ? "站点文件" : compose.value ? "上传工程" : "填写参数" },
   ...(compose.value ? [{ value: "editor" as const, label: "在线编写" }] : []),
@@ -80,15 +80,9 @@ const portPlaceholder = computed(() => props.create ? "例如 8080" : "留空保
       </div>
       <RegistrationUpload v-if="files" :kind="files" :file="f.upload" :demo="demo" :busy="pending === '正在上传…'"
         :aria-invalid="invalid('upload')" @choose="emit('upload',$event)" @invalid="emit('invalid',$event)" @clear="emit('clear')" />
-      <label v-else-if="f.input === 'editor'" class="code-editor">
-        <span>compose.yaml <small>仅填写 Compose 定义，请勿粘贴密钥</small></span>
-        <div class="yaml">
-          <pre ref="numbers" aria-hidden="true">{{ Array.from({ length: f.yaml.split('\n').length }, (_, i) => i + 1).join('\n') }}</pre>
-          <textarea v-model="f.yaml" aria-label="Compose YAML" spellcheck="false" rows="6" wrap="off" class="mono"
-            :aria-invalid="invalid('yaml')" @scroll="numbers!.scrollTop = ($event.target as HTMLTextAreaElement).scrollTop"
-            placeholder="services:&#10;  web:&#10;    image: registry.example.org/web@sha256:…" />
-        </div>
-      </label>
+      <TextEditor v-else-if="f.input === 'editor'" v-model="f.yaml" title="compose.yaml" label="Compose YAML" code
+        help="仅填写 Compose 定义，请勿粘贴密钥" :invalid="invalid('yaml')" :rows="6"
+        placeholder="services:&#10;  web:&#10;    image: registry.example.org/web@sha256:…" />
       <div v-if="f.input === 'package'" class="fields">
         <label class="span-all">应用 ID
           <input v-model.trim="f.id" aria-label="应用 ID" :readonly="!create || (!demo && !!f.upload)" :aria-invalid="invalid('id')"
@@ -126,11 +120,9 @@ const portPlaceholder = computed(() => props.create ? "例如 8080" : "留空保
           </div>
           <small class="span-all">{{ f.fallback ? "找不到文件时返回 index.html，适用于前端路由。" : single ? "单个 HTML 文件将作为 index.html 发布。" : "只发布所选目录下的文件，首页为 index.html。" }}</small>
         </template>
-        <label v-if="type === 'image'" class="span-all">镜像与 SHA-256 摘要
-          <textarea v-model.trim="f.image" rows="2" class="mono" :aria-invalid="invalid('image')" spellcheck="false"
-            :placeholder="create ? 'registry.example.org/web@sha256:…' : '留空保留原镜像'" />
-          <small>支持带摘要的仓库地址或本地 sha256 镜像 ID。</small>
-        </label>
+        <TextEditor v-if="type === 'image'" v-model="f.image" class="span-all" title="镜像与 SHA-256 摘要"
+          :rows="2" :invalid="invalid('image')" :placeholder="create ? 'registry.example.org/web@sha256:…' : '留空保留原镜像'"
+          help="支持固定摘要或本地镜像 ID" />
         <template v-if="existing && create">
           <label class="span-all">工程目录
             <input v-model.trim="f.directory" :aria-invalid="invalid('directory')" placeholder="/srv/existing" />
@@ -199,9 +191,7 @@ const portPlaceholder = computed(() => props.create ? "例如 8080" : "留空保
       <section v-if="!node">
         <h4>补充信息 <small>选填</small></h4>
         <div class="fields">
-          <label :class="{ 'span-all': git }">应用简介
-            <input v-model.trim="f.description" maxlength="500" placeholder="简要描述应用用途" />
-          </label>
+          <TextEditor v-model="f.description" class="span-all" title="应用简介" :maxlength="500" placeholder="简要描述应用用途" />
           <label v-if="!git">版本号
             <input v-model.trim="f.version" maxlength="64" :placeholder="create ? '1.0.0' : '保留当前版本'" :aria-invalid="invalid('version')" />
           </label>
@@ -248,22 +238,6 @@ h4 small, label span small, .field span small { margin-left: 8px; }
 .permissions { gap: 24px; flex-wrap: wrap; }
 .permissions label { gap: 8px; cursor: pointer; min-height: 36px; }
 .span-all { grid-column: 1/-1; }
-.yaml { position: relative; min-width: 0; display: grid; }
-.yaml pre, .code-editor textarea { font: 400 14px/22px var(--mono), var(--chinese); }
-.yaml pre {
-  position: absolute;
-  inset: 1px auto 1px 1px;
-  width: 40px;
-  margin: 0;
-  padding: 12px 10px 12px 0;
-  overflow: hidden;
-  pointer-events: none;
-  color: var(--muted);
-  text-align: right;
-  border-right: 1px solid var(--line);
-}
-.code-editor textarea { tab-size: 2; padding: 12px 16px 12px 54px; min-height: 130px; white-space: pre; }
-@media(max-width: 680px) { .yaml pre { font-size: 16px; } }
 .hint { color: var(--warning); margin-top: 18px; }
 @media(max-width: 680px) {
   .type-intro.compact { display: none; }

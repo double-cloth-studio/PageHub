@@ -97,7 +97,7 @@ export function registrationData(form: Form, mode: RegistrationMode, demo: boole
     result.composeFile = form.composeFile;
     result.webService = form.webService;
   }
-  if (type === "image") result.image = form.image;
+  if (type === "image") result.image = form.image.trim();
   if (external) result.upstream = form.upstream;
   if (type === "external-compose") {
     if (mode === "create") {
@@ -136,7 +136,7 @@ export function validateForm(f: Form, create: boolean, demo: boolean): Problem |
     return;
   }
   if (type === "node" && (!f.script || /^-|[\x00-\x1f]/.test(f.script))) return ["script", "请选择 package.json 中的启动脚本"];
-  if (type === "image" && (create || f.image) && !/^(?:[a-zA-Z0-9][a-zA-Z0-9./:_-]*@)?sha256:[a-f0-9]{64}$/.test(f.image))
+  if (type === "image" && (create || f.image.trim()) && !/^(?:[a-zA-Z0-9][a-zA-Z0-9./:_-]*@)?sha256:[a-f0-9]{64}$/.test(f.image.trim()))
     return ["image", "请使用固定镜像摘要，sha256 后需要 64 位小写十六进制字符"];
   if (type.startsWith("external") && (create || f.upstream)) {
     const address = /^https?:\/\/(?:[\w.-]+|\[[\da-fA-F:.]+\])(?::(\d{1,5}))?$/.exec(f.upstream);
