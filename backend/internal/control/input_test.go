@@ -1,6 +1,7 @@
 package control
 
 import (
+	"context"
 	"encoding/json"
 	"net"
 	"net/http"
@@ -10,6 +11,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/double-cloth-studio/PageHub/backend/internal/docker"
 	"github.com/double-cloth-studio/PageHub/backend/internal/registry"
@@ -72,6 +74,61 @@ func TestManagerTerminal(t *testing.T) {
 	}
 	call(id, `{"seq":0,"line":"bad\nresponse"}`, true, 400)
 	call(id, `{"seq":0,"line":"too-early"}`, true, 409)
+	// 在真实的管道上先读取无换行提示，再由第一个回答决定下一个问题。
+	// 路径只指向本次测试的替身，不能接触实际 Docker 守护进程。
+	t.Setenv("PATH", root)
+	stub := `#!/bin/sh
+printf '用户名？'
+IFS= read -r user || exit 1
+case "$user" in
+  guest) printf '继续匿名访问？' ;;
+  editor) printf '编辑口令？' >&2 ;;
+  *) exit 2 ;;
+esac
+IFS= read -r answer || exit 1
+printf '已收到 %s' "$answer"
+test "$answer" = "editor-demo-only"
+`
+	if err := os.WriteFile(store.Path("docker"), []byte(stub), 0700); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 8*time.Second)
+	defer cancel()
+	done := make(chan error, 1)
+	go func() { done <- term.Initialize(ctx, root, "run", "test-only") }()
+	waitPrompt := func(message string, seq int) {
+		t.Helper()
+		for {
+			var view terminalView
+			data := call(id, "", true, 200)
+			if err := json.Unmarshal([]byte(data), &view); err != nil {
+				t.Fatal(err)
+			}
+			if view.Ready && view.Seq == seq && strings.Contains(view.Output, message) {
+				return
+			}
+			if ctx.Err() != nil {
+				t.Fatal("未收到命令行提示", message)
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+	}
+	waitPrompt("用户名？", 0)
+	call(id, `{"seq":0,"line":"editor"}`, true, 200)
+	call(id, `{"seq":0,"line":"guest"}`, true, 409)
+	waitPrompt("编辑口令？", 1)
+	call(id, `{"seq":1,"line":"editor-demo-only"}`, true, 200)
+	if err := <-done; err != nil {
+		t.Fatal("子进程未收到预期回答", err)
+	}
+	data := call(id, "", true, 200)
+	if strings.Contains(data, "demo-only") || !strings.Contains(data, "已收到 ••••") {
+		t.Fatal("命令行回显未脱敏")
+	}
+	if state, err := os.ReadFile(path); err != nil || strings.Contains(string(state), "editor") {
+		t.Fatal("任务快照包含交互内容或不可读取")
+	}
+	call(id, `{"seq":2,"line":"late"}`, true, 409)
 	job.State = "succeeded"
 	if err = m.writeJob(path, job); err != nil {
 		t.Fatal(err)
