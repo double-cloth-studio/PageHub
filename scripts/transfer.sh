@@ -11,7 +11,7 @@ if [[ "${1:-}" == export ]]; then
   if [[ -n "${PAGEHUB_CONFIG_FILE:-}" ]]; then runner desired validate; fi
   [[ -d "$PAGEHUB_ROOT/state/portal" && -d "$PAGEHUB_ROOT/state/offline" ]] || die '缺少门户或审核目录'
   [[ -s "$PAGEHUB_ROOT/state/social/messages.db" ]] || die '缺少弹幕数据库'
-  python3 "$PAGEHUB_ROOT/current/scripts/transfer.py" export "$2"
+  python3 -B "$PAGEHUB_ROOT/current/scripts/transfer.py" export "$2"
   exit 0
 fi
 [[ "${1:-}" == --restore && ( $# == 4 || $# == 6 ) && "$3" == --sha256 ]] ||
@@ -29,7 +29,7 @@ done
 [[ ! -L /etc/pagehub ]] || die '拒绝使用链接形式的配置目录'
 stage="$(mktemp -d)"
 trap 'rm -rf -- "$stage"' EXIT
-destination="$(python3 "$PAGEHUB_SOURCE/scripts/transfer.py" unpack "$2" "$4" "$stage")"
+destination="$(python3 -B "$PAGEHUB_SOURCE/scripts/transfer.py" unpack "$2" "$4" "$stage")"
 [[ "$(realpath -m -- "$destination")" == "$destination" && ! -e "$destination" ]] ||
   die '目标安装目录已存在或路径不安全，请使用空白目标机'
 # 受信任的迁移包与完整安装介质有同等权限，必须先核验独立取得的摘要。
@@ -49,13 +49,13 @@ if [[ "$mode" == wsl ]]; then
   /usr/local/bin/frpc -V 2>&1 | grep -qi sakura || die '请安装 SakuraFrp 官方客户端'
 fi
 if [[ "$mode" != local && "$PAGEHUB_PUBLIC_ORIGIN" != https://* ]]; then die '托管入口需要 HTTPS'; fi
-python3 "$PAGEHUB_SOURCE/scripts/transfer.py" check "$stage"
+python3 -B "$PAGEHUB_SOURCE/scripts/transfer.py" check "$stage"
 bash "$PAGEHUB_SOURCE/scripts/preflight.sh"
 platform_lock
 [[ -z "$(find "$destination" -mindepth 1 ! -path "$destination/state" ! -path "$destination/state/platform.lock" -print -quit)" ]] ||
   die '目标安装目录已被占用'
 log '载入已核验的镜像与数据卷。中断时请保留目标现场和原迁移包'
-python3 "$PAGEHUB_SOURCE/scripts/transfer.py" load "$stage"
+python3 -B "$PAGEHUB_SOURCE/scripts/transfer.py" load "$stage"
 release="$destination/releases/restored-$(date -u +%Y%m%dT%H%M%S)-$$"
 mkdir -p "$release"
 cp -a "$stage/current/." "$release/"

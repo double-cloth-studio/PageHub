@@ -13,6 +13,8 @@ import tempfile
 from contextlib import ExitStack
 from pathlib import Path, PurePosixPath
 
+from portal_snapshot import database_check, portal_images
+
 IMAGE = re.compile(r"sha256:[0-9a-f]{64}")
 NAME = re.compile(r"[a-zA-Z0-9][a-zA-Z0-9_.-]*")
 ADMIN = Path("/etc/pagehub/pagehub.yaml")
@@ -158,18 +160,6 @@ def snapshot_volumes(stage, info):
             docker("start", *sorted(running))
 
 
-def database_check(path):
-    require(path.is_file(), "弹幕快照缺失")
-    db = sqlite3.connect(path.resolve().as_uri() + "?mode=ro&immutable=1", uri=True)
-    try:
-        db.execute("PRAGMA trusted_schema=OFF")
-        require(db.execute("PRAGMA quick_check").fetchone() == ("ok",), "弹幕快照损坏")
-        db.execute("SELECT id, content, created_at, sender_hash, visible FROM messages LIMIT 0")
-        require(db.execute("SELECT enabled FROM settings WHERE id=1").fetchone() in ((0,), (1,)), "弹幕设置无效")
-    finally:
-        db.close()
-
-
 def bundle(root, output, stage, canonical):
     origin = root.as_posix()
     registry = root / "config/apps.yaml"
@@ -182,6 +172,7 @@ def bundle(root, output, stage, canonical):
         lock(locks, root / "state/routes.lock")
         lock(locks, root / "state/portal/settings.lock")
         require(registry.read_bytes() == snapshot, "应用登记已变化，请重试")
+        portal_images(root / "state/portal")
         paths, info = inventory(root, origin, records)
         info.update(version=1, root=origin, machine=platform.machine(), canonical=bool(canonical))
         (stage / "transfer.json").write_text(json.dumps(info), encoding="utf-8")
@@ -271,6 +262,7 @@ def unpack(archive, checksum, stage):
     require(read_json(stage / "state/install-state.json")["root"] == root, "安装目录与快照不符")
     require((stage / "desired.yaml").is_file() == info["canonical"], "正式配置缺失或多余")
     database_check(stage / "messages.db")
+    portal_images(stage / "state/portal")
     registry = read_json(stage / "config/apps.yaml")
     require(registry["schema_version"] == 1, "应用登记版本不匹配")
     _, calculated = inventory(stage, root, registry["apps"] or [])

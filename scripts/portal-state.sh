@@ -35,47 +35,7 @@ verify_portal() {
   actual="$(portal_checksums "$snapshot" | LC_ALL=C sort)"
   expected="$(LC_ALL=C sort "$snapshot/SHA256SUMS")"
   [[ "$actual" == "$expected" ]] || die '门户备份文件或摘要与清单不一致'
-  python3 - "$snapshot" "${2:-}" <<'PY'
-import hashlib, json, pathlib, re, sqlite3, sys
-root = pathlib.Path(sys.argv[1])
-database = sqlite3.connect((root / 'messages.db').as_uri() + '?mode=ro&immutable=1', uri=True)
-try:
-    database.execute('PRAGMA trusted_schema=OFF')
-    if database.execute('PRAGMA quick_check').fetchone() != ('ok',):
-        raise SystemExit('弹幕数据库完整性检查失败')
-    database.execute('SELECT id, content, created_at, sender_hash, visible FROM messages LIMIT 0')
-    if database.execute('SELECT enabled FROM settings WHERE id=1').fetchone() not in ((0,), (1,)):
-        raise SystemExit('弹幕数据库缺少有效设置')
-finally:
-    database.close()
-settings = root / 'portal/ui-settings.json'
-if settings.exists():
-    value = json.loads(settings.read_text(encoding='utf-8'))
-    if (not isinstance(value, dict) or type(value.get('schemaVersion')) is not int
-            or value['schemaVersion'] != 1 or type(value.get('revision', 0)) is not int
-            or value.get('revision', 0) < 0 or not isinstance(value.get('profile', {}), dict)
-            or not isinstance(value.get('projects', []), list)):
-        raise SystemExit('展示配置格式无效')
-    prefix = '/_pagehub/api/portal/images/'
-    profile = value.get('profile', {})
-    backgrounds = profile.get('backgroundPaths', [])
-    if not isinstance(backgrounds, list) or any(not isinstance(path, str) for path in backgrounds):
-        raise SystemExit('背景图集格式无效')
-    paths = [profile.get('avatarPath', ''), *backgrounds]
-    paths.extend(item.get('iconPath', '') for item in value.get('projects', []))
-    images = []
-    for path in paths:
-        if not path or not path.startswith(prefix):
-            continue
-        name = path[len(prefix):]
-        match = re.fullmatch(r'(?:avatar|background|project-[a-z][a-z0-9-]{1,47})-([a-f0-9]{64})\.png', name)
-        file = root / 'portal/images' / name
-        if not match or not file.is_file() or hashlib.sha256(file.read_bytes()).hexdigest() != match[1]:
-            raise SystemExit('展示图片缺失或内容不符')
-        images.append(name)
-    if sys.argv[2]:
-        pathlib.Path(sys.argv[2]).write_text(''.join(name + '\n' for name in images), encoding='ascii')
-PY
+  python3 "$(dirname -- "${BASH_SOURCE[0]}")/portal_snapshot.py" "$snapshot" "${2:-}"
 }
 
 finish_restore() {

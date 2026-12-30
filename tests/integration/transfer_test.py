@@ -143,6 +143,25 @@ class TransferTest(unittest.TestCase):
         self.assertFalse(self.calls)
         self.assertFalse(self.archive.exists())
 
+    def test_reject_missing_portal_image_before_docker(self):
+        settings = self.root / "state/portal/ui-settings.json"
+        missing = "/_pagehub/api/portal/images/background-" + "b" * 64 + ".png"
+        settings.write_text(json.dumps({"schemaVersion": 1, "profile": {"backgroundPaths": [missing]}}))
+        with self.assertRaisesRegex(ValueError, "展示图片"):
+            self.pack()
+        self.assertFalse(self.calls)
+        self.assertFalse(self.archive.exists())
+
+    def test_reject_invalid_portal_config_during_unpack(self):
+        self.pack()
+        with tarfile.open(self.archive) as archive:
+            offset = archive.getmember("state/portal/ui-settings.json").offset_data
+        with self.archive.open("r+b") as stream:
+            stream.seek(offset)
+            stream.write(b'{"schemaVersion":2')
+        with self.assertRaisesRegex(ValueError, "展示配置"):
+            transfer.unpack(self.archive, transfer.digest(self.archive), self.stage)
+
     def test_resume_on_failed_snapshot(self):
         with patch.object(transfer, "volume_tar", side_effect=ValueError("模拟磁盘已满")), \
              self.assertRaisesRegex(ValueError, "模拟磁盘已满"):
