@@ -71,7 +71,7 @@ export function createDragMotion(points: Point[], size: number, x: number, y: nu
     origin, x, y, vx: 0, vy: 0, delay: 0, mass: 1, stiffness: 0, damping: 0, bend: 0,
     stretch: 0, shear: 0, stretchSpeed: 0, shearSpeed: 0,
   }));
-  const path = [{ time: 0, x, y }];
+  const path = [{ time: 0, x, y, vx: 0, vy: 0 }];
   const center = { x, y };
   const limit = size * 0.44;
   const span = size + Math.min(8, size * 0.04);
@@ -114,7 +114,7 @@ export function createDragMotion(points: Point[], size: number, x: number, y: nu
     const last = path[path.length - 1]!;
     const elapsed = Math.max(0.001, Math.min(0.05, seconds));
     const end = last.time + elapsed;
-    path.push({ time: end, x, y });
+    path.push({ time: end, x, y, vx: (x - last.x) / elapsed, vy: (y - last.y) / elapsed });
     // 帧间隔较大时分步积分，避免快速反向拖动穿过相邻卡片。
     const steps = Math.ceil(elapsed * 180);
     const dt = elapsed / steps;
@@ -129,13 +129,18 @@ export function createDragMotion(points: Point[], size: number, x: number, y: nu
         let index = path.length - 1;
         while (index > 1 && path[index - 1]!.time > target) index--;
         const a = path[index - 1]!, b = path[index]!;
-        const t = Math.max(0, (target - a.time) / (b.time - a.time));
-        const tx = a.x + (b.x - a.x) * t;
-        const ty = a.y + (b.y - a.y) * t;
-        // 侧向力垂直于当前速度，转弯和回弹时自然换向，静止时归零。
+        const offset = Math.max(0, target - a.time);
+        const tx = a.x + b.vx * offset;
+        const ty = a.y + b.vy * offset;
+        // 牵引点慢下来时让卡片多滑一段，低速时恢复原阻尼，避免反复摆动。
         const { vx, vy, bend } = card;
-        card.vx += ((tx - card.x) * card.stiffness - (vx + vy * bend) * card.damping) * dt;
-        card.vy += ((ty - card.y) * card.stiffness - (vy - vx * bend) * card.damping) * dt;
+        const speedSquared = vx * vx + vy * vy;
+        const excess = Math.max(0, speedSquared - b.vx * b.vx - b.vy * b.vy);
+        const coast = excess / (speedSquared + (size * 1.6) ** 2);
+        const damping = card.damping * (1 - 0.45 * coast);
+        // 侧向力垂直于当前速度，转弯和回弹时自然换向，静止时归零。
+        card.vx += ((tx - card.x) * card.stiffness - (vx + vy * bend) * damping) * dt;
+        card.vy += ((ty - card.y) * card.stiffness - (vy - vx * bend) * damping) * dt;
         card.x = Math.max(center.x - limit, Math.min(center.x + limit, card.x + card.vx * dt));
         card.y = Math.max(center.y - limit, Math.min(center.y + limit, card.y + card.vy * dt));
         deform(card, size, dt);

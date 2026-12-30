@@ -3,10 +3,10 @@ import assert from "node:assert/strict";
 import { loadModule } from "./load-module.mjs";
 
 const { serviceSummary } = await loadModule("../src/features/app-catalog/summary.ts");
-const { glide, projectLayout } = await loadModule("../src/features/projects/project-layout.ts");
+const { glide, limitProjectPan, projectLayout } = await loadModule("../src/features/projects/project-layout.ts");
 const { SnakeEngine } = await loadModule("../src/features/snake/engine.ts");
 
-test("松手沿最新拖动方向减速，静止、旧样本和边界均不会产生惯性", () => {
+test("松手沿最新拖动方向减速，静止和旧样本不会产生惯性", () => {
   const samples = [{ x: 0, y: 0, time: 0 }, { x: 90, y: -30, time: 60 }];
   const fast = glide(samples, 61);
   assert.ok(fast.x > glide(samples, 112).x && fast.x < 520);
@@ -14,6 +14,40 @@ test("松手沿最新拖动方向减速，静止、旧样本和边界均不会�
   assert.equal(glide(samples, 151), undefined);
   assert.equal(glide([...samples, { ...samples[1], time: 180 }], 185), undefined);
   assert.equal(glide([], 0), undefined);
+});
+
+test("常速松手有适度滑行，快速斜甩限制总行程", () => {
+  const start = { x: 0, y: 0, time: 0 };
+  const normal = glide([start, { x: 72, y: 0, time: 100 }], 100);
+  assert.ok(normal.x > 105 && normal.x < 120);
+  assert.equal(normal.y, 0);
+  const fast = glide([start, { x: 320, y: -240, time: 24 }], 24);
+  assert.ok(Math.hypot(fast.x, fast.y) <= 520);
+  assert.ok(fast.duration <= 0.65);
+});
+
+test("滑行触边只反弹受阻方向，撞角时两轴回弹，普通平移仍然贴边", () => {
+  const width = 1280, height = 536;
+  const layout = projectLayout(1, width, height, { top: 0, bottom: 0 });
+  for (const scale of [0.6, 1, 2.2]) {
+    const pan = (x, y, coasting = false) =>
+      limitProjectPan(x, y, scale, width, height, layout, { coasting });
+    const y = (1 - scale) * height / 2 + 35;
+    for (const sign of [-1, 1]) {
+      const wall = pan(sign * 5000, y);
+      assert.deepEqual(pan(wall.x, y, true), wall);
+      assert.deepEqual(pan(wall.x + sign * 80, y), wall);
+      const light = pan(wall.x + sign * 20, y, true);
+      const hard = pan(wall.x + sign * 300, y, true);
+      assert.equal(hard.y, y);
+      assert.ok(sign * (wall.x - light.x) > 0 && sign * (light.x - hard.x) > 0);
+      assert.ok(Math.abs(hard.x - wall.x) <= Math.min(48, layout.size * scale / 4));
+      const corner = pan(sign * 5000, -sign * 5000);
+      const rebound = pan(corner.x + sign * 60, corner.y - sign * 90, true);
+      assert.ok(sign * (corner.x - rebound.x) > 0 && sign * (corner.y - rebound.y) < 0);
+      assert.deepEqual(pan(rebound.x, rebound.y), rebound);
+    }
+  }
 });
 
 test("服务汇总仅在全部正常时使用健康标记，异常优先于部分在线", () => {

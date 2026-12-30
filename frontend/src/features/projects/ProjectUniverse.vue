@@ -62,6 +62,7 @@ let slots: HTMLElement[] = [];
 let frame = 0;
 let lastFrame = 0;
 let grip: { x: number; y: number } | undefined;
+const edge = { x: 0, y: 0 };
 
 function clearPullStyles() {
   surface.value?.classList.remove("panning");
@@ -74,6 +75,7 @@ function clearPullStyles() {
 function stopPull() {
   cancelAnimationFrame(frame);
   frame = lastFrame = 0;
+  edge.x = edge.y = 0;
   clearPullStyles();
   slots = [];
   pull = grip = undefined;
@@ -82,23 +84,30 @@ function stopPull() {
 function animatePull(time: number) {
   frame = 0;
   if (!pull) return;
-  const x = camera.x / camera.k, y = camera.y / camera.k;
-  const moving = pull.step(lastFrame ? (time - lastFrame) / 1000 : 1 / 60, x, y);
+  const moving = pull.step(
+    lastFrame ? (time - lastFrame) / 1000 : 1 / 60,
+    (camera.x + edge.x) / camera.k,
+    (camera.y + edge.y) / camera.k,
+  );
   draw();
-  if (!moving) {
+  lastFrame = moving ? time : 0;
+  if (!moving && !edge.x && !edge.y) {
     clearPullStyles();
-    lastFrame = 0;
     return;
   }
-  lastFrame = time;
+  const correction = limitProjectPan(0, 0, camera.k, width.value, height.value, layout.value, {
+    offsets: pull.cards,
+  });
   // 镜头负责整体平移和缩放，单卡围绕中心形变，图文和阴影同步移动。
+  const originX = (camera.x - correction.x) / camera.k;
+  const originY = (camera.y - correction.y) / camera.k;
   pull.cards.forEach((card, i) => {
     const { style } = slots[i]!;
     const { stretch, shear } = card;
-    style.translate = `${card.x - x}px ${card.y - y}px`;
+    style.translate = `${card.x - originX}px ${card.y - originY}px`;
     style.setProperty("--shape", `matrix(${1 + stretch},${shear},${shear},${1 - stretch},0,0)`);
   });
-  frame = requestAnimationFrame(animatePull);
+  if (moving) frame = requestAnimationFrame(animatePull);
 }
 
 const behavior = zoom<HTMLElement, unknown>()
@@ -112,7 +121,15 @@ const behavior = zoom<HTMLElement, unknown>()
       matches.value.length > 0 &&
       (!event.button || event.type === "wheel"),
   )
-  .constrain(({ x, y, k }) => constrained(x, y, k))
+  .constrain(({ x, y, k }) => {
+    const position = constrained(x, y, k);
+    // 继续向边缘外拖时，只有卡片弹性让位，镜头与松手速度仍按实际可移动距离计算。
+    if (samples.length && k === camera.k && !motion.matches) {
+      edge.x = 16 * Math.tanh((x - position.x) / 80);
+      edge.y = 16 * Math.tanh((y - position.y) / 80);
+    }
+    return position;
+  })
   .on("start", (event: D3ZoomEvent<HTMLElement, unknown>) => {
     const source = event.sourceEvent;
     if (!source) return;
@@ -168,6 +185,10 @@ const behavior = zoom<HTMLElement, unknown>()
   })
   .on("end", (event: D3ZoomEvent<HTMLElement, unknown>) => {
     grip = undefined;
+    if (edge.x || edge.y) {
+      edge.x = edge.y = 0;
+      if (pull && !frame) frame = requestAnimationFrame(animatePull);
+    }
     const source = event.sourceEvent;
     if (source?.type !== "mouseup" && source?.type !== "touchend") return;
     const drift = glide(samples, source.timeStamp);
@@ -179,8 +200,8 @@ function draw() {
   scale.value = camera.k;
   if (plane.value) gsap.set(plane.value, { x: camera.x, y: camera.y, scale: camera.k });
 }
-function constrained(x: number, y: number, k: number) {
-  const position = limitProjectPan(x, y, k, width.value, height.value, layout.value);
+function constrained(x: number, y: number, k: number, coasting = false) {
+  const position = limitProjectPan(x, y, k, width.value, height.value, layout.value, { coasting });
   return zoomIdentity.translate(position.x, position.y).scale(k);
 }
 function move(x: number, y: number, k = camera.k, duration = 0.32, coasting = false) {
@@ -196,7 +217,7 @@ function move(x: number, y: number, k = camera.k, duration = 0.32, coasting = fa
     ease: "power2.out",
     onUpdate: () => {
       if (surface.value)
-        select(surface.value).call(behavior.transform, constrained(to.x, to.y, to.k));
+        select(surface.value).call(behavior.transform, constrained(to.x, to.y, to.k, coasting));
     },
   });
 }

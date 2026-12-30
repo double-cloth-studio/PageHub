@@ -18,8 +18,8 @@ export function glide(samples: { x: number; y: number; time: number }[], release
   const speed = Math.min(2.4, distance / Math.max(16, last.time - first.time)) *
     (1 - Math.max(0, release - last.time) / 90);
   if (speed < 0.08) return;
-  // 三次缓出曲线的起始速度是平均速度的三倍。
-  const duration = 0.24 + speed * 0.17;
+  // 三次缓出曲线的起始速度是平均速度的三倍。延长常速滑行，快速甩动最多滑行 520px。
+  const duration = Math.min(0.65, 0.36 + speed * 0.15);
   const factor = (speed * duration * 1000) / (3 * distance);
   return { x: dx * factor, y: dy * factor, duration };
 }
@@ -98,6 +98,7 @@ export function limitProjectPan(
   width: number,
   height: number,
   layout: ReturnType<typeof projectLayout>,
+  { coasting, offsets }: { coasting?: boolean; offsets?: { x: number; y: number }[] } = {},
 ) {
   const size = layout.size * scale;
   const visible = Math.min(size * 0.75, 88, width / 2, height / 2);
@@ -105,9 +106,10 @@ export function limitProjectPan(
   const bottom = Math.max(top + visible, height - layout.inset.bottom);
   let closest = { x: 0, y: 0 };
   let distance = Infinity;
-  for (const point of layout.points) {
-    const left = (width / 2 + point.x) * scale - size / 2;
-    const upper = (layout.centerY + point.y) * scale - size / 2;
+  for (const [index, point] of layout.points.entries()) {
+    const offset = offsets?.[index];
+    const left = (width / 2 + point.x + (offset?.x ?? 0)) * scale - size / 2;
+    const upper = (layout.centerY + point.y + (offset?.y ?? 0)) * scale - size / 2;
     const nextX = Math.max(visible - left - size, Math.min(x, width - visible - left));
     const nextY = Math.max(top + visible - upper - size, Math.min(y, bottom - visible - upper));
     const delta = (nextX - x) ** 2 + (nextY - y) ** 2;
@@ -116,6 +118,18 @@ export function limitProjectPan(
       closest = { x: nextX, y: nextY };
       distance = delta;
     }
+  }
+  if (distance === Infinity || !visible) return closest;
+  if (coasting) {
+    // 只反射撞墙方向的剩余行程，另一轴继续滑行。回弹随撞击强度增加，最大不超过四分之一张卡。
+    const limit = Math.min(48, size / 4);
+    closest.x -= limit * Math.tanh(0.38 * (x - closest.x) / limit);
+    closest.y -= limit * Math.tanh(0.38 * (y - closest.y) / limit);
+  } else if (offsets) {
+    // 卡片可能追过已停下的镜头。保留少量越界回弹空间，整组修正以免破坏碰撞间距。
+    const give = visible / 3;
+    closest.x += give * Math.tanh((x - closest.x) / give);
+    closest.y += give * Math.tanh((y - closest.y) / give);
   }
   return closest;
 }

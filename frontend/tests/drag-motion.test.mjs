@@ -3,7 +3,7 @@ import test from "node:test";
 import { loadModule } from "./load-module.mjs";
 
 const { createDragMotion } = await loadModule("../src/features/projects/drag-motion.ts");
-const { projectLayout } = await loadModule("../src/features/projects/project-layout.ts");
+const { limitProjectPan, projectLayout } = await loadModule("../src/features/projects/project-layout.ts");
 const row = [0, 1, 2, 3].map((i) => ({ x: -270 * i, y: 0 }));
 const straight = () => 0.5;
 
@@ -53,6 +53,43 @@ test("起步有缓冲，快速甩动不会立刻把远处卡片一起推走", ()
   flick.step(1 / 60, 200, 0);
   assert.ok(flick.cards[0].x > 0 && flick.cards[0].x < 50);
   assert.equal(flick.cards.at(-1).x, 0);
+});
+
+test("指针停住时整组短暂越过目标再收稳，抓取的卡片也保留余速", () => {
+  for (const hz of [30, 60, 120]) {
+    const motion = createDragMotion(row, 250, 0, 0);
+    motion.grab(row[0], straight);
+    for (let i = 1; i <= hz / 3; i++) motion.step(1 / hz, 960 * i / hz, 0);
+    let peak = 0, first = 0;
+    for (let i = 0; i < hz * 2; i++) {
+      if (!motion.step(1 / hz, 320, 0)) break;
+      const mean = motion.cards.reduce((sum, card) => sum + card.x, 0) / row.length;
+      peak = Math.max(peak, mean - 320);
+      first = Math.max(first, motion.cards[0].x - 320);
+    }
+    assert.ok(peak > 10 && peak < 20);
+    assert.ok(first > 4 && first < 12);
+    assert.ok(motion.cards.every((card) => Math.abs(card.x - 320) < 0.05));
+  }
+});
+
+test("放大后单帧快速拖到边界，卡片有缓冲且保持可见", () => {
+  const width = 1280, height = 536, scale = 2.2;
+  const layout = projectLayout(1, width, height, { top: 0, bottom: 0 });
+  const { x, y } = limitProjectPan(5000, 0, scale, width, height, layout);
+  const motion = createDragMotion(layout.points, layout.size, (x - 900) / scale, y / scale);
+  motion.grab(layout.points[0], straight);
+  let peak = 0;
+  for (let i = 0; i < 240; i++) {
+    if (!motion.step(1 / 120, x / scale, y / scale)) break;
+    const shift = limitProjectPan(0, 0, scale, width, height, layout, { offsets: motion.cards });
+    const box = bounds(motion.cards[0], layout.size);
+    const left = (width / 2 + box.left) * scale + shift.x;
+    assert.ok(left < width - 40);
+    peak = Math.max(peak, motion.cards[0].x * scale + shift.x - x);
+  }
+  assert.ok(peak > 10 && peak < 30);
+  assert.equal(motion.step(1 / 120, x / scale, y / scale), false);
 });
 
 test("同距离卡片的轨迹各有弧度，侧偏只在抓取时抽取，静止后不漂移", () => {
