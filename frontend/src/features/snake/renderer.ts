@@ -7,7 +7,7 @@ import {
   crashWave,
   drawBite,
   drawCrash,
-  drawCrashFace,
+  drawFace,
   drawFood,
   fillTile,
   heartOrigin,
@@ -419,21 +419,9 @@ export function createSnakeRenderer(
     }
     ctx.globalAlpha = opacity(head);
     if (crashing) drawCrash(ctx, tile, age, horizontal, sign, color);
-    if (dead && age >= 150) {
-      drawCrashFace(ctx, face, color);
-    } else {
-      const front = sign < 0 ? 0.28 : 0.72;
-      const side = Math.max(1, Math.round(0.16 * Math.min(face.width, face.height)));
-      const blink = dead || reactions.some(({ start }) => now - start < 125);
-      const eyeWidth = blink && horizontal ? Math.ceil(side / 3) : side;
-      const eyeHeight = blink && !horizontal ? Math.ceil(side / 3) : side;
-      ctx.fillStyle = color("page");
-      for (const eye of [0.3, 0.7]) {
-        const x = Math.round(face.x + face.width * (horizontal ? front : eye) - eyeWidth / 2);
-        const y = Math.round(face.y + face.height * (horizontal ? eye : front) - eyeHeight / 2);
-        ctx.fillRect(x, y, eyeWidth, eyeHeight);
-      }
-    }
+    const blink = dead || reactions.some(({ start }) => now - start < 125);
+    const expression = dead && age >= 150 ? "cross" : blink ? "blink" : "open";
+    drawFace(ctx, face, horizontal, sign, expression, color);
     if (engine.food) {
       const food = mark(engine.food, 2);
       ctx.globalAlpha = dead ? 1 - 0.7 * Math.min(1, age / crashDuration) : Math.max(0.8, opacity(engine.food));

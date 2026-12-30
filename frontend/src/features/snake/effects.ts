@@ -67,26 +67,43 @@ export function impactHead(tile: Tile, age: number, horizontal: boolean, sign: n
   };
 }
 
-// 回弹后只保留居中的两只叉眼，撞向四条边时都保持正面朝向。
-export function drawCrashFace(ctx: CanvasRenderingContext2D, tile: Tile, color: Color) {
+// 睁眼、眨眼和撞击回弹后的叉眼共用眼位，始终朝向蛇头前缘。
+export function drawFace(
+  ctx: CanvasRenderingContext2D, tile: Tile, horizontal: boolean, sign: number,
+  expression: "open" | "blink" | "cross", color: Color,
+) {
   const { x, y, width, height } = tile;
   const side = Math.min(width, height);
-  const unit = Math.min(side / 9, Math.max(1, Math.round(side / 10)));
-  const cx = side < 9 ? x + width / 2 : Math.round(x + width / 2);
-  const top = y + (height - 3 * unit) / 2;
-  const eyeY = side < 9 ? top : Math.round(top);
-  const alpha = ctx.globalAlpha;
-  ctx.fillStyle = color("manual-head");
-  ctx.globalAlpha = alpha * 0.4;
-  ctx.fillRect(x, y, width, unit);
-  ctx.globalAlpha = alpha;
-  ctx.fillStyle = color("brand");
-  ctx.fillRect(x, y + height - unit, width, unit);
+  const front = sign < 0 ? 0.28 : 0.72;
+  const crossed = expression === "cross";
+  const unit = crossed ? Math.min(side / 9, Math.max(1, Math.round(side / 10))) : 0;
+  const size = crossed ? 3 * unit : Math.max(1, Math.round(0.16 * side));
+  const eyeWidth = expression === "blink" && horizontal ? Math.ceil(size / 3) : size;
+  const eyeHeight = expression === "blink" && !horizontal ? Math.ceil(size / 3) : size;
+  if (crossed) {
+    const alpha = ctx.globalAlpha;
+    ctx.fillStyle = color("manual-head");
+    ctx.globalAlpha = alpha * 0.4;
+    ctx.fillRect(x, y, width, unit);
+    ctx.globalAlpha = alpha;
+    ctx.fillStyle = color("brand");
+    ctx.fillRect(x, y + height - unit, width, unit);
+  }
   ctx.fillStyle = color("page");
-  for (const left of [cx - 4 * unit, cx + unit]) {
+  for (const eye of [0.3, 0.7]) {
+    let left = x + width * (horizontal ? front : eye) - eyeWidth / 2;
+    let top = y + height * (horizontal ? eye : front) - eyeHeight / 2;
+    if (!crossed || side >= 9) {
+      left = Math.round(left);
+      top = Math.round(top);
+    }
+    if (!crossed) {
+      ctx.fillRect(left, top, eyeWidth, eyeHeight);
+      continue;
+    }
     for (let i = 0; i < 3; i++) {
-      ctx.fillRect(left + i * unit, eyeY + i * unit, unit, unit);
-      if (i !== 1) ctx.fillRect(left + i * unit, eyeY + (2 - i) * unit, unit, unit);
+      ctx.fillRect(left + i * unit, top + i * unit, unit, unit);
+      if (i !== 1) ctx.fillRect(left + i * unit, top + (2 - i) * unit, unit, unit);
     }
   }
 }
@@ -210,7 +227,7 @@ export function heartOrigin(tile: Tile, bounds: Tile, width: number, height: num
 
 export type HeartProgress = { bites: number; from?: ReturnType<typeof heartOrigin> };
 
-const heartSpeed = 960; // 每秒移动的 CSS 像素数
+const heartSpeed = 1280; // 每秒移动的 CSS 像素数
 
 // 沿圆弧匀速转动，分别把水平、竖直投影归一化给 GSAP。限制转角以免飞出起终点之间的区域。
 export function heartFlight(dx: number, dy: number) {
@@ -220,7 +237,7 @@ export function heartFlight(dx: number, dy: number) {
   const straight = bend < 0.001;
   const length = straight ? chord : chord * bend / Math.sin(bend);
   // 只限制飞行段，短途留足辨识时间，长途避免等待太久。
-  const duration = Math.max(0.32, Math.min(1.2, length / heartSpeed));
+  const duration = Math.max(0.24, Math.min(0.9, length / heartSpeed));
   if (straight) {
     const linear = (t: number) => t;
     return { length, duration, easeX: linear, easeY: linear };

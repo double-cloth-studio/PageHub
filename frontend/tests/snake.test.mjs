@@ -6,7 +6,7 @@ const { SnakeEngine, hamiltonian, automaticSpeed } = await loadModule(
   "../src/features/snake/engine.ts",
 );
 const {
-  crashDuration, crashWave, drawCrash, drawCrashFace, drawPixelHeart, heartFlight, heartOrigin,
+  crashDuration, crashWave, drawCrash, drawFace, drawPixelHeart, heartFlight, heartOrigin,
   impactHead, rippleDuration, rippleOpacity, slideOrigin, wave,
 } = await loadModule("../src/features/snake/effects.ts");
 const { createSlideClock, grayLevel, tileShade } = await loadModule("../src/features/snake/background.ts");
@@ -103,15 +103,15 @@ test("爱心沿不同长度和方向的弧线匀速移动，每段等时路程�
 
 test("爱心按弧长决定飞行时间，短途减速、长途提速，直线也受上下限约束", () => {
   for (const [x, y] of [[0, 0], [45, 0], [0, -300], [40, 80]]) {
-    assert.equal(heartFlight(x, y).duration, 0.32);
+    assert.equal(heartFlight(x, y).duration, 0.24);
   }
   for (const [x, y] of [[0, 480], [-960, 0], [360, -240], [-720, 480]]) {
     const { length, duration } = heartFlight(x, y);
-    assert.ok(Math.abs(length / duration - 960) < 1e-9);
+    assert.ok(Math.abs(length / duration - 1280) < 1e-9);
   }
   assert.ok(heartFlight(360, 240).length > Math.hypot(360, 240));
   for (const [x, y] of [[1200, 0], [0, -1600], [1024, 768]]) {
-    assert.equal(heartFlight(x, y).duration, 1.2);
+    assert.equal(heartFlight(x, y).duration, 0.9);
   }
 });
 
@@ -343,15 +343,17 @@ test("蛇身横断棋盘时优先走向较大的空区", () => {
     assert.equal(engine.mode, "auto");
   }
 });
-test("自动蛇无路可走时等待后重启，手动死亡不重启", () => {
+test("自动蛇无路可走时保留行进方向并等待重启，手动死亡不重启", () => {
   const engine = new SnakeEngine(8, 8, () => 0);
   engine.cells = [
     { x: 0, y: 0 }, { x: 1, y: 0 }, { x: 1, y: 1 },
     { x: 0, y: 1 }, { x: 0, y: 2 },
   ];
+  engine.direction = "left";
   engine.food = { x: 7, y: 7 };
   engine.tick();
   assert.equal(engine.mode, "dead");
+  assert.equal(engine.direction, "left");
   assert.equal(engine.isAutomatic, true);
   for (let step = 0; step < automaticSpeed - 1; step++) engine.tick();
   assert.equal(engine.mode, "dead");
@@ -459,25 +461,38 @@ test("死亡后蛇头紧邻的四节保留逐渐变淡的红色，跳过动画�
   }
   assert.equal(crashWave(crashDuration, 5).red, 0);
 });
-test("死亡表情只画两只居中对称的叉眼，窄格下也不越出蛇头", () => {
-  for (const side of [6, 7, 14, 18, 19, 28, 43]) {
+test("四个方向的叉眼沿用行进时的眼位，窄格和回弹时也不越出蛇头", () => {
+  function eyes(tile, horizontal, sign, expression) {
     const marks = [];
     const ctx = {
       globalAlpha: 0.8,
       fillRect(x, y, w, h) {
-        assert.ok(x >= 0 && y >= 0 && x + w <= side && y + h <= side);
-        if (this.fillStyle === "page") marks.push([x, y, w, h]);
+        assert.ok(x >= tile.x && y >= tile.y);
+        assert.ok(x + w <= tile.x + tile.width && y + h <= tile.y + tile.height);
+        if (this.fillStyle === "page") marks.push([x + w / 2, y + h / 2]);
       },
     };
-    drawCrashFace(ctx, { x: 0, y: 0, width: side, height: side }, (name) => name);
+    drawFace(ctx, tile, horizontal, sign, expression, (name) => name);
     assert.equal(ctx.globalAlpha, 0.8);
-    assert.equal(marks.length, 10);
-    const top = Math.min(...marks.map(([, y]) => y));
-    const bottom = Math.max(...marks.map(([, y, , h]) => y + h));
-    assert.ok(Math.abs(top + bottom - side) <= 1);
-    for (const [x, y, w, h] of marks) {
-      assert.ok(marks.some(([other, row, width, height]) =>
-        row === y && w === width && h === height && Math.abs(other + x + w - side) <= 1));
+    return marks;
+  }
+  for (const horizontal of [true, false]) {
+    for (const sign of [-1, 1]) {
+      for (const side of [6, 7, 14, 18, 19, 28, 43]) {
+        const tile = { x: 0, y: 0, width: side, height: side };
+        for (const face of [tile, impactHead(tile, 195, horizontal, sign)]) {
+          const open = eyes(face, horizontal, sign, "open");
+          const crossed = eyes(face, horizontal, sign, "cross");
+          assert.equal(open.length, 2);
+          assert.equal(crossed.length, 10);
+          for (const [i, [x, y]] of open.entries()) {
+            const [cx, cy] = crossed[i * 5 + 2];
+            assert.ok(Math.abs(cx - x) <= 1 && Math.abs(cy - y) <= 1);
+            const offset = horizontal ? cx - face.x - face.width / 2 : cy - face.y - face.height / 2;
+            assert.ok(offset * sign > 0);
+          }
+        }
+      }
     }
   }
 });

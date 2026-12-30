@@ -80,7 +80,7 @@ function collect({ bites, from }: HeartProgress) {
   // 先从食物中心弹起，靠近上边界时向下避让。尾迹沿同一条弧线跟随。
   const trail = pixels(heart, 4);
   const group = [heart, ...trail];
-  const launch = 0.22;
+  const launch = 0.18;
   const { length, duration, easeX, easeY } = heartFlight(x, y + lift - landing);
   const stagger = Math.min(0.024, 9 * duration / Math.max(1, length));
   const travel = { duration, stagger, immediateRender: false };

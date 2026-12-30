@@ -353,7 +353,8 @@ export class SnakeEngine {
     let next: Cell;
     if (this.mode === "auto") {
       next = this.autoNext(head);
-      this.setDirection(next);
+      // 无路可走时寻路返回原地，保留被困前的朝向。
+      if (!same(next, head)) this.setDirection(next);
     } else {
       const vector = vectors[this.direction];
       next = { x: head.x + vector.x, y: head.y + vector.y };
