@@ -56,6 +56,23 @@ case "$command" in
       runner rollback "$@"
     fi
     ;;
+  pack-node) runner pack-node "$@" ;;
+  add-node)
+    [[ $# -ge 2 ]] || die '用法: pagehub add-node <id> <源码目录> [打包选项] [--dry-run|--approved-sha256 摘要]'
+    id="$1"; directory="$2"; shift 2
+    stage="$(mktemp -d)"
+    trap 'rm -rf -- "$stage"' EXIT
+    pack_args=(); import_args=()
+    while (( $# )); do
+      case "$1" in
+        --dry-run|--approved-sha256=*) import_args+=("$1"); shift ;;
+        --approved-sha256) [[ $# -ge 2 ]] || die '缺少应用包摘要'; import_args+=("$1" "$2"); shift 2 ;;
+        *) pack_args+=("$1"); shift ;;
+      esac
+    done
+    runner pack-node "$id" "$directory" "$stage/node.zip" "${pack_args[@]}"
+    bash "$PAGEHUB_ROOT/current/pagehub.sh" add-app "$stage/node.zip" "${import_args[@]}"
+    ;;
   add-app|update|adopt-app)
     if [[ "$command" == update && ( $# -lt 2 || "${1:-}" == --* || "${2:-}" == --* ) ]]; then
       runner desired update "$@"

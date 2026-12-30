@@ -2,6 +2,7 @@
   "name": "pagehub",
   "private": true,
   "scripts": {
+    "start": "node frontend/dev/example.mjs",
     "example": "node frontend/dev/example.mjs",
     "example:build": "node frontend/dev/example.mjs --build"
   }

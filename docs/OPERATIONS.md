@@ -7,9 +7,13 @@
 | 检查环境与实际服务状态 | `sudo pagehub doctor`、`sudo pagehub status` |
 | 只读健康检查 | `sudo bash /srv/pagehub/current/restart.sh --check` |
 | 按启动策略恢复服务 | `sudo bash /srv/pagehub/current/restart.sh` |
-| 查看日志 | `sudo pagehub logs gateway`，目标也可用 `portal`、`manager`、`runner`、`social`、`updater` 或容器应用 ID |
+| 查看日志 | `sudo pagehub logs gateway`，目标也可用 `portal`、`manager`、`runner`、`social`、`updater`、`server`、`wsl` 或容器应用 ID |
 | 启停已授权应用 | `sudo pagehub start my-app`、`sudo pagehub stop my-app`、`sudo pagehub restart my-app` |
 | 重新生成网关路由和静态清单 | `sudo pagehub gateway reload` |
+| 核对或切换公网入口 | `sudo pagehub mode status`、`sudo pagehub mode server`、`sudo pagehub mode wsl`、`sudo pagehub mode local` |
+| 录入 SakuraFrp 凭据 | `sudo pagehub tunnel set 12345`，先退出 wsl 模式，按提示输入密钥 |
+| 导出整机迁移包 | `sudo pagehub export /root/pagehub.tar`，会短暂停止使用受管卷的容器，见[迁移说明](RESTORE.md) |
+| 预检 npm start 项目 | `sudo pagehub add-node my-app /srv/uploads/my-app --port 3000 --dry-run` |
 | 预检应用包 | `sudo pagehub add-app /srv/uploads/my-app.zip --dry-run` |
 | 查看平台和全部托管应用更新 | `sudo pagehub update --check` |
 | 备份门户 | `sudo pagehub backup portal` |

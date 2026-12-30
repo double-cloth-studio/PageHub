@@ -19,7 +19,7 @@ Windows 可运行前端和跨平台 Go 用例。文件锁、进程组、运维�
 
 | 仓库根目录命令 | 用途 |
 | --- | --- |
-| `npm run example` | 首次按前端锁文件安装依赖，构建后在本机预览，默认端口 15175 |
+| `npm start` 或 `npm run example` | 首次按前端锁文件安装依赖，构建后在本机预览，默认端口 15175 |
 | `npm run example -- --port 9002` | 使用指定端口，端口已占用时直接报错 |
 | `npm run example:build` | 仅生成 `dist/example/`，可以用静态 HTTP 服务挂在根目录或子目录 |
 

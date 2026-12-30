@@ -76,6 +76,23 @@ func run() error {
 		}
 		server := &http.Server{Handler: control.RunnerHandler(service), ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 30 * time.Second, WriteTimeout: 31 * time.Minute, IdleTimeout: 30 * time.Second, MaxHeaderBytes: 16384}
 		return server.Serve(listener)
+	case "pack-node":
+		if len(args) < 4 {
+			return errors.New("用法: pack-node <id> <源码目录> <输出.zip> [--port 3000] [--path /路径/] [--health /] [--name 名称]")
+		}
+		flags := flag.NewFlagSet("pack-node", flag.ContinueOnError)
+		opts := importer.NodeOptions{ID: args[1]}
+		flags.StringVar(&opts.Name, "name", opts.ID, "应用名称")
+		flags.StringVar(&opts.Path, "path", "/"+opts.ID+"/", "公开路径")
+		flags.StringVar(&opts.Health, "health", "/", "容器内健康路径")
+		flags.IntVar(&opts.Port, "port", 3000, "容器监听端口")
+		if err = flags.Parse(args[4:]); err != nil {
+			return err
+		}
+		if flags.NArg() != 0 {
+			return errors.New("打包参数无效")
+		}
+		return importer.PackNode(ctx, args[2], args[3], opts)
 	case "compose-review":
 		if len(args) != 4 || !filepath.IsAbs(args[1]) || !manifests.RelativeFile(args[2]) || !manifests.ValidProject(args[3]) {
 			return errors.New("用法: compose-review <绝对目录> <compose文件> <项目名>")

@@ -22,10 +22,12 @@ bash tests/integration/platform.sh
 git diff --check
 ```
 
-- [平台脚本测试](../tests/integration/platform.sh)在临时目录内执行真实打包、升级、回滚、健康检查和门户备份恢复。用命令桩替换 systemd、容器及权限操作，使用真实 SQLite 校验不完整快照与恢复前的安全备份。测试包含预期失败日志，请核对退出码。
+- [平台脚本测试](../tests/integration/platform.sh)在临时目录内执行真实打包、升级、回滚、健康检查和门户备份恢复。用命令桩替换 systemd、容器及权限操作，使用真实 SQLite 校验不完整快照与恢复前的安全备份。入口测试覆盖 server、wsl 和 local 切换以及启动失败回退。迁移测试核对归档摘要、路径、SQLite、镜像及卷归属，Docker 和 systemd 仍需在隔离 Linux 环境实测。测试包含预期失败日志，请核对退出码。
 - [任务并发回归](../backend/internal/control/control_test.go)覆盖提交快照、重复操作、查询与终态。定位时可单独运行 `go -C backend test -race ./internal/control -run '^TestJobSnapshotAndConcurrentSubmission$' -count=100`。
 - 允许访问 GitHub 时，在 Bash 单独执行 `PAGEHUB_TEST_GIT_NETWORK=true go -C backend test -count=1 -v ./internal/managed -run '^TestGitSourceFreeze$'`。该用例只向临时目录导出冻结版本的 Whalgebra 静态文件。
 - 配置变更时用支持 JSON Schema 2020-12 的工具核对[部署示例](../config/pagehub.yaml.example)、[模板](../apps/_template/app.yaml)和三个应用示例，并运行 Go 校验。运行时还检查权限、文件和已登记的资源。
+
+使用 `go -C backend test ./internal/importer -run Node` 检查 npm 启动包的源码过滤、可重复生成、Compose 限制和锁文件分支。安装后的隔离主机可以运行 `sudo pagehub add-node node-demo apps/examples/npm-start --health /health --dry-run` 验证真实 Compose 解析。正式导入后，检查公开路径 `/node-demo/health` 返回 `ok`。
 
 ## 前端与浏览器
 

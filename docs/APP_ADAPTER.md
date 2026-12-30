@@ -17,6 +17,21 @@ sudo pagehub add-app /srv/uploads/my-app.zip
 4. 取得路由锁后重新加载登记，导入时核对 ID 可用，更新时核对原记录存在且指纹未变。检查其他应用是否占用了同一路径或工程名。验证完整 Caddy 配置，按启动策略切换平台管理的容器，然后提交网关。公开常驻应用健康检查通过后保存登记。外部部署的描述更新不会停止原容器。
 5. 切换失败时尝试恢复原运行状态、网关和登记。全新应用的清理不删除持久卷。候选版本的失败记录位于 `state/failures/`，候选目录保留供本机检查。重试前先确认 `pagehub status`、原服务与路由状态。
 
+## 直接导入 npm start 项目
+
+在源码根目录提供 `package.json` 和 `scripts.start`，或使用 npm 默认的根目录 `server.js`。示例见 [npm-start](../apps/examples/npm-start)。导入时由 Runner 将本地目录打包为普通 Compose 应用。打包和预检不会在宿主机运行项目脚本。
+
+```bash
+sudo pagehub add-node node-demo apps/examples/npm-start --name 示例 --port 3000 --health /health --dry-run
+sudo pagehub add-node node-demo apps/examples/npm-start --name 示例 --port 3000 --health /health
+# 也可只生成归档，审核后用 add-app 或 update
+sudo pagehub pack-node node-demo apps/examples/npm-start /root/node-demo.zip --health /health
+```
+
+- 默认使用 Node.js 22 和非 root 用户。容器构建时如有 npm 锁文件就执行 `npm ci`，否则执行 `npm install`。运行时执行 `npm start`，仅在构建阶段安装依赖。首次构建需要访问基础镜像和 npm 源。
+- 应用应监听 `HOST=0.0.0.0` 和 `PORT`（默认 3000）。`--path` 默认为 `/<id>/`，经 `BASE_PATH` 传给应用。网关去除前缀后转发，`--health` 填容器内部路径，默认 `/`。网页资源和重定向需支持子路径。默认公开、常驻、无数据卷，有持久化需求或自定义构建步骤时请使用自己的 Compose 包。
+- 输出须位于源码目录外，不能覆盖已有文件。打包跳过隐藏文件、`node_modules`、`secrets`、`backups`、常见私钥与日志，拒绝链接。请先检查源码中是否仍有令牌、数据库和私有数据。打包采用无压缩 ZIP，含元数据最多 64 MiB。相同源码、文件权限和参数会得到同一摘要。自动化审批可使用 `--approved-sha256`，请固定依赖并另行审核构建时的外部下载。
+
 ## Compose 权限
 
 逐份校验原始 YAML 文档的字段白名单，再检查 Compose 解析后的 JSON。拒绝宿主端口、host network/PID/IPC、Docker Socket、特权模式、额外能力、设备、自定义入口、生命周期钩子、外部卷及网络、越界或可写 bind mount。构建上下文和 Dockerfile 必须位于包内。受限配置无法代替对容器代码和镜像来源的[安全审核](SECURITY.md)。
