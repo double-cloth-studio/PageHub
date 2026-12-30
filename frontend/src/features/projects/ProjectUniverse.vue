@@ -402,7 +402,12 @@ onBeforeUnmount(() => {
     <section
       ref="surface"
       class="project-surface"
-      :class="{ 'as-list': list, compact: layout.size < 190, minimal: layout.size * scale < 148 }"
+      :class="{
+        'as-list': list,
+        compact: layout.size < 190,
+        tight: layout.size < 164,
+        minimal: layout.size * scale < 148,
+      }"
       :style="{ '--tile': layout.size + 'px', '--scale': scale }"
       aria-label="项目搜索结果"
     >
@@ -487,7 +492,7 @@ onBeforeUnmount(() => {
     <div v-if="!list && matches.length" class="universe-bottom">
       <span class="pan-hint"
         ><Icon name="move" :size="17" />拖动探索<span v-if="matches.length > layout.initialCount">
-          · 外围 {{ matches.length - layout.initialCount }} 项</span
+          外围 {{ matches.length - layout.initialCount }} 项</span
         ></span
       >
       <div class="zoom-controls">
