@@ -130,10 +130,39 @@ test("只改变缩放比例回正时，两侧卡片对称滞后、形变和回�
       for (let i = 1; i < points.length; i++)
         assert.ok(bounds(motion.cards[i], 250).left > bounds(motion.cards[i - 1], 250).right);
     }
-    assert.ok(lag > 10 && strain > 0.005 && strain <= 0.043);
+    // 保留错峰和轻微拉伸，最远的卡片也不应触及 0.44 倍边长的硬限位。
+    assert.ok(lag > 10 && lag < 80);
+    assert.ok(strain > 0.0008 && strain < 0.025);
     assert.equal(active, false);
     for (const { x, y, vx, vy, stretch, shear } of motion.cards)
       assert.deepEqual([x, y, vx, vy, stretch, shear], [0, 0, 0, 0, 0, 0]);
+  }
+});
+
+test("大幅缩放回正时外圈卡片平滑减速，不会突然追上镜头", () => {
+  for (const count of [10, 100]) {
+    const { points, size } = projectLayout(count, 1440, 732, { top: 0, bottom: 0 }, 900);
+    for (const scale of [0.6, 2.2]) {
+      const motion = createDragMotion(points, size, 0, 0, scale);
+      motion.grab({ x: 0, y: 0 }, () => 0.82);
+      const last = points.map(({ x, y }) => ({ x: x * scale, y: y * scale, vx: 0, vy: 0 }));
+      let active = true;
+      for (let frame = 1; active && frame <= 90; frame++) {
+        const t = Math.min(1, frame / (60 * 0.46));
+        const k = 1 + (scale - 1) * (1 + Math.cos(t * Math.PI)) / 2;
+        active = motion.step(1 / 60, 0, 0, k);
+        motion.cards.forEach((card, index) => {
+          const prev = last[index];
+          const x = (card.origin.x + card.x) * k;
+          const y = (card.origin.y + card.y) * k;
+          const vx = x - prev.x, vy = y - prev.y;
+          const change = Math.hypot(vx - prev.vx, vy - prev.vy);
+          assert.ok(change < 18, `第 ${frame} 帧卡片 ${index} 的帧间位移突变 ${change}px`);
+          last[index] = { x, y, vx, vy };
+        });
+      }
+      assert.equal(active, false);
+    }
   }
 });
 
@@ -212,7 +241,7 @@ test("高速急停时前后两张卡片受撞压缩再回弹，低速拖动保�
       }
       assert.ok(gap > 7);
       assert.ok(speed > 1000 ? gap < 10 && recoil > 0.3 : gap > 15 && recoil < 0.3);
-      assert.ok(speed > 1000 ? compression > 0.025 : compression < 0.005);
+      assert.ok(speed > 1000 ? compression > 0.008 && compression < 0.02 : compression < 0.005);
       assert.equal(active, false);
       assert.ok(motion.cards.every((card) =>
         Math.abs(card.x - end) < 0.05 && card.y === 0 && Math.abs(card.stretch) < 0.0002));

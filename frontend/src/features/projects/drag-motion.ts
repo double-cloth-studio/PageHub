@@ -1,6 +1,7 @@
 type Point = { x: number; y: number };
 type Card = Point & {
   origin: Point;
+  zoomOffset: Point;
   vx: number;
   vy: number;
   delay: number;
@@ -31,12 +32,12 @@ function deform(card: Card, size: number, dt: number) {
   const { vx, vy } = card;
   const pull = 0.03 / (vx * vx + vy * vy + (size * 2.5) ** 2);
   // 上一步各接触面传来的压力只改变弹簧目标，持续推挤不会逐次叠加回弹。
-  const stretch = pull * (vx * vx - vy * vy) + 0.04 * Math.tanh(card.pressure);
-  const shear = pull * 2 * vx * vy + 0.04 * Math.tanh(card.shearPressure);
+  const stretch = pull * (vx * vx - vy * vy) + 0.03 * Math.tanh(card.pressure);
+  const shear = pull * 2 * vx * vy + 0.03 * Math.tanh(card.shearPressure);
   card.pressure = card.shearPressure = 0;
   const frequency = 47;
-  card.stretchSpeed += ((stretch - card.stretch) * frequency - card.stretchSpeed) * frequency * dt;
-  card.shearSpeed += ((shear - card.shear) * frequency - card.shearSpeed) * frequency * dt;
+  card.stretchSpeed += ((stretch - card.stretch) * frequency - 1.35 * card.stretchSpeed) * frequency * dt;
+  card.shearSpeed += ((shear - card.shear) * frequency - 1.35 * card.shearSpeed) * frequency * dt;
   card.stretch += card.stretchSpeed * dt;
   card.shear += card.shearSpeed * dt;
   const strain = Math.abs(card.stretch) + Math.abs(card.shear);
@@ -95,13 +96,13 @@ function contact(pair: Pair, size: number, span: number, corner: number, dt: num
   if (speed > 0) {
     // 首次接触按相对速度回弹。持续推挤只抵消靠近速度，双方可沿接触面滑动。
     const strength = pair.touching ? 0 : speed / (speed + 0.55 * size);
-    const impulse = speed * (1 + 0.3 * strength);
+    const impulse = speed * (1 + 0.1 * strength);
     a.vx -= nx * impulse * share;
     a.vy -= ny * impulse * share;
     b.vx += nx * impulse * (1 - share);
     b.vy += ny * impulse * (1 - share);
     const pressure = impulse / (size * dt * 160);
-    const kick = 2.4 * impulse * strength / size;
+    const kick = 2.6 * Math.tanh(0.55 * impulse * strength / size);
     compress(a, nx, ny, pressure, kick);
     compress(b, nx, ny, pressure, kick);
   }
@@ -111,10 +112,15 @@ function contact(pair: Pair, size: number, span: number, corner: number, dt: num
 
 // 轨迹记录相对画布中心的屏幕位移和比例，卡片的弹簧和碰撞始终在未缩放的坐标中计算。
 export function createDragMotion(points: Point[], size: number, x: number, y: number, scale = 1) {
-  const cards: Card[] = points.map((origin) => ({
-    origin, x: x / scale, y: y / scale, vx: 0, vy: 0, delay: 0, mass: 1, stiffness: 0, damping: 0, bend: 0,
-    stretch: 0, shear: 0, stretchSpeed: 0, shearSpeed: 0, pressure: 0, shearPressure: 0,
-  }));
+  const cards: Card[] = points.map((origin) => {
+    // 大部分缩放跟随画布，只让一小段位移参与弹簧。外围卡片也不会瞬间撞到跟随限位。
+    const lag = 0.36 / (1 + Math.hypot(origin.x, origin.y) / (3 * size));
+    return {
+      origin, zoomOffset: { x: origin.x * lag, y: origin.y * lag },
+      x: x / scale, y: y / scale, vx: 0, vy: 0, delay: 0, mass: 1, stiffness: 0, damping: 0, bend: 0,
+      stretch: 0, shear: 0, stretchSpeed: 0, shearSpeed: 0, pressure: 0, shearPressure: 0,
+    };
+  });
   const path = [{ time: 0, x, y, k: scale, vx: 0, vy: 0, vk: 0 }];
   const center = { x, y };
   const limit = size * 0.44;
@@ -153,7 +159,7 @@ export function createDragMotion(points: Point[], size: number, x: number, y: nu
       card.delay = Math.min(maxDelay, distance * 0.038);
       card.mass = 1 + grip;
       card.stiffness = frequency ** 2;
-      card.damping = 2 * frequency * (0.43 + 0.34 * grip);
+      card.damping = 2 * frequency * (0.51 + 0.26 * grip);
     });
     for (const pair of pairs) pair.share = pair.b.mass / (pair.a.mass + pair.b.mass);
   }
@@ -181,11 +187,10 @@ export function createDragMotion(points: Point[], size: number, x: number, y: nu
       center.y += (last.y + (y - last.y) * i / steps - center.y) * follow;
       const cx = center.x / zoom, cy = center.y / zoom;
       for (const card of cards) {
-        const origin = card.origin;
+        const { zoomOffset } = card;
         if (ratio !== 1) {
-          // 比例改变时保留屏幕上的位置和速度，让外圈卡片也靠弹力跟随镜头。
-          card.x += (origin.x + card.x) * (ratio - 1);
-          card.y += (origin.y + card.y) * (ratio - 1);
+          card.x += (zoomOffset.x + card.x) * (ratio - 1);
+          card.y += (zoomOffset.y + card.y) * (ratio - 1);
           card.vx *= ratio;
           card.vy *= ratio;
         }
@@ -195,13 +200,13 @@ export function createDragMotion(points: Point[], size: number, x: number, y: nu
         const a = path[index - 1]!, b = path[index]!;
         const offset = Math.max(0, target - a.time);
         const lag = a.k + b.vk * offset - zoom;
-        const tx = (a.x + b.vx * offset + origin.x * lag) / zoom;
-        const ty = (a.y + b.vy * offset + origin.y * lag) / zoom;
+        const tx = (a.x + b.vx * offset + zoomOffset.x * lag) / zoom;
+        const ty = (a.y + b.vy * offset + zoomOffset.y * lag) / zoom;
         // 牵引点慢下来时让卡片多滑一段，低速时恢复原阻尼，避免反复摆动。
         const { vx, vy, bend } = card;
         const speedSquared = vx * vx + vy * vy;
-        const targetVX = (b.vx + origin.x * b.vk) / zoom;
-        const targetVY = (b.vy + origin.y * b.vk) / zoom;
+        const targetVX = (b.vx + zoomOffset.x * b.vk) / zoom;
+        const targetVY = (b.vy + zoomOffset.y * b.vk) / zoom;
         const excess = Math.max(0, speedSquared - targetVX * targetVX - targetVY * targetVY);
         const coast = excess / (speedSquared + (size * 1.6) ** 2);
         const damping = card.damping * (1 - 0.45 * coast);

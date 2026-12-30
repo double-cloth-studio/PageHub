@@ -34,6 +34,8 @@ const list = ref(false);
 const search = ref<InstanceType<typeof SearchField>>();
 const surface = ref<HTMLElement>();
 const scale = ref(1);
+const cardScale = ref(1);
+const panning = ref(false);
 const width = ref(window.innerWidth);
 const height = ref(window.innerHeight);
 const matches = computed(() => searchProjects(props.apps, query.value));
@@ -70,7 +72,8 @@ function nearViewport(x: number, y: number) {
 }
 
 function clearPullStyles() {
-  surface.value?.classList.remove("panning");
+  panning.value = false;
+  cardScale.value = scale.value;
   for (const slot of slots) {
     if (!slot.classList.contains("moving")) continue;
     slot.classList.remove("moving");
@@ -160,6 +163,8 @@ function animatePull(time: number) {
 }
 
 const behavior = zoom<HTMLElement, unknown>()
+  // 复用 ResizeObserver 的尺寸，避免补间逐帧读取布局。
+  .extent((): [[number, number], [number, number]] => [[0, 0], [width.value, height.value]])
   .scaleExtent([0.6, 2.2])
   .clickDistance(8)
   .filter(
@@ -220,7 +225,7 @@ const behavior = zoom<HTMLElement, unknown>()
     Object.assign(camera, { x: position.x, y: position.y, k: position.k });
     if (!pull) draw();
     else if (!frame) {
-      surface.value?.classList.add("panning");
+      panning.value = true;
       frame = requestAnimationFrame(animatePull);
     }
   })
@@ -238,7 +243,11 @@ const behavior = zoom<HTMLElement, unknown>()
     move(camera.x + drift.x, camera.y + drift.y, camera.k, drift.duration, "glide");
   });
 function draw() {
-  scale.value = camera.k;
+  // 回正时画布连续缩放，字号分档调整。仅平移时保留当前排版。
+  if (scale.value !== camera.k) {
+    scale.value = camera.k;
+    cardScale.value = panning.value ? Math.min(1, Math.round(camera.k * 10) / 10) : camera.k;
+  }
   if (plane.value)
     plane.value.style.transform = `translate(${camera.x}px, ${camera.y}px) scale(${camera.k})`;
 }
@@ -257,7 +266,8 @@ function move(x: number, y: number, k = camera.k, duration = 0.32, mode?: "glide
     y,
     k,
     duration: motion.matches ? 0 : duration,
-    ease: mode === "reset" ? "back.out(1.1)" : "power2.out",
+    // 回弹由卡片弹簧产生，镜头平滑起步并停在目标处。
+    ease: mode === "reset" ? "sine.inOut" : "power2.out",
     onUpdate: () => {
       if (surface.value)
         select(surface.value).call(behavior.transform, constrained(to.x, to.y, to.k, mode === "glide"));
@@ -564,11 +574,12 @@ onBeforeUnmount(() => {
       class="project-surface"
       :class="{
         'as-list': list,
+        panning,
         compact: layout.size < 190,
-        tight: Math.min(layout.size, layout.size * scale) < 228,
-        minimal: Math.min(layout.size, layout.size * scale) < 144,
+        tight: Math.min(layout.size, layout.size * cardScale) < 228,
+        minimal: Math.min(layout.size, layout.size * cardScale) < 144,
       }"
-      :style="{ '--tile': layout.size + 'px', '--scale': scale }"
+      :style="{ '--tile': layout.size + 'px', '--scale': cardScale }"
       aria-label="项目搜索结果"
     >
       <div v-if="!matches.length" class="universe-empty" role="status">
@@ -616,6 +627,7 @@ onBeforeUnmount(() => {
         <div
           v-for="(app, index) in matches"
           :key="app.id"
+          v-memo="[app, app.state, layout, width]"
           class="project-slot"
           :data-id="app.id"
           :style="{
