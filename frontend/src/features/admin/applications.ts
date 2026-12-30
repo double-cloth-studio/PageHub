@@ -1,8 +1,8 @@
 import { kindLabels, stateLabels, type AppEntry } from "../../models/app";
 
 export const icons = {
-  static: "code", image: "box", compose: "layers", external: "external",
-  "external-compose": "layers", node: "code", "managed-static": "github", "managed-compose": "github",
+  static: "site", image: "box", compose: "layers", external: "external",
+  "external-compose": "network", node: "npm", "managed-static": "github", "managed-compose": "github",
 };
 export const applicationTypes = {
   ...kindLabels,

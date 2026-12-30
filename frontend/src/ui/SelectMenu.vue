@@ -6,6 +6,8 @@ const props = defineProps<{
   label: string;
   options: readonly { title: string; value: string; icon: string }[];
   icon?: string;
+  disabled?: boolean;
+  placeholder?: string;
 }>();
 const value = defineModel<string>({ required: true });
 const selected = computed(() => props.options.findIndex((item) => item.value === value.value));
@@ -17,20 +19,28 @@ function positionMenu() {
   if (!open.value || !menu.value || !field.value) return;
   const box = field.value.getBoundingClientRect();
   const list = menu.value;
-  const below = window.innerHeight - box.bottom - 18;
-  const above = box.top - 18;
+  const bounds = field.value.closest(".registration-scroll")?.getBoundingClientRect();
+  const below = (bounds?.bottom ?? window.innerHeight) - box.bottom - 12;
+  const above = box.top - (bounds?.top ?? 0) - 12;
   const upward = below < Math.min(340, list.scrollHeight) && above > below;
   list.style.top = upward ? "auto" : "calc(100% + 6px)";
   list.style.bottom = upward ? "calc(100% + 6px)" : "auto";
   list.style.maxHeight = Math.max(44, Math.min(440, upward ? above : below)) + "px";
-  list.style.right = Math.min(0, box.right - list.offsetWidth - 12) + "px";
+  list.style.maxWidth = (bounds?.width ?? window.innerWidth) - 24 + "px";
+  list.style.right = Math.min(0, box.right - list.offsetWidth - (bounds?.left ?? 0) - 12) + "px";
 }
 const open = computed(() => active.value >= 0);
 function highlight(index: number) {
+  if (!props.options.length || props.disabled) return;
   active.value = (index + props.options.length) % props.options.length;
   nextTick(() => {
     positionMenu();
-    document.getElementById(id + "-" + active.value)?.scrollIntoView({ block: "nearest" });
+    const option = document.getElementById(id + "-" + active.value);
+    const list = menu.value;
+    if (!list || !option) return;
+    if (option.offsetTop < list.scrollTop) list.scrollTop = option.offsetTop;
+    else if (option.offsetTop + option.offsetHeight > list.scrollTop + list.clientHeight)
+      list.scrollTop = option.offsetTop + option.offsetHeight - list.clientHeight;
   });
 }
 function choose(index: number) {
@@ -42,7 +52,7 @@ function keyboard(event: KeyboardEvent) {
   switch (event.key) {
     case "ArrowDown":
     case "ArrowUp":
-      highlight(open.value ? active.value + (event.key === "ArrowDown" ? 1 : -1) : selected.value);
+      highlight(open.value ? active.value + (event.key === "ArrowDown" ? 1 : -1) : Math.max(0, selected.value));
       break;
     case "Home":
       highlight(0);
@@ -57,7 +67,7 @@ function keyboard(event: KeyboardEvent) {
     case "Enter":
     case " ":
       if (open.value) choose(active.value);
-      else highlight(selected.value);
+      else highlight(Math.max(0, selected.value));
       break;
     default:
       return;
@@ -68,11 +78,15 @@ function keyboard(event: KeyboardEvent) {
 function outside(event: PointerEvent) {
   if (!field.value?.contains(event.target as Node)) active.value = -1;
 }
+let container: Element | null | undefined;
 onMounted(() => {
+  container = field.value?.closest(".registration-scroll");
+  container?.addEventListener("scroll", positionMenu, { passive: true });
   document.addEventListener("pointerdown", outside);
   window.addEventListener("resize", positionMenu);
 });
 onBeforeUnmount(() => {
+  container?.removeEventListener("scroll", positionMenu);
   document.removeEventListener("pointerdown", outside);
   window.removeEventListener("resize", positionMenu);
 });
@@ -81,6 +95,7 @@ onBeforeUnmount(() => {
   <div ref="field" class="select-field">
     <button
       type="button"
+      :disabled="disabled || !options.length"
       class="select-trigger"
       role="combobox"
       aria-haspopup="listbox"
@@ -90,10 +105,10 @@ onBeforeUnmount(() => {
       :aria-activedescendant="open ? id + '-' + active : undefined"
       @keydown="keyboard"
       @blur="active = -1"
-      @click="open ? (active = -1) : highlight(selected)"
+      @click="open ? (active = -1) : highlight(Math.max(0, selected))"
     >
       <Icon :name="icon || options[selected]?.icon || 'grid'" :size="17" />
-      <span>{{ options[selected]?.title }}</span>
+      <span>{{ options[selected]?.title || placeholder || '请选择' }}</span>
       <Icon name="down" :size="16" />
     </button>
     <ul ref="menu" v-show="open" :id="id" role="listbox" :aria-label="label" @mousedown.prevent>
@@ -107,7 +122,7 @@ onBeforeUnmount(() => {
         @pointermove="active = index"
         @click="choose(index)"
       >
-        <Icon :name="item.icon" :size="17" />{{ item.title }}
+        <Icon :name="item.icon" :size="17" /><span>{{ item.title }}</span>
         <Icon v-if="value === item.value" name="check" :size="16" />
       </li>
     </ul>
@@ -159,6 +174,7 @@ ul {
   min-width: 100%;
   max-width: calc(100vw - 24px);
   overflow-y: auto;
+  overscroll-behavior: contain;
   max-height: min(320px, 50dvh);
   background: var(--surface);
   border: 1px solid var(--edge);
@@ -170,6 +186,7 @@ ul {
 li {
   color: var(--muted);
 }
+li span { white-space: normal; overflow-wrap: anywhere; }
 li.highlighted {
   color: var(--fg);
   background: var(--hover);

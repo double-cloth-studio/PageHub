@@ -391,7 +391,7 @@ onBeforeUnmount(() => {
     </main>
     <ToastStack ref="feedback" />
     <ConfirmDialog ref="confirmation" />
-    <RegistrationPanel v-if="registration" :mode="registration.mode" :app="registration.app"
+    <RegistrationPanel v-if="registration" :apps="apps" :mode="registration.mode" :app="registration.app"
       :token="token" @close="registration = undefined" @expired="emit('expired')" @submitted="registered" />
     <MaintenancePanel
       v-if="maintenance"

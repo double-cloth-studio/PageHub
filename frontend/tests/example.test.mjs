@@ -133,6 +133,9 @@ test("静态示例在标签页内完成管理、展示和弹幕操作，刷新�
   const approve = { change: existing, confirm_id: existing.id, password: "demo", approved_plan_sha256: review.sha256 };
   await assert.rejects(runAction(existing.id, "register", auth, approve), { status: 409 });
   await runAction(existing.id, "register", auth, { ...approve, reviewed: review.reviewFields });
+  const limits = await preview({ ...existing, mode: "replace", project: undefined, directory: undefined, actions: [] });
+  assert.deepEqual(limits.actions, []);
+  assert.deepEqual(limits.reviewFields, review.reviewFields);
   await assert.rejects(request("/admin/api/registrations/preview", auth, "POST", signal, {
     change: { ...existing, id: "web-diary", type: "managed-compose", path: "/web-diary/" }, diaryPassword: "123456",
   }), { status: 400 });

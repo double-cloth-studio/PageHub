@@ -60,14 +60,14 @@ export const typeGroups: { title: string; types: ApplicationType[] }[] = [
   { title: "从 Git 托管", types: ["managed-static", "managed-compose"] },
 ];
 export const typeSummary: Record<ApplicationType, string> = {
-  static: "发布已构建的网页和资源",
+  static: "发布单个网页或完整的静态站点",
   image: "从固定摘要的容器镜像运行",
-  compose: "部署包含多项服务的应用包",
+  compose: "上传工程，或直接编写 Compose 配置",
   node: "上传源码，选择 npm 启动脚本",
   external: "为运行中的 HTTP 服务添加入口",
   "external-compose": "连接原工程，沿用容器与数据卷",
-  "managed-static": "从 Whalgebra 仓库发布静态页面",
-  "managed-compose": "从 Travel Diary 仓库部署日记服务",
+  "managed-static": "从受审仓库发布静态页面",
+  "managed-compose": "部署带持久卷的日记服务",
 };
 export const checkLabels: Record<string, string> = {
   network: "共享网络", gateway_network: "网关网络", containers: "既有容器",

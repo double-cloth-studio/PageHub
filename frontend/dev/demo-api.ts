@@ -317,7 +317,7 @@ export function createDemoApi({
       const bytes = new TextEncoder().encode(JSON.stringify([c, current, visibility]));
       const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", bytes));
       const sha256 = Array.from(digest, (n) => n.toString(16).padStart(2, "0")).join("");
-      const reviewFields = c.type === "external-compose" && c.project && !remove ? ["web.ports", "web.volumes"] : [];
+      const reviewFields = c.type === "external-compose" && (c.project || c.actions) && !remove ? ["web.ports", "web.volumes"] : [];
       if (reviewFields.length) actions.splice(0, actions.length, ...(c.actions || []));
       if (payload.diaryPassword !== undefined && (url.endsWith("/preview") || c.mode !== "create" ||
           c.type !== "managed-compose" || !/^[0-9]{6}$/.test(String(payload.diaryPassword))))
