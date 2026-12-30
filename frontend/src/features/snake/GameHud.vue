@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import Icon from "../../ui/Icon.vue";
 import BiteHearts from "./BiteHearts.vue";
+import BrokenHeart from "./BrokenHeart.vue";
 import type { HeartProgress } from "./effects";
 defineProps<{ mode: string; score: number; progress: HeartProgress; speed: number; desktop: boolean }>();
 const emit = defineEmits<{ close: []; pause: []; reset: [] }>();
@@ -9,7 +10,7 @@ const emit = defineEmits<{ close: []; pause: []; reset: [] }>();
   <section class="game-interface" aria-label="贪吃蛇">
     <div class="game-hud">
       <div>
-        <BiteHearts :progress="progress" :score="score" />
+        <BiteHearts :progress="progress" :score="score" :broken="mode === 'GAME_DEAD'" />
       </div>
       <div>
         <Icon name="speed" :size="16" />速度
@@ -33,10 +34,8 @@ const emit = defineEmits<{ close: []; pause: []; reset: [] }>();
       class="game-result"
       :class="{ collision: mode === 'GAME_DEAD' }"
     >
-      <Icon
-        :name="mode === 'GAME_DEAD' ? 'alert' : mode === 'GAME_WON' ? 'trophy' : 'pause'"
-        :size="32"
-      />
+      <BrokenHeart v-if="mode === 'GAME_DEAD'" />
+      <Icon v-else :name="mode === 'GAME_WON' ? 'trophy' : 'pause'" :size="32" />
       <h2 aria-live="polite">
         {{ mode === "GAME_DEAD" ? "游戏结束" : mode === "GAME_WON" ? "已通关" : "游戏暂停" }}
       </h2>

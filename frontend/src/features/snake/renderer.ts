@@ -7,6 +7,7 @@ import {
   crashWave,
   drawBite,
   drawCrash,
+  drawCrashFace,
   drawFood,
   fillTile,
   heartOrigin,
@@ -386,10 +387,15 @@ export function createSnakeRenderer(
       ctx.fillStyle = ramp[index]!;
       if (dead && index === 0) ctx.fillStyle = color("error");
       if (dead && index > 0) {
-        // 冲击过后逐节暗下，保留行进路线并突出撞击位置。
+        // 波纹退去时蛇身逐节褪成灰色，靠近撞击点的几节保留余红。
         const { progress, strength, red } = crashWave(age, index);
-        const scale = 1 - 0.3 * strength;
-        ctx.globalAlpha *= 1 - 0.45 * progress;
+        const scale = 1 - 0.3 * strength - 0.1 * progress;
+        if (progress < 1) {
+          ctx.globalAlpha *= 1 - progress;
+          fillTile(ctx, rect, scale);
+        }
+        ctx.globalAlpha = opacity(point) * progress * (0.8 - 0.3 * index / engine.cells.length);
+        ctx.fillStyle = color("muted");
         fillTile(ctx, rect, scale);
         if (red > 0) {
           ctx.globalAlpha = opacity(point) * red;
@@ -413,26 +419,24 @@ export function createSnakeRenderer(
     }
     ctx.globalAlpha = opacity(head);
     if (crashing) drawCrash(ctx, tile, age, horizontal, sign, color);
-    const front = sign < 0 ? 0.28 : 0.72;
-    const side = Math.max(1, Math.round(0.16 * Math.min(face.width, face.height)));
-    const blink = age < 150 || reactions.some(({ start }) => now - start < 125);
-    const eyeWidth = blink && horizontal ? Math.ceil(side / 3) : side;
-    const eyeHeight = blink && !horizontal ? Math.ceil(side / 3) : side;
-    ctx.fillStyle = color("page");
-    for (const eye of [0.3, 0.7]) {
-      const x = Math.round(face.x + face.width * (horizontal ? front : eye) - eyeWidth / 2);
-      const y = Math.round(face.y + face.height * (horizontal ? eye : front) - eyeHeight / 2);
-      if (dead && !blink && side >= 3) {
-        const unit = Math.round(side / 3);
-        for (let i = 0; i < 3; i++) {
-          ctx.fillRect(x + i * unit, y + i * unit, unit, unit);
-          if (i !== 1) ctx.fillRect(x + i * unit, y + (2 - i) * unit, unit, unit);
-        }
-      } else ctx.fillRect(x, y, eyeWidth, eyeHeight);
+    if (dead && age >= 150) {
+      drawCrashFace(ctx, face, color);
+    } else {
+      const front = sign < 0 ? 0.28 : 0.72;
+      const side = Math.max(1, Math.round(0.16 * Math.min(face.width, face.height)));
+      const blink = dead || reactions.some(({ start }) => now - start < 125);
+      const eyeWidth = blink && horizontal ? Math.ceil(side / 3) : side;
+      const eyeHeight = blink && !horizontal ? Math.ceil(side / 3) : side;
+      ctx.fillStyle = color("page");
+      for (const eye of [0.3, 0.7]) {
+        const x = Math.round(face.x + face.width * (horizontal ? front : eye) - eyeWidth / 2);
+        const y = Math.round(face.y + face.height * (horizontal ? eye : front) - eyeHeight / 2);
+        ctx.fillRect(x, y, eyeWidth, eyeHeight);
+      }
     }
     if (engine.food) {
       const food = mark(engine.food, 2);
-      ctx.globalAlpha = Math.max(0.8, opacity(engine.food));
+      ctx.globalAlpha = dead ? 1 - 0.7 * Math.min(1, age / crashDuration) : Math.max(0.8, opacity(engine.food));
       drawFood(ctx, food, now - foodStart, placed, color);
     }
     ctx.globalAlpha = 1;

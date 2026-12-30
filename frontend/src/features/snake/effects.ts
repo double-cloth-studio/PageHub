@@ -40,7 +40,7 @@ export function crashWave(age: number, index: number) {
   const start = Math.min(index, crashRange) * crashStep;
   const progress = Math.max(0, Math.min(1, (age - start) / shockTime));
   const strength = waveStrength(progress, index, crashRange);
-  // 波纹退去时，蛇头后的四节保留渐淡的红色，收缩仍随波纹完全消失。
+  // 波纹退去时，蛇头后的四节保留渐淡的红色。
   const tint = 0.09 * Math.max(0, 5 - index) * progress;
   return { progress, strength, red: strength + (1 - strength) * tint };
 }
@@ -65,6 +65,32 @@ export function impactHead(tile: Tile, age: number, horizontal: boolean, sign: n
     y: tile.y + (tile.height - height) / 2 + (horizontal ? 0 : shift * tile.height),
     width, height,
   };
+}
+
+// 回弹时正面露出叉眼和下弯的嘴角，撞向四条边时表情都保持朝上。
+export function drawCrashFace(ctx: CanvasRenderingContext2D, tile: Tile, color: Color) {
+  const { x, y, width, height } = tile;
+  const side = Math.min(width, height);
+  const unit = Math.min(side / 9, Math.max(1, Math.round(side / 10)));
+  const cx = side < 9 ? x + width / 2 : Math.round(x + width / 2);
+  const cy = side < 9 ? y + height / 2 : Math.round(y + height / 2);
+  const alpha = ctx.globalAlpha;
+  ctx.fillStyle = color("manual-head");
+  ctx.globalAlpha = alpha * 0.4;
+  ctx.fillRect(x, y, width, unit);
+  ctx.globalAlpha = alpha;
+  ctx.fillStyle = color("brand");
+  ctx.fillRect(x, y + height - unit, width, unit);
+  ctx.fillStyle = color("page");
+  for (const left of [cx - 4 * unit, cx + unit]) {
+    for (let i = 0; i < 3; i++) {
+      ctx.fillRect(left + i * unit, cy + (i - 3) * unit, unit, unit);
+      if (i !== 1) ctx.fillRect(left + i * unit, cy - (i + 1) * unit, unit, unit);
+    }
+  }
+  ctx.fillRect(cx - unit, cy + unit, 2 * unit, unit);
+  ctx.fillRect(cx - 2 * unit, cy + 2 * unit, unit, unit);
+  ctx.fillRect(cx + unit, cy + 2 * unit, unit, unit);
 }
 
 // 碎片从蛇头前缘向后散开，撞在棋盘边界时也能看到完整的冲击方向。
@@ -169,7 +195,9 @@ export function drawBite(ctx: CanvasRenderingContext2D, tile: Tile, age: number,
   }
 }
 
-const heart = ["0110110", "1111111", "1111111", "0111110", "0011100", "0001000"];
+// 两侧共用同一张像素图，沿中间的折线分开后仍保留左侧高光。
+const heart = [" LL RR ", "LLLRRRR", "LLLLRRR", " LLRRR ", "  LLR  ", "   L   "];
+type HeartHalf = "left" | "right";
 
 // 手动接管时棋盘会等比收起，按进食这一帧的实际画布位置换算起点。
 export function heartOrigin(tile: Tile, bounds: Tile, width: number, height: number) {
@@ -184,14 +212,50 @@ export function heartOrigin(tile: Tile, bounds: Tile, width: number, height: num
 
 export type HeartProgress = { bites: number; from?: ReturnType<typeof heartOrigin> };
 
-export function drawPixelHeart(ctx: CanvasRenderingContext2D, color: Color) {
+const heartSpeed = 960; // 每秒移动的 CSS 像素数
+
+// 沿圆弧匀速转动，分别把水平、竖直投影归一化给 GSAP。限制转角以免飞出起终点之间的区域。
+export function heartFlight(dx: number, dy: number) {
+  const chord = Math.hypot(dx, dy);
+  const angle = Math.atan2(Math.abs(dy), Math.abs(dx));
+  const bend = 0.8 * Math.min(angle, Math.PI / 2 - angle);
+  const straight = bend < 0.001;
+  const length = straight ? chord : chord * bend / Math.sin(bend);
+  // 只限制飞行段，短途留足辨识时间，长途避免等待太久。
+  const duration = Math.max(0.32, Math.min(1.2, length / heartSpeed));
+  if (straight) {
+    const linear = (t: number) => t;
+    return { length, duration, easeX: linear, easeY: linear };
+  }
+  const start = angle + bend;
+  const projection = (fn: (angle: number) => number) => {
+    const origin = fn(start);
+    const span = fn(angle - bend) - origin;
+    return (t: number) => (fn(start - 2 * bend * t) - origin) / span;
+  };
+  return { length, duration, easeX: projection(Math.sin), easeY: projection(Math.cos) };
+}
+
+export function drawPixelHeart(ctx: CanvasRenderingContext2D, color: Color, half?: HeartHalf) {
   const red = color("brand");
   const shine = color("manual-head");
+  const side = half === "left" ? "L" : half === "right" ? "R" : undefined;
   for (const [row, line] of heart.entries()) {
     for (let col = 0; col < line.length; col++) {
-      if (line[col] === "0") continue;
+      if (line[col] === " " || (side && line[col] !== side)) continue;
       ctx.fillStyle = row === 1 && col === 1 ? shine : red;
       ctx.fillRect(col, row, 1, 1);
     }
   }
+}
+
+export function appendPixelHeart(container: HTMLElement, half?: HeartHalf) {
+  const canvas = document.createElement("canvas");
+  canvas.width = 7;
+  canvas.height = 6;
+  const colors = getComputedStyle(container);
+  const ctx = canvas.getContext("2d");
+  if (ctx) drawPixelHeart(ctx, (name) => colors.getPropertyValue("--" + name).trim(), half);
+  container.append(canvas);
+  return canvas;
 }

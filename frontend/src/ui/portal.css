@@ -54,18 +54,55 @@
   z-index: 7;
   display: grid;
   grid-auto-columns: 21px;
+  grid-auto-flow: column;
   grid-template-rows: 18px;
   place-items: center;
   gap: 6px;
   margin: 0 auto 0 20px;
   pointer-events: none;
 }
-.bite-hearts canvas {
+.heart-sprites {
+  display: contents;
+}
+.bite-hearts canvas,
+.broken-heart canvas {
   z-index: 1;
   width: 100%;
   height: 100%;
   image-rendering: pixelated;
+}
+.heart-sprites canvas,
+.broken-heart {
   filter: drop-shadow(0 2px 2px var(--shade));
+}
+.broken-heart {
+  display: grid;
+  width: 100%;
+  height: 100%;
+}
+.broken-heart canvas {
+  --side: -1;
+  grid-area: 1 / 1;
+  transform: translateX(calc(var(--side) * 7.14%));
+  animation: heart-split 460ms ease-out backwards;
+}
+.broken-heart canvas + canvas {
+  --side: 1;
+}
+@keyframes heart-split {
+  0% {
+    transform: none;
+  }
+  20% {
+    transform: scale(0.88, 1.1);
+    filter: brightness(1.8);
+  }
+  55% {
+    transform: translate(calc(var(--side) * 18%), -18%) rotate(calc(var(--side) * 18deg));
+  }
+  82% {
+    transform: translate(calc(var(--side) * 6%), 6%);
+  }
 }
 .bite-hearts i {
   width: 4px;
@@ -703,8 +740,13 @@
   color: var(--success);
   margin-bottom: 8px;
 }
-.game-result.collision > svg {
-  color: var(--error);
+.game-result .broken-heart {
+  width: 42px;
+  height: 36px;
+  margin: 0 auto 8px;
+}
+.game-result .broken-heart canvas {
+  animation-delay: 580ms;
 }
 @media (max-width: 370px) {
   .segmented .text-button {

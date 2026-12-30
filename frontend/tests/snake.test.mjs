@@ -5,8 +5,10 @@ import { loadModule } from "./load-module.mjs";
 const { SnakeEngine, hamiltonian, automaticSpeed } = await loadModule(
   "../src/features/snake/engine.ts",
 );
-const { crashDuration, crashWave, drawCrash, heartOrigin, impactHead, rippleDuration, rippleOpacity, slideOrigin, wave } =
-  await loadModule("../src/features/snake/effects.ts");
+const {
+  crashDuration, crashWave, drawCrash, drawCrashFace, drawPixelHeart, heartFlight, heartOrigin,
+  impactHead, rippleDuration, rippleOpacity, slideOrigin, wave,
+} = await loadModule("../src/features/snake/effects.ts");
 const { createSlideClock, grayLevel, tileShade } = await loadModule("../src/features/snake/background.ts");
 const { limitProjectPan, projectLayout } = await loadModule(
   "../src/features/projects/project-layout.ts",
@@ -81,6 +83,56 @@ test("爱心从食物中心飞出，手动接管后跟随棋盘缩放和平移",
   assert.deepEqual(heartOrigin(tile, board, 800, 480), { x: 130, y: 69, size: 18 });
   const scaled = { x: 100, y: 72, width: 600, height: 360 };
   assert.deepEqual(heartOrigin(tile, scaled, 800, 480), { x: 197.5, y: 123.75, size: 13.5 });
+});
+
+test("爱心沿不同长度和方向的弧线匀速移动，每段等时路程相同且不越过落点", () => {
+  for (const [x, y] of [[0, 0], [0, 150], [-90, 0], [480, 480], [-800, 40], [10, -720]]) {
+    const { length, easeX, easeY } = heartFlight(x, y);
+    const step = length / 100;
+    let px = 0, py = 0;
+    for (let i = 1; i <= 100; i++) {
+      const tx = easeX(i / 100), ty = easeY(i / 100);
+      assert.ok(tx >= px && ty >= py);
+      assert.ok(Math.abs(Math.hypot((tx - px) * x, (ty - py) * y) - step) < 0.001);
+      px = tx;
+      py = ty;
+    }
+    assert.ok(Math.abs(px - 1) < 1e-9 && Math.abs(py - 1) < 1e-9);
+  }
+});
+
+test("爱心按弧长决定飞行时间，短途减速、长途提速，直线也受上下限约束", () => {
+  for (const [x, y] of [[0, 0], [45, 0], [0, -300], [40, 80]]) {
+    assert.equal(heartFlight(x, y).duration, 0.32);
+  }
+  for (const [x, y] of [[0, 480], [-960, 0], [360, -240], [-720, 480]]) {
+    const { length, duration } = heartFlight(x, y);
+    assert.ok(Math.abs(length / duration - 960) < 1e-9);
+  }
+  assert.ok(heartFlight(360, 240).length > Math.hypot(360, 240));
+  for (const [x, y] of [[1200, 0], [0, -1600], [1024, 768]]) {
+    assert.equal(heartFlight(x, y).duration, 1.2);
+  }
+});
+
+test("撞击沿像素折线裂开，左右半颗拼回完整爱心且只保留一处高光", () => {
+  function pixels(half) {
+    const result = new Map();
+    const ctx = {
+      fillRect(x, y) { result.set(y * 7 + x, this.fillStyle); },
+    };
+    drawPixelHeart(ctx, (name) => name, half);
+    return result;
+  }
+  const full = pixels();
+  const left = pixels("left");
+  const right = pixels("right");
+  assert.equal(full.size, 27);
+  assert.equal(left.size + right.size, full.size);
+  assert.deepEqual(new Map([...left, ...right]), full);
+  assert.equal(left.get(8), "manual-head");
+  assert.equal([...full.values()].filter((color) => color === "manual-head").length, 1);
+  assert.ok(right.has(10) && left.has(17) && right.has(24));
 });
 
 test("背景按亮度换算，透明区域保留原色，资料区和反色时收窄色差", () => {
@@ -406,6 +458,25 @@ test("死亡后蛇头紧邻的四节保留逐渐变淡的红色，跳过动画�
     previous = settled.red;
   }
   assert.equal(crashWave(crashDuration, 5).red, 0);
+});
+test("死亡表情在窄格和正常棋盘都留在蛇头内，叉眼与嘴角左右对称", () => {
+  for (const side of [6, 7, 14, 18, 19, 28, 43]) {
+    const marks = [];
+    const ctx = {
+      globalAlpha: 0.8,
+      fillRect(x, y, w, h) {
+        assert.ok(x >= 0 && y >= 0 && x + w <= side && y + h <= side);
+        if (this.fillStyle === "page") marks.push([x, y, w, h]);
+      },
+    };
+    drawCrashFace(ctx, { x: 0, y: 0, width: side, height: side }, (name) => name);
+    assert.equal(ctx.globalAlpha, 0.8);
+    assert.equal(marks.length, 13);
+    for (const [x, y, w, h] of marks) {
+      assert.ok(marks.some(([other, row, width, height]) =>
+        row === y && w === width && h === height && Math.abs(other + x + w - side) <= 1));
+    }
+  }
 });
 test("四个方向的撞击先贴边压缩再后退，蛇头与碎片在自动重开前复原", () => {
   const tile = { x: 80, y: 80, width: 20, height: 20 };

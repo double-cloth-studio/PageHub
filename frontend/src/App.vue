@@ -71,6 +71,7 @@ const loginMethod = ref("password");
 
 const score = ref(0);
 const heartProgress = shallowRef<HeartProgress>({ bites: 0 });
+const autoCrashed = ref(false);
 const speed = ref(8);
 const desktop = ref(false);
 const sources = ref<ProjectSource[]>([]);
@@ -351,6 +352,7 @@ async function home(fromHistory = false) {
 function updateGame(gameMode: string, currentScore: number, currentSpeed: number) {
   score.value = currentScore;
   speed.value = currentSpeed;
+  autoCrashed.value = !isGame.value && gameMode === "dead";
   if (!isGame.value) return;
   const modes: Record<string, Mode> = {
     manual: "GAME_RUNNING",
@@ -558,7 +560,7 @@ onBeforeUnmount(() => {
       <div ref="flights" class="danmaku-layer" aria-hidden="true"></div>
       <header v-if="!isGame && !inProjects" class="site-header">
         <a :href="homeUrl" aria-label="PageHub 首页" @click.exact.prevent="hero?.scrollIntoView()"><Brand /></a>
-        <BiteHearts :progress="heartProgress" />
+        <BiteHearts :progress="heartProgress" :broken="autoCrashed" />
         <div v-if="isExample" class="example-controls">
           <span class="muted">演示数据 · 刷新还原</span>
           <a
