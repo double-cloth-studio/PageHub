@@ -32,6 +32,39 @@ test("闭合回路覆盖偶数列棋盘，每一步均相邻", () => {
     });
   }
 });
+test("开局和重开随机选择长度与位置，蛇身连续，首步安全", () => {
+  for (const [columns, rows] of [[4, 4], [20, 42], [58, 37], [94, 16]]) {
+    let seed = 131;
+    const random = () => ((seed = (seed * 16807) % 2147483647) - 1) / 2147483646;
+    const engine = new SnakeEngine(columns, rows, random);
+    for (const mode of ["auto", "manual"]) {
+      const lengths = new Set();
+      const heads = new Set();
+      for (let i = 0; i < 80; i++) {
+        engine.reset(mode);
+        const { cells, food, initialLength } = engine;
+        lengths.add(cells.length);
+        heads.add(JSON.stringify(cells[0]));
+        assert.equal(cells.length, initialLength);
+        assert.ok(cells.length >= 3 && cells.length < engine.maxGrowthLength);
+        assert.equal(new Set(cells.map(({ x, y }) => y * columns + x)).size, cells.length);
+        assert.ok(food);
+        for (const [index, { x, y }] of cells.entries()) {
+          assert.ok(x >= 0 && x < columns && y >= 0 && y < rows);
+          assert.ok(x !== food.x || y !== food.y);
+          if (index) {
+            const prev = cells[index - 1];
+            assert.equal(Math.abs(prev.x - x) + Math.abs(prev.y - y), 1);
+          }
+        }
+        engine.tick();
+        assert.equal(engine.mode, mode);
+      }
+      assert.ok(lengths.size > 1, mode + " 长度未变化");
+      assert.ok(heads.size > 1, mode + " 位置未变化");
+    }
+  }
+});
 test("多尺寸与随机种子下自动蛇持续生存、反色与回收", () => {
   for (const [columns, rows] of [
     [4, 4],
@@ -117,8 +150,23 @@ test("食物被围住时先绕行，避免进食后被困或只追着尾巴转�
   assert.equal(engine.mode, "auto");
   assert.equal(engine.score, 1);
 });
-test("缩窗后蛇身横断棋盘时优先走向较大的空区", () => {
-  const engine = new SnakeEngine(10, 8, () => 0);
+test("缩窗时保留原有的边缘通道，不把蛇头挤进死角", () => {
+  const engine = new SnakeEngine(12, 10, () => 0);
+  engine.cells = [
+    { x: 5, y: 8 }, { x: 5, y: 7 }, { x: 6, y: 7 }, { x: 6, y: 8 },
+    { x: 6, y: 9 }, { x: 7, y: 9 }, { x: 8, y: 9 }, { x: 9, y: 9 },
+  ];
+  engine.food = { x: 10, y: 3 };
+  engine.resize(6, 8);
+  assert.ok(engine.cells[0].x > 0);
+  assert.ok(engine.food.x < engine.columns - 1);
+  for (let step = 0; step < 30; step++) {
+    engine.tick();
+    assert.equal(engine.mode, "auto");
+  }
+});
+test("蛇身横断棋盘时优先走向较大的空区", () => {
+  const engine = new SnakeEngine(8, 8, () => 0);
   engine.cells = [
     { x: 3, y: 0 },
     ...[3, 2, 1, 0].map((x) => ({ x, y: 1 })),

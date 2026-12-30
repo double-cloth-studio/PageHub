@@ -32,8 +32,11 @@ export class SnakeEngine {
   recycling = false;
   private turned = false;
   private steps = 0;
-  route: Cell[];
-  indices: Map<string, number>;
+  initialLength = 0;
+  route!: Cell[];
+  private indices!: Int32Array;
+  private distances!: Int32Array;
+  private queue!: Int32Array;
   private plan: Cell[] = [];
   private restartTicks = 0;
 
@@ -44,26 +47,79 @@ export class SnakeEngine {
   ) {
     this.columns = Math.max(4, columns - (columns % 2));
     this.rows = Math.max(4, rows);
-    this.route = hamiltonian(this.columns, this.rows);
-    this.indices = new Map(this.route.map((cell, index) => [`${cell.x},${cell.y}`, index]));
+    this.buildBoard();
     this.reset();
   }
 
-  get initialLength() {
-    return Math.min(36, Math.max(5, Math.floor(this.route.length * 0.025)));
+  private key({ x, y }: Cell) {
+    return y * this.columns + x;
   }
+
+  private buildBoard() {
+    this.route = hamiltonian(this.columns, this.rows);
+    this.indices = new Int32Array(this.route.length);
+    this.distances = new Int32Array(this.route.length);
+    this.queue = new Int32Array(this.route.length);
+    this.route.forEach((cell, index) => (this.indices[this.key(cell)] = index));
+  }
+
   get maxGrowthLength() {
-    return Math.max(this.initialLength, Math.min(320, Math.floor(this.route.length * 0.35)));
+    return Math.max(this.initialLength + 1, Math.min(320, Math.floor(this.route.length * 0.35)));
   }
   get isAutomatic() {
     return this.mode === "auto" || this.restartTicks > 0;
   }
 
-  reset(mode: GameMode = "auto") {
-    const head = Math.floor(this.route.length * 0.38);
-    this.cells = Array.from({ length: this.initialLength }, (_, i) => ({
-      ...this.route[(head - i + this.route.length) % this.route.length]!,
+  // 在资料两侧或窄屏上下方折出连续的蛇身，四周留一格供接管时转向。
+  private openingBody() {
+    const narrow = this.columns < 32;
+    const run = Math.max(3, Math.floor(this.columns / 12) + 1);
+    const rise = Math.max(2, Math.floor(this.rows * (narrow ? 0.14 : 0.24)));
+    const body: Cell[] = [];
+    let y = 0;
+    for (let x = 0; body.length < this.initialLength; x++) {
+      body.push({ x, y });
+      if ((x + 1) % run) continue;
+      const dy = y === 0 ? 1 : -1;
+      for (let i = 0; i < rise && body.length < this.initialLength; i++) {
+        y += dy;
+        body.push({ x, y });
+      }
+    }
+    const width = body.at(-1)!.x + 1;
+    if (width > this.columns - 2) return;
+    const left =
+      1 + Math.floor(this.random() * Math.max(1, this.columns * (narrow ? 0.8 : 0.32) - width));
+    const top = Math.max(
+      1,
+      Math.floor(this.rows * (narrow ? 0.12 + this.random() * 0.06 : 0.16 + this.random() * 0.44)),
+    );
+    const mirrorX = this.random() < 0.5;
+    const mirrorY = this.random() < 0.5;
+    return body.reverse().map(({ x, y }) => ({
+      x: mirrorX ? this.columns - 1 - left - x : left + x,
+      y: mirrorY ? this.rows - 1 - top - y : top + y,
     }));
+  }
+
+  reset(mode: GameMode = "auto") {
+    const longest = Math.min(36, Math.max(5, Math.floor(this.route.length * 0.025)));
+    const shortest = Math.ceil(longest * 0.55);
+    this.initialLength = shortest + Math.floor(this.random() * (longest - shortest + 1));
+    const body =
+      mode === "auto" && this.rows >= 12 && this.columns >= 14 ? this.openingBody() : null;
+    if (body) {
+      this.cells = body;
+      const [head, neck] = body;
+      this.setDirection({ x: 2 * head!.x - neck!.x, y: 2 * head!.y - neck!.y });
+    } else {
+      // 手动重开和小棋盘直接取闭合回路上的随机连续片段，下一格始终可走。
+      const head = Math.floor(this.random() * this.route.length);
+      this.cells = Array.from({ length: this.initialLength }, (_, i) => ({
+        ...this.route[(head - i + this.route.length) % this.route.length]!,
+      }));
+      this.setDirection(this.route[(head + 1) % this.route.length]!);
+    }
     this.mode = mode;
     this.score = 0;
     this.speed = 8;
@@ -72,27 +128,6 @@ export class SnakeEngine {
     this.plan = [];
     this.steps = 0;
     this.restartTicks = 0;
-    this.setDirection(this.route[(head + 1) % this.route.length]!);
-    if (mode === "auto" && this.rows >= 12 && this.columns >= 14) {
-      // 沿闭合回路的方向折出开场蛇身，避开资料中心。偶数列向下，奇数列向上。
-      const span = Math.max(2, Math.floor(this.columns / 24) * 2);
-      let y = Math.floor(this.rows * (this.columns < 32 ? 0.14 : 0.32));
-      const height = Math.max(2, Math.floor(this.rows * (this.columns < 32 ? 0.18 : 0.24)));
-      const body: Cell[] = [];
-      for (let x = 0; x < this.columns && body.length < this.initialLength; x++) {
-        body.push({ x, y });
-        if ((x + 1) % (span + 1)) continue;
-        for (let step = 0; step < height; step++) {
-          y += x % 2 ? -1 : 1;
-          body.push({ x, y });
-        }
-      }
-      if (body.length >= this.initialLength) {
-        this.cells = body.slice(0, this.initialLength).reverse();
-        const [front, second] = this.cells;
-        this.setDirection({ x: 2 * front!.x - second!.x, y: 2 * front!.y - second!.y });
-      }
-    }
     this.placeFood(mode === "auto");
   }
 
@@ -128,28 +163,35 @@ export class SnakeEngine {
     const points = this.food ? [...this.cells, this.food] : this.cells;
     const xs = points.map((cell) => cell.x);
     const ys = points.map((cell) => cell.y);
-    const minX = Math.min(...xs);
-    const minY = Math.min(...ys);
-    columns = Math.max(4, columns, Math.max(...xs) - minX + 1);
+    // 缩窗保留原有的边缘通道，避免把蛇头夹在边界与蛇身之间。
+    const fit = (size: number, previous: number, values: number[]) => {
+      const min = Math.min(...values);
+      const max = Math.max(...values);
+      const margin = Number(max < previous - 1);
+      size = Math.max(4, size, max - min + 1 + margin + Number(min > 0));
+      return { size, shift: Math.min(0, size - 1 - margin - max) };
+    };
+    const horizontal = fit(columns, rotation ? this.rows : this.columns, xs);
+    const vertical = fit(rows, rotation ? this.columns : this.rows, ys);
+    columns = horizontal.size;
     columns += columns % 2;
-    rows = Math.max(4, rows, Math.max(...ys) - minY + 1);
-    const dx = Math.min(0, columns - 1 - Math.max(...xs)) - Math.min(0, minX);
-    const dy = Math.min(0, rows - 1 - Math.max(...ys)) - Math.min(0, minY);
+    rows = vertical.size;
+    const dx = horizontal.shift;
+    const dy = vertical.shift;
     this.columns = columns;
     this.rows = rows;
     this.cells = this.cells.map((cell) => ({ x: cell.x + dx, y: cell.y + dy }));
     if (this.food) this.food = { x: this.food.x + dx, y: this.food.y + dy };
-    this.route = hamiltonian(columns, rows);
-    this.indices = new Map(this.route.map((cell, index) => [`${cell.x},${cell.y}`, index]));
-    if (this.food && !this.indices.has(`${this.food.x},${this.food.y}`)) this.placeFood();
+    this.buildBoard();
+    if (this.food && !this.inside(this.food)) this.placeFood();
     this.plan = [];
   }
 
   private isOrdered() {
     let distance = 0;
     for (let i = this.cells.length - 1; i > 0; i--) {
-      const tail = this.indices.get(`${this.cells[i]!.x},${this.cells[i]!.y}`)!;
-      const head = this.indices.get(`${this.cells[i - 1]!.x},${this.cells[i - 1]!.y}`)!;
+      const tail = this.indices[this.key(this.cells[i]!)]!;
+      const head = this.indices[this.key(this.cells[i - 1]!)]!;
       distance += (head - tail + this.route.length) % this.route.length;
     }
     return distance < this.route.length;
@@ -161,25 +203,25 @@ export class SnakeEngine {
 
   // 0 表示未访问，-1 表示蛇身，下一步会腾出的尾格可通行。
   private search(body: Cell[], start: Cell, target: Cell) {
-    const key = (cell: Cell) => cell.y * this.columns + cell.x;
-    const distance = new Int32Array(this.route.length);
-    for (let i = 1; i < body.length - 1; i++) distance[key(body[i]!)] = -1;
-    distance[key(start)] = 1;
-    const queue = [start];
-    for (let cursor = 0; cursor < queue.length && !distance[key(target)]; cursor++) {
+    const { distances, queue, columns } = this;
+    distances.fill(0);
+    for (let i = 1; i < body.length - 1; i++) distances[this.key(body[i]!)] = -1;
+    const end = this.key(target);
+    queue[0] = this.key(start);
+    distances[queue[0]] = 1;
+    let size = 1;
+    for (let cursor = 0; cursor < size && !distances[end]; cursor++) {
       const point = queue[cursor]!;
+      const x = point % columns;
       for (const vector of directions) {
-        const next = { x: point.x + vector.x, y: point.y + vector.y };
-        if (!this.inside(next) || distance[key(next)]) continue;
-        distance[key(next)] = distance[key(point)] + 1;
-        queue.push(next);
+        if (x + vector.x < 0 || x + vector.x >= columns) continue;
+        const next = point + vector.x + vector.y * columns;
+        if (next < 0 || next >= distances.length || distances[next]) continue;
+        distances[next] = distances[point]! + 1;
+        queue[size++] = next;
       }
     }
-    return {
-      distance: (point: Cell) => (this.inside(point) ? distance[key(point)] : -1),
-      reachable: distance[key(target)] > 0,
-      space: queue.length,
-    };
+    return { reachable: distances[end]! > 0, space: size };
   }
 
   private escape(body: Cell[]) {
@@ -189,17 +231,20 @@ export class SnakeEngine {
   private foodPath(target: Cell) {
     const path: Cell[] = [];
     let point = this.cells[0]!;
-    const { distance } = this.search(this.cells, target, point);
+    if (!this.search(this.cells, target, point).reachable) return path;
+    let steps = this.distances[this.key(point)]! - 1;
     let heading = vectors[this.direction];
     // 等长路线间随机选择，偏好直行，避免每格都拐弯。
-    while (distance(point) > 1) {
-      const choices = directions.filter(
-        ({ x, y }) => distance({ x: point.x + x, y: point.y + y }) === distance(point) - 1,
-      );
+    while (steps > 0) {
+      const choices = directions.filter(({ x, y }) => {
+        const next = { x: point.x + x, y: point.y + y };
+        return this.inside(next) && this.distances[this.key(next)] === steps;
+      });
       if (!choices.includes(heading) || (choices.length > 1 && this.random() < 0.4))
         heading = choices[Math.floor(this.random() * choices.length)]!;
       point = { x: point.x + heading.x, y: point.y + heading.y };
       path.push(point);
+      steps--;
     }
     return path;
   }
@@ -218,7 +263,7 @@ export class SnakeEngine {
     // 中途投喂的新目标暂时不安全时，沿已验证的路线走一步，再尝试改道。
     if (this.plan.length) return this.plan.shift()!;
     if (this.isOrdered()) {
-      const index = this.indices.get(`${head.x},${head.y}`)!;
+      const index = this.indices[this.key(head)]!;
       return this.route[(index + 1) % this.route.length]!;
     }
     // 脱离回路后，随机挑选仍有退路的邻格，避免紧贴尾巴原地绕圈。
@@ -270,21 +315,28 @@ export class SnakeEngine {
   }
 
   private placeFood(opening = false) {
-    const occupied = new Set(this.cells.map((cell) => `${cell.x},${cell.y}`));
-    const free = this.route.filter((cell) => !occupied.has(`${cell.x},${cell.y}`));
-    // 窄屏把首颗食物放到右上角，给姓名和主按钮留出空间。
-    const [top, bottom] = this.columns < 32 ? [0.14, 0.26] : [0.25, 0.72];
-    const side = opening
-      ? free.filter(
-          ({ x, y }) =>
-            x > this.columns * 0.76 &&
-            x < this.columns - 1 &&
-            y > this.rows * top &&
-            y < this.rows * bottom,
-        )
-      : [];
-    const options = side.length ? side : free;
-    this.food = options.length ? { ...options[Math.floor(this.random() * options.length)]! } : null;
+    // 复用寻路缓冲区，按空格序号等概率选取，满盘时也无需反复试投。
+    const occupied = this.distances;
+    occupied.fill(0);
+    for (const cell of this.cells) occupied[this.key(cell)] = 1;
+    if (opening) {
+      const [top, bottom] = this.columns < 32 ? [0.14, 0.26] : [0.25, 0.72];
+      const side = this.route.filter(
+        (cell) =>
+          cell.x > this.columns * 0.76 &&
+          cell.x < this.columns - 1 &&
+          cell.y > this.rows * top &&
+          cell.y < this.rows * bottom &&
+          !occupied[this.key(cell)],
+      );
+      if (side.length) {
+        this.food = { ...side[Math.floor(this.random() * side.length)]! };
+        return;
+      }
+    }
+    let skip = Math.floor(this.random() * (this.route.length - this.cells.length));
+    const food = this.route.find((cell) => !occupied[this.key(cell)] && skip-- === 0);
+    this.food = food ? { ...food } : null;
   }
 
   tick() {
@@ -304,8 +356,8 @@ export class SnakeEngine {
       next = { x: head.x + vector.x, y: head.y + vector.y };
     }
     const eating = !!this.food && same(next, this.food);
-    const body = eating ? this.cells : this.cells.slice(0, -1);
-    if (!this.inside(next) || body.some((cell) => same(cell, next))) {
+    const solid = this.cells.length - (eating && !this.recycling ? 0 : 1);
+    if (!this.inside(next) || this.cells.some((cell, i) => i < solid && same(cell, next))) {
       if (this.mode === "auto") this.restartTicks = automaticRestartDelay;
       this.mode = "dead";
       return;
