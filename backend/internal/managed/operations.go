@@ -1,6 +1,7 @@
 package managed
 
 import (
+	"context"
 	"encoding/json"
 	"os"
 	"path/filepath"
@@ -32,37 +33,90 @@ func (s Service) Operations() ([]map[string]any, error) {
 	sort.Slice(files, func(i, j int) bool { return files[i].ModTime().After(files[j].ModTime()) })
 	result := []map[string]any{}
 	for _, file := range files[:min(200, len(files))] {
-		b, err := os.ReadFile(filepath.Join(dir, file.Name()))
+		item, err := readOperation(dir, file.Name())
 		if err != nil {
 			return nil, err
 		}
-		var record map[string]any
-		if json.Unmarshal(b, &record) != nil {
+		if item == nil {
 			continue
-		}
-		if record["state"] == "running" {
-			pid, _ := record["pid"].(float64)
-			boot, _ := record["boot_id"].(string)
-			if operationInterrupted(int(pid), boot) {
-				record["state"] = "error"
-				record["error"] = "部署进程已中断，请核对实际状态与备份"
-			}
-		}
-		item := map[string]any{"id": strings.TrimSuffix(file.Name(), ".json"), "app_id": record["id"], "created_at": record["at"]}
-		for _, key := range []string{"action", "state", "error", "actor", "changes", "completed", "components", "commit", "backup_receipt"} {
-			if value, ok := record[key]; ok {
-				item[key] = value
-			}
-		}
-		if item["app_id"] == nil {
-			item["app_id"] = "self"
-		}
-		if record["action"] == "update-self" {
-			item["app_id"] = "self"
 		}
 		result = append(result, item)
 	}
 	return result, nil
+}
+
+func readOperation(dir, name string) (map[string]any, error) {
+	b, err := os.ReadFile(filepath.Join(dir, name))
+	if err != nil {
+		return nil, err
+	}
+	var record map[string]any
+	if json.Unmarshal(b, &record) != nil {
+		return nil, nil
+	}
+	if record["state"] == "running" {
+		pid, _ := record["pid"].(float64)
+		boot, _ := record["boot_id"].(string)
+		if operationInterrupted(int(pid), boot) {
+			record["state"] = "error"
+			record["error"] = "部署进程已中断，请核对实际状态与备份"
+		}
+	}
+	item := map[string]any{"id": strings.TrimSuffix(name, ".json"), "app_id": record["id"], "created_at": record["at"]}
+	for _, key := range []string{"action", "state", "error", "actor", "changes", "completed", "components", "commit", "backup_receipt"} {
+		if value, ok := record[key]; ok {
+			item[key] = value
+		}
+	}
+	if item["app_id"] == nil {
+		item["app_id"] = "self"
+	}
+	if record["action"] == "update-self" {
+		item["app_id"] = "self"
+	}
+
+	return item, nil
+}
+
+// 游标仅用于比较目录项，从不作为文件名。每批保留充足的响应空间给 JSON 包装字段。
+func (s Service) OperationPage(ctx context.Context, after string) ([]map[string]any, string, error) {
+	dir := s.Legacy.Store.Path("state", "operations")
+	entries, err := os.ReadDir(dir)
+	if os.IsNotExist(err) {
+		return []map[string]any{}, "", nil
+	}
+	if err != nil {
+		return nil, "", err
+	}
+	items := []map[string]any{}
+	size := 0
+	for _, entry := range entries {
+		if err := ctx.Err(); err != nil {
+			return nil, "", err
+		}
+		name := entry.Name()
+		if name <= after || !entry.Type().IsRegular() || !strings.HasSuffix(name, ".json") {
+			continue
+		}
+		item, err := readOperation(dir, name)
+		if os.IsNotExist(err) || item == nil && err == nil {
+			continue
+		}
+		if err != nil {
+			return nil, "", err
+		}
+		b, err := json.Marshal(item)
+		if err != nil {
+			return nil, "", err
+		}
+		if len(items) > 0 && (len(items) >= 256 || size+len(b) > 900<<10) {
+			return items, after, nil
+		}
+		items = append(items, item)
+		size += len(b) + 1
+		after = name
+	}
+	return items, "", nil
 }
 
 func operationInterrupted(pid int, bootID string) bool {

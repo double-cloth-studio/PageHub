@@ -58,6 +58,7 @@ const content = ref<HTMLElement>();
 const editor = ref<InstanceType<typeof ProjectManager>>();
 const visitedEditor = ref(false);
 const auditFailed = ref(false);
+const auditPartial = ref(false);
 const audit = ref<Job[]>([]);
 const auditTotal = ref(0);
 const auditQuery = ref("page=1&limit=" + pageSize);
@@ -266,10 +267,11 @@ async function refreshAudit() {
   auditLoading.value = true;
   auditFailed.value = false;
   try {
-    const result = await request<{ jobs: Job[]; total: number }>(
+    const result = await request<{ jobs: Job[]; total: number; partial: boolean }>(
       "/admin/api/audit?" + auditQuery.value, props.token, "GET", auditSignal,
     );
     if (!auditSignal.aborted) {
+      auditPartial.value = result.partial;
       audit.value = result.jobs;
       auditTotal.value = result.total;
     }
@@ -399,7 +401,7 @@ onBeforeUnmount(() => {
             "
           />
           <AuditList v-if="showAudit" :jobs="audit" :total="auditTotal" :loading="auditLoading"
-            :failed="auditFailed" @filter="filterAudit" />
+            :failed="auditFailed" :partial="auditPartial" @filter="filterAudit" />
           <DanmakuPanel
             v-if="section === '弹幕管理'"
             open

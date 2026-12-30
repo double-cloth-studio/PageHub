@@ -3,6 +3,7 @@ package control
 import (
 	"context"
 	"net/http"
+	"net/url"
 	"path/filepath"
 	"sort"
 	"strings"
@@ -41,7 +42,7 @@ func (m *Manager) audit(w http.ResponseWriter, r *http.Request) {
 		if (p.Days > 0 && job.CreatedAt.Before(since)) || (state != "" && job.State != state) || (action != "" && job.Action != action) {
 			return
 		}
-		if query != "" && !strings.Contains(strings.ToLower(strings.Join([]string{job.ID, job.AppID, job.Action, job.Actor, job.Error, job.Commit, job.Result["request_id"], job.Result["commit"]}, " ")), query) {
+		if query != "" && !strings.Contains(strings.ToLower(strings.Join([]string{job.ID, job.AppID, job.Action, job.Actor, job.Error, job.Commit, job.Result["request_id"], job.Result["commit"], job.Result["backup"], job.Result["plan_sha256"]}, " ")), query) {
 			return
 		}
 		total++
@@ -51,6 +52,8 @@ func (m *Manager) audit(w http.ResponseWriter, r *http.Request) {
 			jobs = jobs[:keep]
 		}
 	}
+	ctx, cancel := context.WithTimeout(r.Context(), 18*time.Second)
+	defer cancel()
 	for _, dir := range []string{"jobs", "audit"} {
 		files, _ := filepath.Glob(m.Store.Path("state", "manager", dir, "*.json"))
 		for _, file := range files {
@@ -58,25 +61,37 @@ func (m *Manager) audit(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 			if job, err := m.readJob(file); err == nil {
+				m.refreshPlatformJob(ctx, &job)
 				add(job)
 			}
 		}
 	}
-	ctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
-	defer cancel()
-	var operations []Job
-	if m.Runner.Call(ctx, "GET", "/managed/operations", nil, &operations) == nil {
-		for _, op := range operations {
+	partial := false
+	for after := ""; ; {
+		var result struct {
+			Jobs []Job  `json:"jobs"`
+			Next string `json:"next"`
+		}
+		if m.Runner.Call(ctx, "GET", "/managed/operations?after="+url.QueryEscape(after), nil, &result) != nil || result.Jobs == nil {
+			partial = true
+			break
+		}
+		for _, op := range result.Jobs {
 			add(op)
 		}
+		if result.Next == "" {
+			break
+		}
+		if result.Next <= after {
+			partial = true
+			break
+		}
+		after = result.Next
 	}
 	sort.Slice(jobs, newestFirst)
 	jobs = jobs[min(len(jobs), p.Offset):min(len(jobs), keep)]
-	for i := range jobs {
-		m.refreshPlatformJob(ctx, &jobs[i])
-	}
 	if paged {
-		httpapi.JSON(w, 200, map[string]any{"jobs": jobs, "total": total})
+		httpapi.JSON(w, 200, map[string]any{"jobs": jobs, "total": total, "partial": partial})
 		return
 	}
 	httpapi.JSON(w, 200, jobs)

@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/double-cloth-studio/PageHub/backend/internal/lifecycle"
 	"github.com/double-cloth-studio/PageHub/backend/internal/manifests"
 	"github.com/double-cloth-studio/PageHub/backend/internal/presentation"
 	"github.com/double-cloth-studio/PageHub/backend/internal/registry"
@@ -266,4 +267,43 @@ func TestAuditPages(t *testing.T) {
 		t.Fatal("筛选分页不正确", result)
 	}
 	call("?limit=101", 400)
+}
+
+func TestAuditRunnerHistory(t *testing.T) {
+	store := registry.Store{Root: t.TempDir()}
+	token := store.Path("token")
+	if err := os.WriteFile(token, []byte("test-only-token"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	for i := range 301 {
+		name := time.Unix(int64(i), 0).UTC().Format("150405")
+		item := map[string]any{"id": "demo", "at": time.Unix(int64(i), 0), "state": "succeeded", "action": "apply"}
+		if err := registry.WriteJSON(store.Path("state", "operations", name+".json"), item, 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	socket := store.Path("runner.sock")
+	listener, err := net.Listen("unix", socket)
+	if err != nil {
+		t.Fatal(err)
+	}
+	server := &http.Server{Handler: RunnerHandler(lifecycle.Service{Store: store})}
+	go server.Serve(listener)
+	defer server.Close()
+	m := Manager{Store: store, TokenFile: token, Runner: RunnerClient{Socket: socket}}
+	handler := m.Admin()
+	for _, query := range []string{"?limit=20&page=16", "?q=000000"} {
+		req := httptest.NewRequest("GET", "http://localhost/admin/api/audit"+query, nil)
+		req.Header.Set("Authorization", "Bearer test-only-token")
+		w := httptest.NewRecorder()
+		handler.ServeHTTP(w, req)
+		var page struct {
+			Jobs    []Job
+			Total   int
+			Partial bool
+		}
+		if err := json.Unmarshal(w.Body.Bytes(), &page); err != nil || page.Partial || len(page.Jobs) != 1 || page.Jobs[0].ID != "000000" || query[1] == 'l' && page.Total != 301 {
+			t.Fatalf("%s: %s", query, w.Body)
+		}
+	}
 }

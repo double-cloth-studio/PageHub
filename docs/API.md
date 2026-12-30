@@ -33,7 +33,7 @@
 | `POST /admin/api/registrations/preview` | 接收 `{change}`，预检变更，返回目标、版本、路由、权限、警告、来源摘要与计划摘要 `sha256` |
 | `POST /admin/api/registrations/apply` | 提交同一 `change` 并提供 `confirm_id`、`password`、`approved_plan_sha256`。返回 202，任务分别记作 `register`、`replace`、`remove` |
 | `GET /admin/api/jobs/{jobId}` | 查询 32 位十六进制 ID 对应的任务 |
-| `GET /admin/api/audit` | 合并任务、门户审计与可用的 Runner 运维记录。无参数时保留最近 200 条数组。带分页参数返回 `{jobs,total}`，支持 `q` 匹配应用、操作、任务、操作人、错误、提交和收据，`action`、`state` 精确匹配 |
+| `GET /admin/api/audit` | 合并任务、门户审计与可用的 Runner 运维记录。无参数时保留最近 200 条数组。带分页参数返回 `{jobs,total,partial}`，按游标分批合并全部可用运维记录。`partial=true` 表示部分运维记录暂不可用。支持 `q` 匹配应用、操作、任务、操作人、错误、提交和收据，`action`、`state` 精确匹配 |
 | `GET /admin/api/portal` | 完整展示配置 |
 | `POST /admin/api/portal/images` | 上传头像或项目图标，JSON 最大 2 MiB。成功返回 201 和 `{"path":"/_pagehub/api/portal/images/…png"}`，保留当前修订号 |
 | `GET /admin/api/portal/images/{name}` | 已保存配置中包含的图片，含隐藏项目。返回 `{"png":"…"}`，内容为 Base64 |

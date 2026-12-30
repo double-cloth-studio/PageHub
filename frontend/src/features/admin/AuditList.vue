@@ -6,10 +6,11 @@ import SearchField from "../../ui/SearchField.vue";
 import { pageSize, timeOptions, auditStates as states } from "./record-filters";
 import { actionLabels, type Job } from "../../models/app";
 import Icon from "../../ui/Icon.vue";
-defineProps<{ jobs: Job[]; total: number; loading: boolean; failed: boolean }>();
+defineProps<{ jobs: Job[]; total: number; loading: boolean; failed: boolean; partial: boolean }>();
 const emit = defineEmits<{ filter: [query: string] }>();
 const labels: Record<string, string> = {
   ...actionLabels,
+  apply: "应用托管计划",
   "portal.update": "保存展示配置",
   "portal.image": "上传展示图片",
   "social.manage": "管理弹幕",
@@ -56,6 +57,9 @@ function formatTime(value?: string) {
       <SelectMenu v-model="action" label="任务操作" :options="actions" />
       <SelectMenu v-model="days" label="任务时间" :options="timeOptions" />
     </div>
+    <p v-if="partial && !failed" class="message" role="status">
+      <Icon name="alert" :size="17" />部分运维记录暂不可用，请稍后刷新。
+    </p>
     <div class="collection-tools">
       <button v-if="query || state || action || days !== '0'" class="text-button muted" @click="clear">
         <Icon name="close" :size="15" />清空筛选
@@ -122,6 +126,9 @@ function formatTime(value?: string) {
             <code>{{ job.result.backup }}</code>
           </dd></template
         >
+        <template v-if="job.result?.plan_sha256">
+          <dt>计划摘要</dt><dd><code>{{ job.result.plan_sha256 }}</code></dd>
+        </template>
         <template v-if="job.result?.request_id"
           ><dt>更新收据</dt>
           <dd>

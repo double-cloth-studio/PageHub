@@ -503,9 +503,9 @@ export function createDemoApi({
       const rows = Array.from(jobs.values()).reverse().filter((job) =>
         recent(job.created_at) && (!params.get("state") || job.state === params.get("state")) &&
         (!params.get("action") || job.action === params.get("action")) &&
-        [job.id, job.action, job.app_id, job.actor, job.error, job.commit, job.result?.request_id, job.result?.commit]
+        [job.id, job.action, job.app_id, job.actor, job.error, job.commit, job.result?.request_id, job.result?.commit, job.result?.backup, job.result?.plan_sha256]
           .join(" ").toLowerCase().includes(q));
-      return Response.json({ jobs: rows.slice(start, start + limit), total: rows.length });
+      return Response.json({ jobs: rows.slice(start, start + limit), total: rows.length, partial: false });
     }
     if (get && url === "/admin/api/audit")
       return Response.json(Array.from(jobs.values()).reverse().slice(0, 200));
