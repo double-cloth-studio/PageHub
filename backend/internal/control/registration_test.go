@@ -4,6 +4,8 @@ import (
 	"archive/zip"
 	"bytes"
 	"encoding/json"
+	"net"
+	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
@@ -11,7 +13,9 @@ import (
 	"runtime"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/double-cloth-studio/PageHub/backend/internal/auth"
 	"github.com/double-cloth-studio/PageHub/backend/internal/gateway"
 	"github.com/double-cloth-studio/PageHub/backend/internal/lifecycle"
 	"github.com/double-cloth-studio/PageHub/backend/internal/manifests"
@@ -51,23 +55,11 @@ func TestRegistrationAccess(t *testing.T) {
 	}
 }
 
-func TestRegistrationLifecycle(t *testing.T) {
-	root := t.TempDir()
-	store := registry.Store{Root: root}
-	service := lifecycle.Service{Store: store, Gateway: gateway.Gateway{Store: store}}
-	if runtime.GOOS == "linux" {
-		// 只有隔离的模拟网关，测试不能调用宿主机 Docker。
-		if err := os.WriteFile(filepath.Join(root, "docker"), []byte("#!/bin/sh\nexit 0\n"), 0700); err != nil {
-			t.Fatal(err)
-		}
-		t.Setenv("PATH", root)
-	}
-	archives := archiveStore{slots: make(chan struct{}, 1)}
-	stage := func(name string) string {
-		t.Helper()
-		var data bytes.Buffer
-		zw := zip.NewWriter(&data)
-		for path, body := range map[string]string{"dist/index.html": "hello", "app.yaml": `schema_version: 1
+func staticRegistrationArchive(t *testing.T, name string) bytes.Buffer {
+	t.Helper()
+	var data bytes.Buffer
+	zw := zip.NewWriter(&data)
+	for path, body := range map[string]string{"dist/index.html": "hello", "app.yaml": `schema_version: 1
 id: demo
 name: ` + name + `
 version: 1.0.0
@@ -83,17 +75,36 @@ lifecycle:
 backup:
   mode: none
 `} {
-			w, err := zw.Create(path)
-			if err != nil {
-				t.Fatal(err)
-			}
-			if _, err = w.Write([]byte(body)); err != nil {
-				t.Fatal(err)
-			}
-		}
-		if err := zw.Close(); err != nil {
+		w, err := zw.Create(path)
+		if err != nil {
 			t.Fatal(err)
 		}
+		if _, err = w.Write([]byte(body)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := zw.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	return data
+}
+
+func TestRegistrationLifecycle(t *testing.T) {
+	root := t.TempDir()
+	store := registry.Store{Root: root}
+	service := lifecycle.Service{Store: store, Gateway: gateway.Gateway{Store: store}}
+	if runtime.GOOS == "linux" {
+		// 只有隔离的模拟网关，测试不能调用宿主机 Docker。
+		if err := os.WriteFile(filepath.Join(root, "docker"), []byte("#!/bin/sh\nexit 0\n"), 0700); err != nil {
+			t.Fatal(err)
+		}
+		t.Setenv("PATH", root)
+	}
+	archives := archiveStore{slots: make(chan struct{}, 1)}
+	stage := func(name string) string {
+		t.Helper()
+		data := staticRegistrationArchive(t, name)
 		req := httptest.NewRequest("POST", "/archives/zip", &data)
 		req.SetPathValue("format", "zip")
 		resp := httptest.NewRecorder()
@@ -202,5 +213,88 @@ func TestInlineEditPreservesSettings(t *testing.T) {
 	m.Name = edit.Name
 	if !reflect.DeepEqual(m, changed) {
 		t.Fatalf("编辑名称改变了原配置 %v", changed)
+	}
+}
+
+func TestManagerRegistrationJob(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("在 Linux 使用隔离的网关和文件锁")
+	}
+	root := t.TempDir()
+	store := registry.Store{Root: root}
+	if err := os.WriteFile(store.Path("docker"), []byte("#!/bin/sh\nexit 0\n"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", root)
+	const password = "temporary-test-password"
+	if err := auth.SetPassword(store.Path("secrets", "admin-password.json"), password); err != nil {
+		t.Fatal(err)
+	}
+	token := store.Path("token")
+	if err := os.WriteFile(token, []byte("test-only-token"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	socket := store.Path("runner.sock")
+	listener, err := net.Listen("unix", socket)
+	if err != nil {
+		t.Fatal(err)
+	}
+	service := lifecycle.Service{Store: store, Gateway: gateway.Gateway{Store: store}}
+	server := &http.Server{Handler: RunnerHandler(service)}
+	go server.Serve(listener)
+	defer server.Close()
+	m := Manager{Store: store, TokenFile: token, Runner: RunnerClient{Socket: socket}}
+	handler := m.Admin()
+	request := func(path string, payload any, status int, dst any) {
+		t.Helper()
+		method, media := "POST", "application/json"
+		data, ok := payload.([]byte)
+		if payload == nil {
+			method = "GET"
+		} else if ok {
+			media = "application/octet-stream"
+		} else {
+			data, err = json.Marshal(payload)
+			if err != nil {
+				t.Fatal(err)
+			}
+		}
+		r := httptest.NewRequest(method, "http://localhost/admin/api/"+path, bytes.NewReader(data))
+		r.Header.Set("Authorization", "Bearer test-only-token")
+		r.Header.Set("Content-Type", media)
+		w := httptest.NewRecorder()
+		handler.ServeHTTP(w, r)
+		if w.Code != status || json.Unmarshal(w.Body.Bytes(), dst) != nil {
+			t.Fatalf("%s %d %s", path, w.Code, w.Body)
+		}
+	}
+	data := staticRegistrationArchive(t, "门户测试")
+	var upload uploadReceipt
+	request("archives/zip", data.Bytes(), 200, &upload)
+	c := registration{Mode: "create", Type: "static", ID: "demo", Archive: upload.Token}
+	var plan registrationPreview
+	request("registrations/preview", registrationRequest{Change: c}, 200, &plan)
+	if plan.Source != upload.SHA256 || plan.Name != "门户测试" {
+		t.Fatal("预检摘要或名称不一致")
+	}
+	var job Job
+	request("registrations/apply", map[string]any{"change": c, "password": password, "confirm_id": c.ID, "approved_plan_sha256": plan.SHA256}, 202, &job)
+	if job.State != "queued" || job.Action != "register" {
+		t.Fatal(job)
+	}
+	deadline := time.Now().Add(5 * time.Second)
+	for job.State != "succeeded" {
+		if job.State == "error" || time.Now().After(deadline) {
+			t.Fatal(job)
+		}
+		time.Sleep(10 * time.Millisecond)
+		request("jobs/"+job.ID, nil, 200, &job)
+	}
+	saved, err := os.ReadFile(store.Path("state", "manager", "jobs", job.ID+".json"))
+	if err != nil || bytes.Contains(saved, []byte(password)) || bytes.Contains(saved, []byte(upload.Token)) {
+		t.Fatal("任务快照未正确隔离凭据")
+	}
+	if _, err = store.Get("demo"); err != nil {
+		t.Fatal(err)
 	}
 }
