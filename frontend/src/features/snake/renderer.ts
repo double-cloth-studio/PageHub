@@ -365,12 +365,12 @@ export function createSnakeRenderer(
       if (dead && index === 0) ctx.fillStyle = color("error");
       if (dead && index > 0) {
         // 冲击过后逐节暗下，保留行进路线并突出撞击位置。
-        const { progress, strength } = crashWave(age, index);
+        const { progress, strength, red } = crashWave(age, index);
         const scale = 1 - 0.3 * strength;
         ctx.globalAlpha *= 1 - 0.45 * progress;
         fillTile(ctx, rect, scale);
-        if (strength > 0) {
-          ctx.globalAlpha = opacity(point) * strength;
+        if (red > 0) {
+          ctx.globalAlpha = opacity(point) * red;
           ctx.fillStyle = color("error");
           fillTile(ctx, rect, scale);
         }

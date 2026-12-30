@@ -331,16 +331,27 @@ test("撞击红光逐节减弱，比进食波纹多传播八格，长蛇尾部�
     assert.equal(peak.progress, 0.5);
     assert.ok(peak.strength < previous);
     if (i < 40) assert.ok(peak.strength > wave(120 + 30 * i, i));
-    assert.deepEqual(crashWave(start, i), { progress: 0, strength: 0 });
-    assert.deepEqual(crashWave(start + 200, i), { progress: 1, strength: 0 });
+    assert.deepEqual(crashWave(start, i), { progress: 0, strength: 0, red: 0 });
+    assert.equal(crashWave(start + 200, i).strength, 0);
     previous = peak.strength;
   }
   for (const i of [40, 41, 319]) {
     for (let age = 0; age < crashDuration; age += 10)
       assert.equal(crashWave(age, i).strength, 0);
-    assert.deepEqual(crashWave(crashDuration, i), { progress: 1, strength: 0 });
-    assert.deepEqual(crashWave(Infinity, i), { progress: 1, strength: 0 });
+    assert.deepEqual(crashWave(crashDuration, i), { progress: 1, strength: 0, red: 0 });
+    assert.deepEqual(crashWave(Infinity, i), { progress: 1, strength: 0, red: 0 });
   }
+});
+test("死亡后蛇头紧邻的四节保留逐渐变淡的红色，跳过动画时颜色一致", () => {
+  let previous = 0.5;
+  for (let i = 1; i <= 4; i++) {
+    const settled = crashWave(crashDuration, i);
+    assert.ok(settled.red > 0 && settled.red < previous);
+    assert.equal(settled.strength, 0);
+    assert.deepEqual(crashWave(Infinity, i), settled);
+    previous = settled.red;
+  }
+  assert.equal(crashWave(crashDuration, 5).red, 0);
 });
 test("四个方向的撞击先贴边压缩再后退，蛇头与碎片在自动重开前复原", () => {
   const tile = { x: 80, y: 80, width: 20, height: 20 };

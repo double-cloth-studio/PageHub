@@ -34,7 +34,10 @@ export function crashWave(age: number, index: number) {
   // 波纹耗尽后，剩余蛇身只淡入结算底色，不再闪红或收缩。
   const start = Math.min(index, crashRange) * crashStep;
   const progress = Math.max(0, Math.min(1, (age - start) / shockTime));
-  return { progress, strength: waveStrength(progress, index, crashRange) };
+  const strength = waveStrength(progress, index, crashRange);
+  // 波纹退去时，蛇头后的四节保留渐淡的红色，收缩仍随波纹完全消失。
+  const tint = 0.09 * Math.max(0, 5 - index) * progress;
+  return { progress, strength, red: strength + (1 - strength) * tint };
 }
 
 export function fillTile(ctx: CanvasRenderingContext2D, tile: Tile, scale: number) {
