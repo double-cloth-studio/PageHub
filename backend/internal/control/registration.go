@@ -55,6 +55,7 @@ type registrationRequest struct {
 	Change        registration `json:"change"`
 	Reviewed      []string     `json:"reviewed,omitempty"`
 	DiaryPassword string       `json:"diaryPassword,omitempty"`
+	InitialInput  []string     `json:"initialInput,omitempty"`
 	Approved      string       `json:"approved_plan_sha256,omitempty"`
 }
 
@@ -62,7 +63,20 @@ var diaryDigits = regexp.MustCompile(`^[0-9]{6}$`)
 
 func (r registrationRequest) validApproval() bool {
 	if r.Approved == "" {
-		return r.DiaryPassword == "" && len(r.Reviewed) == 0
+		return r.DiaryPassword == "" && len(r.Reviewed) == 0 && r.InitialInput == nil
+	}
+	if r.InitialInput != nil {
+		if r.Change.Mode != "create" || !slices.Contains([]string{"node", "image", "compose"}, r.Change.Type) ||
+			len(r.InitialInput) == 0 || len(r.InitialInput) > 16 {
+			return false
+		}
+		size := 0
+		for _, line := range r.InitialInput {
+			size += len(line) + 1
+			if size > 4096 || strings.ContainsAny(line, "\r\n\x00") {
+				return false
+			}
+		}
 	}
 	if len(r.Reviewed) > 0 && (r.Change.Type != "external-compose" || r.Change.Mode == "remove") {
 		return false
@@ -323,6 +337,12 @@ func (s *archiveStore) run(ctx context.Context, service lifecycle.Service, req r
 				plan.Warnings = append(plan.Warnings, check.Name)
 			}
 		}
+		if len(req.InitialInput) > 0 {
+			if !preview.Manifest.OwnsContainers() || preview.Manifest.Startup != "always" {
+				return plan, errors.New("只有首次部署的常驻容器支持启动输入")
+			}
+			opts.InitialInput = req.InitialInput
+		}
 		opts.DryRun, opts.ApprovedSHA256 = false, preview.SHA256
 		apply = func() error { _, e := imp.Import(ctx, path, opts); return e }
 	}
@@ -347,7 +367,13 @@ func (s *archiveStore) run(ctx context.Context, service lifecycle.Service, req r
 		}
 		defer unlock()
 	}
-	if apply() != nil {
+	if err := apply(); err != nil {
+		if errors.Is(err, managed.ErrDiaryUninitialized) {
+			return plan, managed.ErrDiaryUninitialized
+		}
+		if errors.Is(err, importer.ErrInitialInput) {
+			return plan, importer.ErrInitialInput
+		}
 		return plan, errors.New("执行变更失败，请检查当前登记、维护收据与服务器运维记录")
 	}
 	return plan, nil

@@ -124,6 +124,17 @@ test("静态示例在标签页内完成管理、展示和弹幕操作，刷新�
     assert.ok(!(await loadCatalog(auth, signal)).entries.some((a) => a.id === id));
   }
 
+  const service = { id: "new-service", mode: "create", type: "image", path: "/new-service/", name: "应用" };
+  const input = ["test-user", "test-only-pass", ""];
+  await assert.rejects(request("/admin/api/registrations/preview", auth, "POST", signal, {
+    change: service, initialInput: input,
+  }), { status: 400 });
+  const firstStart = { change: service, confirm_id: service.id, password: "demo", approved_plan_sha256: (await preview(service)).sha256 };
+  await assert.rejects(runAction(service.id, "register", auth, { ...firstStart, initialInput: ["abc\n"] }), { status: 400 });
+  await runAction(service.id, "register", auth, { ...firstStart, initialInput: input });
+  assert.ok(!JSON.stringify(await request("/admin/api/audit", auth)).includes("test-only-pass"));
+  assert.ok(!JSON.stringify(await loadCatalog(auth, signal)).includes("test-only-pass"));
+
   const existing = { id: "old-app", mode: "create", type: "external-compose", name: "旧工程", path: "/old-app/",
     project: "previous", directory: "/srv/previous", actions: ["start"] };
   const review = await preview(existing);

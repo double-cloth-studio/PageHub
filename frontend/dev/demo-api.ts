@@ -319,6 +319,12 @@ export function createDemoApi({
       const sha256 = Array.from(digest, (n) => n.toString(16).padStart(2, "0")).join("");
       const reviewFields = c.type === "external-compose" && (c.project || c.actions) && !remove ? ["web.ports", "web.volumes"] : [];
       if (reviewFields.length) actions.splice(0, actions.length, ...(c.actions || []));
+      const answers = payload.initialInput;
+      if (answers !== undefined && (url.endsWith("/preview") || c.mode !== "create" || startup !== "always" ||
+          !["image", "compose", "node"].includes(c.type) || !Array.isArray(answers) || !answers.length || answers.length > 16 ||
+          answers.some(row => typeof row !== "string" || /[\r\n\x00]/.test(row)) ||
+          new TextEncoder().encode(answers.join("\n")).length >= 4096))
+        return failure(400, "请检查首次启动输入");
       if (payload.diaryPassword !== undefined && (url.endsWith("/preview") || c.mode !== "create" ||
           c.type !== "managed-compose" || !/^[0-9]{6}$/.test(String(payload.diaryPassword))))
         return failure(400, "日记初始化口令无效");

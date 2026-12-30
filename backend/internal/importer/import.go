@@ -16,6 +16,15 @@ import (
 	"github.com/double-cloth-studio/PageHub/backend/internal/registry"
 )
 
+var ErrInitialInput = errors.New("无法向新建 Web 容器发送输入，请确认启动方式、服务和标准输入支持")
+
+func webService(a registry.Record) string {
+	if a.Manifest.Kind == "image" {
+		return "web"
+	}
+	return a.Manifest.Source.WebService
+}
+
 type Importer struct {
 	Store   registry.Store
 	Adapter adapters.Builtin
@@ -30,6 +39,7 @@ type Options struct {
 	ExpectedID          string
 	ExpectedKind        string
 	ExpectedFingerprint string
+	InitialInput        []string `json:"-"`
 }
 type Plan struct {
 	Preflight []adapters.PreflightCheck `json:"preflight,omitempty"`
@@ -151,6 +161,9 @@ func (i Importer) Import(ctx context.Context, archive string, opts Options) (pla
 		plan.Preflight = i.Adapter.PreflightExternal(ctx, a)
 	}
 	a.Adopted = opts.AdoptProject != "" || (old != nil && old.Adopted)
+	if len(opts.InitialInput) > 0 && (old != nil || opts.Update || opts.DryRun || a.Adopted || !m.OwnsContainers() || m.Startup != "always") {
+		return plan, ErrInitialInput
+	}
 	if opts.DryRun {
 		// 仅在系统临时目录生成解析产物，正式目录、容器、路由均不变。
 		err = i.Adapter.Validate(ctx, a)
@@ -228,7 +241,7 @@ func (i Importer) Import(ctx context.Context, archive string, opts Options) (pla
 				return plan, err
 			}
 		}
-		if err = i.PinImages(ctx, a); err != nil {
+		if err = i.pinImages(ctx, a, len(opts.InitialInput) > 0); err != nil {
 			return plan, err
 		}
 	}
@@ -305,6 +318,11 @@ func (i Importer) Import(ctx context.Context, archive string, opts Options) (pla
 		started = true
 		if err = i.Adapter.Start(ctx, a); err != nil {
 			return plan, err
+		}
+	}
+	if len(opts.InitialInput) > 0 {
+		if err = i.Adapter.Docker.SendInput(ctx, a, webService(a), opts.InitialInput); err != nil {
+			return plan, ErrInitialInput
 		}
 	}
 	stage = "STARTED"

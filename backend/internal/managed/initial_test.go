@@ -1,11 +1,13 @@
 package managed
 
 import (
-	"github.com/double-cloth-studio/PageHub/backend/internal/registry"
+	"errors"
 	"os"
 	"path/filepath"
 	"runtime"
 	"testing"
+
+	"github.com/double-cloth-studio/PageHub/backend/internal/registry"
 )
 
 func TestInitializeDiaryFromManager(t *testing.T) {
@@ -29,15 +31,21 @@ esac
 	if err := os.WriteFile(filepath.Join(dir, "docker"), []byte(stub), 0700); err != nil {
 		t.Fatal(err)
 	}
-	s := Service{initialPassword: "019625"}
+	pin := ""
+	s := Service{initialPassword: &pin}
 	a := registry.Record{Directory: dir, Project: "demo"}
 	marker := filepath.Join(dir, "marker")
+	if err := s.initialize(t.Context(), a); !errors.Is(err, ErrDiaryUninitialized) {
+		t.Fatal("网页未提供口令时不能回退到终端", err)
+	}
+	pin = "019625"
 	if err := s.initialize(t.Context(), a); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.Remove(marker); err != nil {
 		t.Fatal(err)
 	}
+	pin = ""
 	if err := os.WriteFile(filepath.Join(dir, "existing"), nil, 0600); err != nil {
 		t.Fatal(err)
 	}

@@ -38,6 +38,8 @@ func TestRegistrationAccess(t *testing.T) {
 	}{
 		{"archives/zip", "", false, 401},
 		{"archives/exe", "", true, 400},
+		{"archives/discard", "{}", false, 401},
+		{"archives/discard", "{}", true, 400},
 		{"registrations/preview", "{}", false, 401},
 		{"registrations/preview", `{"change":{"id":"self","mode":"create","type":"static"}}`, true, 400},
 		{"registrations/apply", `{"change":{"id":"demo","mode":"replace","type":"image"},"confirm_id":"wrong"}`, true, 400},
@@ -268,9 +270,29 @@ func TestManagerRegistrationJob(t *testing.T) {
 			t.Fatalf("%s %d %s", path, w.Code, w.Body)
 		}
 	}
+	var staged uploadReceipt
+	request("archives/html", []byte("<h1>你好</h1>"), 200, &staged)
+	raw := registration{Mode: "create", Type: "static", ID: "single", Name: "单页", Archive: staged.Token, Files: true, Path: "/single/", Visibility: "private", Startup: "always", RouteMode: "strip_prefix"}
+	var single registrationPreview
+	request("registrations/preview", registrationRequest{Change: raw}, 200, &single)
+	if single.Name != raw.Name || single.Path != raw.Path {
+		t.Fatal("生成的单文件计划不匹配")
+	}
+	var discarded map[string]bool
+	for range 2 {
+		request("archives/discard", archiveCancellation{Token: staged.Token}, 200, &discarded)
+		if !discarded["ok"] {
+			t.Fatal("移除暂存失败")
+		}
+	}
+	var gone map[string]string
+	request("registrations/preview", registrationRequest{Change: raw}, 409, &gone)
 	data := staticRegistrationArchive(t, "门户测试")
 	var upload uploadReceipt
-	request("archives/zip", data.Bytes(), 200, &upload)
+	request("archives/zip?manifest=1", data.Bytes(), 200, &upload)
+	if upload.ID != "demo" || upload.Kind != "static" {
+		t.Fatal("未读取安装包的应用 ID 和类型")
+	}
 	c := registration{Mode: "create", Type: "static", ID: "demo", Archive: upload.Token}
 	var plan registrationPreview
 	request("registrations/preview", registrationRequest{Change: c}, 200, &plan)

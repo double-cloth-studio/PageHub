@@ -17,6 +17,8 @@
 
 新增托管日记时，只有最终提交接受独立的日记访问口令。Manager 重新校验管理密码后，仅将日记初始化口令通过 Runner Socket 传给受审容器的标准输入，使用日记原生排他创建接口。口令不写入部署配置、任务快照、命令参数或审计。已有数据卷的口令不会被替换。
 
+首次部署常驻容器时，可在确认页填写按顺序发送给程序的标准输入。回答仅在最终审批后经受限 Socket 交给 Runner，不写入任务、运行配置或审计。运行配置仅启用目标服务的 `stdin_open`。Runner 按工程和服务定位唯一容器，使用 [Docker attach](https://docs.docker.com/reference/cli/docker/container/attach/) 的标准输入，禁用信号转发并丢弃回显。回答会进入目标程序，必须确认程序不会记录敏感输入。需要 TTY、动态问答或构建阶段交互的程序应先适配非交互式初始化。
+
 应用包导入时核对来源、完整归档 SHA-256、Dockerfile 和挂载权限。计划摘要只授权已核对的目标版本。对会覆盖数据的操作先做[备份](BACKUP_AND_RECOVERY.md)及[恢复演练](RESTORE.md)。生产环境保持 `PAGEHUB_DEV_IMAGES=false`。`state/offline` 由 root 管理，目录组继承使 Manager 可读取 CLI 写入的审核记录。`state/social` 只供 Social 用户和授权的本机管理员访问。
 
 通过 `pagehub export` 生成的[迁移包](BACKUP_AND_RECOVERY.md#整机迁移包)同时含明文秘密、应用代码及 root 可执行程序。只通过受保护的通道传输，独立核对源机输出的摘要并限制归档访问。恢复后保管好源机或撤销其访问权限，避免两台主机使用同一套凭据同时提供写入。

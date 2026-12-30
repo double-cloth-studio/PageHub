@@ -16,7 +16,7 @@ import (
 
 type Client struct{}
 
-func (Client) Run(ctx context.Context, dir string, args ...string) ([]byte, error) {
+func command(ctx context.Context, dir string, args ...string) *exec.Cmd {
 	cmd := exec.CommandContext(ctx, "docker", args...)
 	configureProcess(cmd)
 	cmd.Dir = dir
@@ -26,6 +26,11 @@ func (Client) Run(ctx context.Context, dir string, args ...string) ([]byte, erro
 			cmd.Env = append(cmd.Env, key+"="+value)
 		}
 	}
+	return cmd
+}
+
+func (Client) Run(ctx context.Context, dir string, args ...string) ([]byte, error) {
+	cmd := command(ctx, dir, args...)
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
 	out, err := cmd.Output()

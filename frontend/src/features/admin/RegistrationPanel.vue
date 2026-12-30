@@ -9,6 +9,7 @@ import ToastStack from "../../ui/ToastStack.vue";
 import { applicationTypes, appType, icons, typeOptions, type ApplicationType } from "./applications";
 import { checkLabels, registrationAction, typeGroups, type Approval, type Preview, type Registration, type RegistrationMode } from "./registration";
 import { initialForm, registrationData, route, uploadKind, validateForm, type Form, type InputMode, type Problem, type Upload } from "./registration-form";
+import InitialInput from "./InitialInput.vue";
 import RegistrationFields from "./RegistrationFields.vue";
 import "./registration.css";
 
@@ -27,13 +28,15 @@ const controller = new AbortController();
 const { signal } = controller;
 const pending = ref("");
 const problem = ref<Problem>();
+const initial = ref<InstanceType<typeof InitialInput>>();
+const answers = ref<string[]>([]);
 const approval = reactive({ id: "", password: "", diary: "", repeat: "", existing: false, fields: [] as string[] });
 const plan = ref<Preview>();
 const change = ref<Registration>();
 const review = computed(() => !!plan.value || remove);
 const diary = computed(() => create && type.value === "managed-compose");
 const pinRequired = computed(() => diary.value && !approval.existing);
-const disabled = computed(() => !!pending.value || (!!plan.value && (
+const disabled = computed(() => !!pending.value || !!initial.value?.problem || (!!plan.value && (
   approval.id !== plan.value.id || (!isExample && !approval.password) ||
   (pinRequired.value && (!/^[0-9]{6}$/.test(approval.diary) || approval.repeat !== approval.diary)) ||
   plan.value.reviewFields?.some(field => !approval.fields.includes(field)))));
@@ -64,6 +67,7 @@ function close() {
 }
 function resetSecrets() {
   approval.password = approval.diary = approval.repeat = "";
+  answers.value = [];
 }
 function back() {
   if (!plan.value || remove) return close();
@@ -213,6 +217,7 @@ async function submit() {
         password: isExample ? "example" : approval.password,
         reviewed: plan.value.reviewFields?.filter(field => approval.fields.includes(field)),
         diaryPassword: pinRequired.value ? approval.diary : undefined,
+        initialInput: answers.value.length ? [...answers.value] : undefined,
       };
       const job = await runAction(plan.value.id, registrationAction[props.mode], props.token, payload, signal);
       submitted = true;
@@ -306,6 +311,8 @@ onBeforeUnmount(() => {
               <span v-else-if="demo">仅使用演示数据，刷新后还原。请勿输入真实密码。</span>
               <span v-else>请核实来源。公开应用与门户共享站点权限。{{ !create ? "切换版本可能短暂中断服务。" : "展示前仍需满足准入要求。" }}</span>
             </p>
+            <InitialInput v-if="create && plan.startup === 'always' && ['node','image','compose'].includes(type)"
+              ref="initial" v-model="answers" :pending="!!pending" />
             <template v-if="diary">
               <label class="confirm-line"><input type="checkbox" class="select-row" v-model="approval.existing" :disabled="!!pending" />
                 数据卷已有访问口令，沿用原口令</label>

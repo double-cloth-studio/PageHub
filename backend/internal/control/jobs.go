@@ -122,6 +122,7 @@ func (m *Manager) queueJob(w http.ResponseWriter, id, action, endpoint string, p
 
 func (m *Manager) executeJob(job Job, file, endpoint string, payload []byte) {
 	defer m.release(job.AppID)
+	defer clear(payload)
 	job.State = "running"
 	job.UpdatedAt = time.Now().UTC()
 	if err := m.writeJob(file, job); err != nil {

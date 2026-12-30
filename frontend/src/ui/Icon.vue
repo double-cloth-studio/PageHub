@@ -1,6 +1,7 @@
 <script setup lang="ts">
 defineProps<{ name: string; size?: number }>();
 const paths: Record<string, string> = {
+  terminal: "M2 4h20v16H2zM6 9l3 3-3 3m6 0h5",
   site: "M3 4h18v16H3zM3 9h18M6 6.5h.1M9 6.5h.1M7 13h5M7 16h10",
   npm: "m12 2 9 5v10l-9 5-9-5V7zM8.5 15V9h7v6M12 9v6",
   network: "M9 3h6v6H9zM3 15h6v6H3zM15 15h6v6h-6zM12 9v3m-6 3v-3h12v3",

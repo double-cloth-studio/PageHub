@@ -87,4 +87,5 @@ Runner 只在受限 Unix Socket 上提供 `GET /status/{id}`、`GET /managed/pla
 - `external` 和 `image` 还可直接提供 `name`、`description`、`path`、`health`、`startup`、`visibility`、`routeMode`，分别填写 `upstream` 或固定摘要的 `image` 和 `port`。编辑表单中省略上游、镜像、端口、健康路径和转发方式将保留原设置。需要自定义生命周期、备份等清单字段时请使用完整应用包。
 - `external-compose` 可直接提供主机上的 `directory`、`composeFile`、`project` 和 `upstream`。可选 `actions` 指定允许的启停操作，默认不授予。编辑沿用原有工程身份。Runner 按既有白名单提取须审批的准确值，预览仅返回字段名 `reviewFields` 和完整配置摘要 `configSha256`。逐项核对后将相同顺序的字段名放入提交顶层 `reviewed`。配置改变需重新审批。
 - `managed-static` 和 `managed-compose` 使用已审核的 Git 预设，填写 `name`、`description`、`path`、`startup` 和可选 `branch`。平台须已初始化。首次创建日记时在 apply 顶层传入六位数字 `diaryPassword`，仅通过受限 Socket 和容器标准输入交给日记原生初始化接口。已有口令卷可省略，原口令不会被覆盖。预览拒收口令，任务不记录该字段。已有工程的接管仍需由 CLI 审核。托管移除走原有的 uninstall 确认流程。
+- 首次新增常驻的单镜像、Compose 或 Node.js 时，最终 apply 可在顶层提供 `initialInput` 字符串数组。每项为一行，空字符串表示回车。仅支持 1 至 16 行，含每行末尾的换行共计不超过 4096 个 UTF-8 字节。拒绝行内回车、换行和 NUL。预览、更新、外部工程或手动启动不接受该输入。Runner 仅对本次新建的单个 Web 容器发送，既有日记口令使用单独的初始化接口。
 - 非托管 remove 只需三个必填字段。移除应用路由和登记，保留数据卷和外部部署。门户展示仍须通过准入审核。

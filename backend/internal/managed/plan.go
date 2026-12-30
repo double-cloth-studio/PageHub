@@ -17,7 +17,7 @@ type Service struct {
 	Legacy              lifecycle.Service
 	ExpectedFingerprint string
 	ConfigPath          string
-	initialPassword     string
+	initialPassword     *string
 }
 
 func (s Service) checkRecord(a registry.Record) error {

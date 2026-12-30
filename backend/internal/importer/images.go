@@ -13,7 +13,7 @@ import (
 	"github.com/double-cloth-studio/PageHub/backend/internal/registry"
 )
 
-func (i Importer) PinImages(ctx context.Context, a registry.Record) error {
+func (i Importer) pinImages(ctx context.Context, a registry.Record, initialInput bool) error {
 	file := filepath.Join(a.Directory, "pagehub.runtime.json")
 	data, err := os.ReadFile(file)
 	if err != nil {
@@ -58,6 +58,9 @@ func (i Importer) PinImages(ctx context.Context, a registry.Record) error {
 		id := strings.TrimSpace(string(out))
 		if !strings.HasPrefix(id, "sha256:") || len(id) != 71 {
 			return errors.New("镜像 ID 无效")
+		}
+		if initialInput && name == webService(a) {
+			service["stdin_open"] = true
 		}
 		service["image"] = id
 		metadata, err := i.Adapter.Docker.Run(ctx, "", "image", "inspect", id, "--format", "{{json .Config.Volumes}}")
