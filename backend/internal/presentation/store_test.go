@@ -108,3 +108,41 @@ func TestDisplayAndCatalogStayConsistent(t *testing.T) {
 		t.Fatal("未拒绝编码路径越界")
 	}
 }
+
+func TestPublicConfiguredFiltersCurrentRegistration(t *testing.T) {
+	store := registry.Store{Root: t.TempDir()}
+	r := registry.Registry{SchemaVersion: 1}
+	settings := Settings{SchemaVersion: 1}
+	for _, id := range []string{"second", "hidden", "private", "disabled", "unapproved", "missing", "first"} {
+		settings.Projects = append(settings.Projects, Project{AppID: id, DisplayEnabled: id != "hidden"})
+		if id == "missing" {
+			continue
+		}
+		app := registry.Record{Manifest: manifests.Manifest{ID: id, Visibility: "public"}, Managed: &registry.Managed{}}
+		switch id {
+		case "private":
+			app.Manifest.Visibility = "private"
+		case "disabled":
+			app.Disabled = true
+		case "unapproved":
+			app.Managed = nil
+		}
+		r.Apps = append(r.Apps, app)
+	}
+	if err := store.Save(r); err != nil {
+		t.Fatal(err)
+	}
+	if err := registry.WriteJSON(store.Path("state", "portal", "ui-settings.json"), settings, 0600); err != nil {
+		t.Fatal(err)
+	}
+	public, err := Public(store)
+	if err != nil || len(public.Projects) != 2 || public.Projects[0].AppID != "second" || public.Projects[1].AppID != "first" {
+		t.Fatalf("公开项目准入或顺序错误 %v %v", public.Projects, err)
+	}
+	if err := store.Save(registry.Registry{SchemaVersion: 1}); err != nil {
+		t.Fatal(err)
+	}
+	if empty, err := Public(store); err != nil || empty.Projects == nil || len(empty.Projects) != 0 {
+		t.Fatalf("移除登记后应返回空数组 %v %v", empty.Projects, err)
+	}
+}

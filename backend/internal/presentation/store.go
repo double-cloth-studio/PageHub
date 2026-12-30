@@ -120,19 +120,26 @@ func Public(store registry.Store) (Settings, error) {
 	if err != nil {
 		return settings, err
 	}
-	allowed := map[string]bool{}
-	for _, app := range apps.Apps {
-		allowed[app.Manifest.ID] = DisplayReady(store, app)
+	// 只对准备展示的项目读取审核文件，仍按当前登记逐项核对指纹。
+	byID := indexApps(apps)
+	settings.Projects = slices.DeleteFunc(settings.Projects, func(project Project) bool {
+		app := byID[project.AppID]
+		return !project.DisplayEnabled || app == nil || !DisplayReady(store, *app)
+	})
+	if settings.Projects == nil {
+		settings.Projects = []Project{}
 	}
-	visible := []Project{}
-	for _, project := range settings.Projects {
-		if project.DisplayEnabled && allowed[project.AppID] {
-			visible = append(visible, project)
-		}
-	}
-	settings.Projects = visible
 	return settings, nil
 }
+
+func indexApps(r registry.Registry) map[string]*registry.Record {
+	byID := make(map[string]*registry.Record, len(r.Apps))
+	for i := range r.Apps {
+		byID[r.Apps[i].Manifest.ID] = &r.Apps[i]
+	}
+	return byID
+}
+
 func Save(store registry.Store, next Settings) (Settings, error) {
 	unlock, err := registry.Lock(store.Path("state", "portal", "settings.lock"))
 	if err != nil {
@@ -209,10 +216,7 @@ func validate(store registry.Store, settings Settings) error {
 	if err != nil {
 		return errors.New("读取应用登记失败")
 	}
-	byID := make(map[string]*registry.Record, len(r.Apps))
-	for i := range r.Apps {
-		byID[r.Apps[i].Manifest.ID] = &r.Apps[i]
-	}
+	byID := indexApps(r)
 	ids, appIDs, orders := map[string]bool{}, map[string]bool{}, map[int]bool{}
 	for _, project := range settings.Projects {
 		if (project.SourceType != "" && project.SourceType != "app") || utf8.RuneCountInString(project.DescriptionOverride) > 200 {
