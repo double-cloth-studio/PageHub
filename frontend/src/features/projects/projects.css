@@ -271,6 +271,7 @@
   max-height: calc(100% - 32px);
   margin: 16px auto;
   overflow-y: auto;
+  scrollbar-gutter: stable;
   overscroll-behavior: contain;
   background: var(--surface);
   border: 1px solid var(--line);

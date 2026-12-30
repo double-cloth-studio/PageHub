@@ -200,6 +200,7 @@ textarea::placeholder {
 }
 textarea {
   resize: vertical;
+  scrollbar-gutter: stable;
 }
 .mono,
 time,

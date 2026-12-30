@@ -45,6 +45,7 @@ dialog.registration {
 .type-rail {
   flex: 0 0 228px;
   overflow-y: auto;
+  scrollbar-gutter: stable;
   border-right: 1px solid var(--line);
   background: var(--sheet);
   padding: 24px 12px;
@@ -70,6 +71,7 @@ dialog.registration {
   min-width: 0;
   flex: 1;
   overflow: auto;
+  scrollbar-gutter: stable;
   overscroll-behavior: contain;
   outline: 0;
   scroll-padding-block: 16px;

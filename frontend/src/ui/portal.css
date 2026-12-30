@@ -68,6 +68,9 @@
     padding-inline: 12px;
   }
 }
+.home-stage, .login-stage {
+  scrollbar-gutter: stable both-edges;
+}
 .home-stage {
   position: absolute;
   inset: var(--header) 0 var(--foot);
@@ -228,6 +231,7 @@
   color: var(--muted);
 }
 .side-panel {
+  scrollbar-gutter: stable;
   --icon-size: 28px;
   width: min(420px, 100% - 32px);
   margin: auto auto var(--foot);

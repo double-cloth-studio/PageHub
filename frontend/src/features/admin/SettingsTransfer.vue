@@ -353,6 +353,7 @@ aside .primary { margin-top: 18px; width: 100%; }
 .summary li { padding: 7px 0; }
 .replace, .diff, p { margin-top: 14px; font-size: 13px; line-height: 1.7; overflow-wrap: anywhere; }
 .diff { max-height: 32dvh; overflow: auto; padding: 0; }
+.diff, .clipped { scrollbar-gutter: stable; }
 .diff li { padding: 7px 0; border-block: 1px solid var(--line); }
 .diff li + li { border-top: none; }
 .warning { color: var(--warning); }
