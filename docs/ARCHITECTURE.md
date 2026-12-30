@@ -2,7 +2,7 @@
 
 服务器的 Caddy HTTPS 入口和 WSL 2 的 SakuraFrp 进程都只转发到公开回环网关。安装及切换在宿主机上执行，模式文件独立于应用声明，先验证候选进程再停止原入口。管理端始终使用另一回环端口。见[部署方式](DEPLOYMENT.md)。
 
-三个 Go 进程分别由 [Manager](../backend/cmd/manager)、[Runner](../backend/cmd/runner) 和 [Social](../backend/cmd/social) 组装。部署环境还包括两个 Caddy 容器和一个按需执行的平台更新服务。
+三个 Go 进程分别由 [Manager](../backend/cmd/manager)、[Runner](../backend/cmd/runner) 和 [Social](../backend/cmd/social) 组装。共享网关和静态门户各使用一个 Caddy 容器。服务器模式额外启动固定镜像的 HTTPS 代理，WSL 模式通过独立的 frpc 进程提供公网入口。平台更新服务只在收到请求时运行。
 
 ## 进程与模块
 
