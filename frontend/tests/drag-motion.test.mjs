@@ -156,6 +156,70 @@ test("高速急停时前后两张卡片受撞压缩再回弹，低速拖动保�
   }
 });
 
+test("沿直线持续推动一排卡片，稳定接触后不再逐帧反复弹开", () => {
+  const points = Array.from({ length: 6 }, (_, i) => ({ x: 270 * i, y: 0 }));
+  for (const hz of [60, 120]) {
+    for (const speed of [540, 1440, 2600, 4000]) {
+      const motion = createDragMotion(points, 250, 0, 0);
+      motion.grab(points[0], straight);
+      let deviation = 0, last = 0;
+      for (let i = 1; i <= hz; i++) {
+        // 模拟浏览器时间戳取整，连续两帧的时长可能相差 0.1ms。
+        const time = Math.round(10000 * i / hz) / 10000;
+        const dt = time - last;
+        last = time;
+        const before = motion.cards.map((card) => card.x);
+        motion.step(dt, speed * time, 0);
+        if (i <= hz / 2) continue;
+        motion.cards.forEach((card, j) => {
+          deviation = Math.max(deviation, Math.abs(card.x - before[j] - speed * dt));
+        });
+      }
+      assert.ok(deviation < 0.5, `${speed}px/s、${hz}Hz 时单帧偏差 ${deviation}px`);
+    }
+  }
+});
+
+test("沿对角线撞到相邻圆角时，冲量和压缩沿撞击方向传递", () => {
+  for (const sign of [-1, 1]) {
+    const points = [{ x: 0, y: 0 }, { x: 270, y: sign * 270 }];
+    const motion = createDragMotion(points, 250, 0, 0);
+    motion.grab(points[0], straight);
+    const [a, b] = motion.cards;
+    let compressed = false;
+    for (let i = 1; i <= 85; i++) {
+      const x = Math.min(i, 18) * 14;
+      motion.step(1 / 60, x, sign * x);
+      assert.ok(bounds(b, 250).left > bounds(a, 250).right);
+      for (const card of motion.cards) {
+        assert.ok(Math.abs(card.x - sign * card.y) < 0.01);
+        assert.ok(Math.abs(card.stretch) < 0.0001);
+      }
+      if (sign * a.shear < -0.01 && sign * b.shear < -0.01) compressed = true;
+    }
+    assert.ok(compressed);
+    assert.equal(motion.step(1 / 60, 252, sign * 252), false);
+  }
+});
+
+test("狭长画布上多排卡片连续挤压仍有间隔，停稳后没有残余形变", () => {
+  const { points, size } = projectLayout(36, 550, 1800, { top: 0, bottom: 0 });
+  const motion = createDragMotion(points, size, 0, 0);
+  motion.grab(points[0], () => 0.25);
+  const intervals = [1 / 60, 1 / 120, 0.095, 1 / 144, 1 / 60, 1 / 90, 1 / 30];
+  for (let i = 0; i < 60; i++) {
+    motion.step(intervals[i % intervals.length], 0, 1000 * Math.sin(i * 0.6));
+    const boxes = motion.cards.map((card) => bounds(card, size));
+    for (let j = 3; j < boxes.length; j++) assert.ok(boxes[j].top - boxes[j - 3].bottom >= 2);
+  }
+  for (let i = 0; i < 120; i++) {
+    if (!motion.step(1 / 60, 0, 0)) break;
+  }
+  assert.equal(motion.step(1 / 60, 0, 0), false);
+  for (const { x, y, vx, vy, stretch, shear } of motion.cards)
+    assert.deepEqual([x, y, vx, vy, stretch, shear], [0, 0, 0, 0, 0, 0]);
+});
+
 test("错列与外围卡片连续反向斜拖不重叠，掉帧后仍能停止", () => {
   for (const [count, width, height] of [[10, 390, 548], [10, 1460, 680], [48, 1280, 600]]) {
     const { points, size } = projectLayout(count, width, height, { top: 0, bottom: 0 });
