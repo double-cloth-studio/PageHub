@@ -15,6 +15,7 @@ import {
   reactionDuration,
   rippleDuration,
   rippleOpacity,
+  slideOrigin,
   wave,
 } from "./effects";
 
@@ -199,8 +200,8 @@ export function createSnakeRenderer(
     }
   }
 
-  // 仅过渡时保留旧棋盘的快照。进食从蛇头向外晕开，计时切换则沿斜线缓缓扫过。
-  function nextSlide(bite?: Cell) {
+  // 仅过渡时保留旧棋盘的快照，扩散原点固定在被吃掉的食物或画面中心。
+  function nextSlide(bite: Cell | null) {
     transition?.kill();
     const old = !reducedMotion.matches && levels && document.createElement("canvas").getContext("2d");
     if (old) {
@@ -210,11 +211,8 @@ export function createSnakeRenderer(
       old.fillRect(0, 0, old.canvas.width, old.canvas.height);
       old.drawImage(background.canvas, 0, 0);
       context.canvas.before(old.canvas);
-      const x = bite ? (bite.x + 0.5) * 100 / engine.columns : 0;
-      const y = bite ? (bite.y + 0.5) * 100 / engine.rows : 0;
-      const gradient = bite
-        ? `radial-gradient(circle farthest-corner at ${x}% ${y}%`
-        : "linear-gradient(110deg";
+      const origin = slideOrigin(bite && box(bite.x, bite.y));
+      const gradient = `radial-gradient(circle farthest-corner at ${origin}`;
       const fade = { edge: -65 };
       const remove = () => {
         old.canvas.remove();
@@ -441,16 +439,15 @@ export function createSnakeRenderer(
     if (!reducedMotion.matches) crashStart = now;
     draw(now);
   }
-  function step(now: number, ate: boolean) {
+  function step(now: number, bite: Cell | null) {
     if (engine.mode === "won") clearEffects();
-    else if (ate && !reducedMotion.matches) {
-      reactions.push({ type: "bite", point: engine.cells[0]!, index: 0, start: now });
+    else if (bite && !reducedMotion.matches) {
+      reactions.push({ type: "bite", point: bite, index: 0, start: now });
       foodStart = now;
       placed = false;
     }
 
-    const trigger = pictures.length > 1 && clock.tick(now, ate);
-    if (trigger) nextSlide(trigger === "bite" ? engine.cells[0] : undefined);
+    if (pictures.length > 1 && clock.tick(now, !!bite)) nextSlide(bite);
     if (engine.colorPhase !== colorPhase) {
       transition?.kill();
       colorPhase = engine.colorPhase;

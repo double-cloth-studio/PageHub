@@ -11,6 +11,11 @@ export const crashDuration = crashRange * crashStep + shockTime;
 export const placementDuration = 420;
 export const rippleDuration = 340;
 
+// 与食物绘制共用扣除格缝、对齐设备像素后的边界。
+export function slideOrigin(food: Tile | null) {
+  return food ? `${food.x + food.width / 2}px ${food.y + food.height / 2}px` : "50% 50%";
+}
+
 // 鼠标经过的格子先亮，周围格子延迟亮起并保持较低的亮度。
 export function rippleOpacity(age: number, direct: boolean) {
   if (age <= 0 || age >= rippleDuration) return 0;

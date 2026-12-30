@@ -82,8 +82,9 @@ function step() {
   if (due <= now) due = now + interval;
   const previousMode = engine.mode;
   const previousScore = engine.score;
+  const previousFood = engine.food;
   engine.tick();
-  if (engine.mode !== "dead") renderer?.step(now, engine.score > previousScore);
+  if (engine.mode !== "dead") renderer?.step(now, engine.score > previousScore ? previousFood : null);
   if (engine.mode !== previousMode || engine.score !== previousScore) report();
   if (!engine.isAutomatic && engine.mode !== "manual") syncClock();
   else schedule();

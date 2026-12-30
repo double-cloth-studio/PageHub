@@ -5,7 +5,7 @@ import { loadModule } from "./load-module.mjs";
 const { SnakeEngine, hamiltonian, automaticSpeed } = await loadModule(
   "../src/features/snake/engine.ts",
 );
-const { crashDuration, crashWave, drawCrash, impactHead, rippleDuration, rippleOpacity, wave } =
+const { crashDuration, crashWave, drawCrash, impactHead, rippleDuration, rippleOpacity, slideOrigin, wave } =
   await loadModule("../src/features/snake/effects.ts");
 const { createSlideClock, grayLevel, tileShade } = await loadModule("../src/features/snake/background.ts");
 const { limitProjectPan, projectLayout } = await loadModule(
@@ -51,6 +51,11 @@ test("与超时同一步进食时优先计入进食，不额外切图", () => {
   assert.equal(clock.tick(120_000, true), undefined);
   assert.equal(clock.tick(180_000, true), "bite");
   assert.equal(clock.tick(180_125, true), undefined);
+});
+
+test("切图波纹从被吃掉的食物中心扩散，未进食时从画面中心扩散", () => {
+  assert.equal(slideOrigin({ x: 0, y: 42.5, width: 21, height: 20 }), "10.5px 52.5px");
+  assert.equal(slideOrigin(null), "50% 50%");
 });
 
 test("背景按亮度换算，透明区域保留原色，资料区和反色时收窄色差", () => {
