@@ -45,6 +45,8 @@ export interface AppEntry {
   displayReady?: boolean;
   keywords?: string[];
   iconPath?: string;
+  visibility?: "public" | "private";
+  npmScript?: string;
   managed?: boolean;
   commit?: string;
   image?: string;

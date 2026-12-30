@@ -22,7 +22,7 @@ test("静态示例在标签页内完成管理、展示和弹幕操作，刷新�
   for (const app of apps) {
     assert.equal(app.publicUrl, "?project=" + app.id);
     assert.ok(!app.iconPath, app.id + " 应使用统一的像素图标");
-    for (const key of ["managed", "commit", "driver", "image"]) assert.ok(!(key in app));
+    for (const key of ["managed", "commit", "driver", "image", "npmScript", "visibility"]) assert.ok(!(key in app));
   }
   await assert.rejects(request("/admin/api/apps"), { status: 401 });
   const { csrf } = await request("/admin/api/session", "", "POST", signal, { password: "example" });
@@ -93,9 +93,14 @@ test("静态示例在标签页内完成管理、展示和弹幕操作，刷新�
     const id = "demo-" + type;
     const change = { id, mode: "create", type, name: "测试应用", path: "/" + id + "/" };
     const submit = (op, digest) => runAction(id, op, auth, { change, password: "demo", confirm_id: id, approved_plan_sha256: digest });
+    if (type === "node") change.script = "start:prod";
     const plan = await preview(change);
     await assert.rejects(submit("register", "wrong"), { status: 409 });
     await submit("register", plan.sha256);
+    if (type === "node") {
+      assert.equal((await loadCatalog(auth, signal)).entries.find((a) => a.id === id).npmScript, "start:prod");
+      assert.ok(!("npmScript" in (await loadCatalog("", signal)).entries.find((a) => a.id === id)));
+    }
     await assert.rejects(preview(change), { status: 409 });
     change.mode = "replace";
     change.name = "编辑应用";

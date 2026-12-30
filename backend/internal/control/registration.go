@@ -224,7 +224,7 @@ func (s *archiveStore) run(ctx context.Context, service lifecycle.Service, req r
 			return plan, errors.New("无法准备暂存目录")
 		}
 		defer os.RemoveAll(dir)
-		path, e := s.prepare(ctx, c, dir)
+		path, e := s.prepare(ctx, c, dir, old.Manifest)
 		if e != nil {
 			return plan, e
 		}

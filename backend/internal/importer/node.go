@@ -292,19 +292,37 @@ CMD %s
 }
 
 // 只用作管理目录的来源提示，运行权限仍完全由 Compose 清单决定。
-func nodePackage(dir string, m manifests.Manifest) bool {
+func nodeScript(dir string, m manifests.Manifest) string {
 	if m.Kind != "compose" || m.Source.ComposeFile != "compose.yaml" || m.Source.WebService != "web" {
-		return false
+		return ""
 	}
 	st, err := os.Stat(filepath.Join(dir, "source", "package.json"))
 	if err != nil || !st.Mode().IsRegular() {
-		return false
+		return ""
 	}
 	f, err := os.Open(filepath.Join(dir, "Dockerfile"))
 	if err != nil {
-		return false
+		return ""
 	}
 	defer f.Close()
 	b, err := io.ReadAll(io.LimitReader(f, 4096))
-	return err == nil && (strings.Contains(string(b), `CMD ["npm", "start"]`) || strings.Contains(string(b), `CMD ["npm","run",`))
+	if err == nil {
+		for _, line := range strings.Split(string(b), "\n") {
+			raw, ok := strings.CutPrefix(line, "CMD ")
+			if !ok {
+				continue
+			}
+			var args []string
+			if json.Unmarshal([]byte(raw), &args) != nil || len(args) < 2 || args[0] != "npm" {
+				continue
+			}
+			if len(args) == 2 && args[1] == "start" {
+				return "start"
+			}
+			if len(args) == 3 && args[1] == "run" {
+				return args[2]
+			}
+		}
+	}
+	return ""
 }

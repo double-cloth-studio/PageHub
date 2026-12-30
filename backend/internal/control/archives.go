@@ -113,7 +113,15 @@ func (m *Manager) uploadArchive(w http.ResponseWriter, r *http.Request) {
 	httpapi.JSON(w, 200, receipt)
 }
 
-func (s *archiveStore) prepare(ctx context.Context, c registration, dir string) (string, error) {
+func (s *archiveStore) prepare(ctx context.Context, c registration, dir string, previous manifests.Manifest) (string, error) {
+	if c.Mode == "replace" {
+		if c.Port == 0 {
+			c.Port = previous.Source.ContainerPort
+		}
+		if c.Health == "" {
+			c.Health = previous.Health.Path
+		}
+	}
 	out := filepath.Join(dir, "app.zip")
 	if c.Archive != "" {
 		value, ok := s.files.Load(c.Archive)
@@ -136,6 +144,32 @@ func (s *archiveStore) prepare(ctx context.Context, c registration, dir string) 
 		}
 		return out, nil
 	}
+	if c.Mode == "replace" {
+		// 表单更新只覆盖明确修改的字段，原备份、健康策略、可见性和生命周期保持不变。
+		m := previous
+		m.Name, m.Description, m.Path, m.Startup = c.Name, c.Description, c.Path, c.Startup
+		m.Health.Path = c.Health
+		if c.Visibility != "" {
+			m.Visibility = c.Visibility
+		}
+		if c.RouteMode != "" {
+			m.RouteMode = c.RouteMode
+		}
+		switch c.Type {
+		case "image":
+			if c.Image != "" {
+				m.Source.Image = c.Image
+			}
+			m.Source.ContainerPort = c.Port
+		case "external":
+			if c.Upstream != "" {
+				m.Source.Upstream = c.Upstream
+			}
+		default:
+			return "", errors.New("请上传所选类型的应用包")
+		}
+		return inlinePackage(out, m)
+	}
 	m := manifests.Manifest{SchemaVersion: 1, ID: c.ID, Name: c.Name, Description: c.Description, Kind: c.Type, Version: "1.0.0", Path: c.Path, Startup: c.Startup, Visibility: c.Visibility, RouteMode: c.RouteMode, Health: manifests.Health{Path: c.Health, IntervalSeconds: 15, TimeoutSeconds: 5}}
 	switch c.Type {
 	case "external":
@@ -150,6 +184,10 @@ func (s *archiveStore) prepare(ctx context.Context, c registration, dir string) 
 	default:
 		return "", errors.New("请上传所选类型的应用包")
 	}
+	return inlinePackage(out, m)
+}
+
+func inlinePackage(out string, m manifests.Manifest) (string, error) {
 	if err := m.Validate(false); err != nil {
 		return "", err
 	}

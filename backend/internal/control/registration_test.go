@@ -7,12 +7,14 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"reflect"
 	"runtime"
 	"strings"
 	"testing"
 
 	"github.com/double-cloth-studio/PageHub/backend/internal/gateway"
 	"github.com/double-cloth-studio/PageHub/backend/internal/lifecycle"
+	"github.com/double-cloth-studio/PageHub/backend/internal/manifests"
 	"github.com/double-cloth-studio/PageHub/backend/internal/registry"
 )
 
@@ -162,7 +164,7 @@ func TestInlineRegistrationStable(t *testing.T) {
 	s := archiveStore{}
 	var first []byte
 	for range 2 {
-		file, err := s.prepare(t.Context(), req, t.TempDir())
+		file, err := s.prepare(t.Context(), req, t.TempDir(), manifests.Manifest{})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -171,5 +173,34 @@ func TestInlineRegistrationStable(t *testing.T) {
 			t.Fatal("手工登记的应用包应当可重现")
 		}
 		first = raw
+	}
+}
+
+func TestInlineEditPreservesSettings(t *testing.T) {
+	m := manifests.Manifest{SchemaVersion: 1, ID: "demo", Name: "测试", Kind: "image", Version: "1.2.3", Path: "/demo/", Startup: "manual", Visibility: "private", RouteMode: "preserve_prefix", Health: manifests.Health{Path: "/ready", IntervalSeconds: 60, TimeoutSeconds: 4}, Source: manifests.Source{Image: "example/app@sha256:" + strings.Repeat("a", 64), ContainerPort: 8088}}
+	m.Lifecycle.Allow = []string{"start"}
+	m.Backup.Mode = "volume"
+	edit := registration{ID: "demo", Type: "image", Mode: "replace", Name: "新名称", Path: m.Path, Startup: m.Startup}
+	out, err := (&archiveStore{}).prepare(t.Context(), edit, t.TempDir(), m)
+	if err != nil {
+		t.Fatal(err)
+	}
+	file, err := zip.OpenReader(out)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer file.Close()
+	data, err := file.Open("app.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer data.Close()
+	var changed manifests.Manifest
+	if err = json.NewDecoder(data).Decode(&changed); err != nil {
+		t.Fatal(err)
+	}
+	m.Name = edit.Name
+	if !reflect.DeepEqual(m, changed) {
+		t.Fatalf("编辑名称改变了原配置 %v", changed)
 	}
 }

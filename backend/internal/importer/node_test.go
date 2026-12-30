@@ -66,7 +66,7 @@ func TestNodePackage(t *testing.T) {
 			return data
 		}
 		m, err := manifests.Decode(get("app.yaml"), false)
-		if err != nil || !nodePackage(dest, m) || m.Kind != "compose" || m.Source.ContainerPort != 3201 || m.Health.Path != "/health" || m.Path != "/node/" {
+		if err != nil || nodeScript(dest, m) != "start" || m.Kind != "compose" || m.Source.ContainerPort != 3201 || m.Health.Path != "/health" || m.Path != "/node/" {
 			t.Fatal(m, err)
 		}
 		var raw map[string]any
@@ -142,7 +142,7 @@ func TestNodeScriptSelection(t *testing.T) {
 		t.Fatal(err)
 	}
 	manifest, err := manifests.Decode(m, false)
-	if err != nil || !nodePackage(dest, manifest) {
+	if err != nil || nodeScript(dest, manifest) != "start:prod" {
 		t.Fatal("未识别使用 npm run 的 Compose 包", err)
 	}
 	archive := filepath.Join(t.TempDir(), "src.zip")

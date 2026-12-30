@@ -22,7 +22,7 @@ const type = ref<ApplicationType>(props.app ? appType(props.app) : "static");
 const git = computed(() => type.value.startsWith("managed-"));
 const node = computed(() => type.value === "node");
 const inline = computed(() => ["external", "image"].includes(type.value));
-const usePackage = ref(!demo && !create && inline.value);
+const usePackage = ref(false);
 const needsFile = computed(() => !demo && !git.value && (!inline.value || usePackage.value));
 const manual = computed(() => !needsFile.value || node.value);
 const id = ref(props.app?.id ?? "");
@@ -30,14 +30,14 @@ const name = ref(props.app?.name ?? "");
 const description = ref(props.app?.description ?? "");
 const path = ref(props.app?.path ?? "");
 const branch = ref("");
-const port = ref(3000);
-const health = ref("/");
+const port = ref<number | "">(create ? 3000 : "");
+const health = ref(create ? "/" : "");
 const image = ref("");
 const upstream = ref("");
-const visibility = ref<"public" | "private">("public");
-const routeMode = ref<"strip_prefix" | "preserve_prefix">("strip_prefix");
+const visibility = ref<"public" | "private">(props.app?.visibility ?? "public");
+const routeMode = ref<"strip_prefix" | "preserve_prefix" | "">(create ? "strip_prefix" : "");
 const startup = ref<AppEntry["startup"]>(props.app?.startup ?? "always");
-const script = ref("start");
+const script = ref(props.app?.npmScript ?? "start");
 const command = computed(() => script.value === "start" ? "npm start" : "npm run " + script.value);
 const canSetStartup = computed(() => ["managed-compose", "image", "compose"].includes(type.value));
 const file = ref<File>();
@@ -109,7 +109,7 @@ async function upload(selected?: File) {
     );
     archive.value = receipt;
     if (node.value && receipt.scripts?.length)
-      script.value = receipt.scripts.includes("start") ? "start" : receipt.scripts[0]!;
+      script.value = receipt.scripts.includes(script.value) ? script.value : "";
   } catch (cause) {
     problem(cause);
   } finally {
@@ -127,11 +127,11 @@ function buildChange(): Registration {
     c.startup = type.value.startsWith("external") ? "manual" : canSetStartup.value ? startup.value : "always";
     if (git.value) c.branch = branch.value;
     if (node.value) c.script = script.value;
-    if (node.value || type.value === "image") c.port = port.value;
+    if ((node.value || type.value === "image") && port.value) c.port = port.value;
     if (node.value || inline.value) c.health = health.value;
     if (inline.value) {
       c.visibility = visibility.value;
-      c.routeMode = routeMode.value;
+      if (routeMode.value) c.routeMode = routeMode.value;
       if (type.value === "external") c.upstream = upstream.value;
       else c.image = image.value;
     }
@@ -236,25 +236,26 @@ onBeforeUnmount(() => controller.abort());
               <label v-if="node">npm 脚本
                 <input v-if="demo" v-model.trim="script" required list="npm-scripts" placeholder="serve" />
                 <select v-else v-model="script" required :disabled="!archive">
-                  <option v-if="!archive" value="start">请先上传源码</option>
+                  <option v-if="!archive" :value="script">请先上传源码</option>
+                  <option v-else value="" disabled>请选择启动脚本</option>
                   <option v-for="item in archive?.scripts" :key="item" :value="item">{{ item }}</option>
                 </select>
                 <datalist v-if="demo" id="npm-scripts"><option v-for="item in ['start','dev','serve','preview','start:prod']" :key="item">{{ item }}</option></datalist>
                 <small v-if="script && (demo || archive)">{{ command }}</small>
               </label>
               <label v-if="type === 'external'" class="full">上游地址
-                <input v-model.trim="upstream" type="url" required placeholder="http://service:8080" />
+                <input v-model.trim="upstream" type="url" :required="create" :placeholder="create ? 'http://service:8080' : '留空保留原上游'" />
               </label>
               <label v-if="type === 'image'" class="full">镜像与 SHA-256 摘要
-                <input v-model.trim="image" required :placeholder="demo ? '示例镜像名' : 'registry/project@sha256:…'" />
+                <input v-model.trim="image" :required="create" :placeholder="!create ? '留空保留原镜像' : demo ? '示例镜像名' : 'registry/project@sha256:…'" />
               </label>
-              <label v-if="node || type === 'image'">容器端口<input v-model.number="port" type="number" required min="1" max="65535" /></label>
+              <label v-if="node || type === 'image'">容器端口<input v-model.number="port" type="number" :required="create" min="1" max="65535" placeholder="留空保留原端口" /></label>
               <label v-if="node || inline" :class="{ full: type === 'external' }">健康检查路径
-                <input v-model.trim="health" required pattern="/.*" placeholder="/health" />
+                <input v-model.trim="health" :required="create" pattern="/.*" :placeholder="create ? '/health' : '留空保留原路径'" />
               </label>
               <template v-if="inline">
                 <label>访问权限<select v-model="visibility"><option value="public">公开访问</option><option value="private">私有 · 禁止公开访问</option></select></label>
-                <label>路径转发<select v-model="routeMode"><option value="strip_prefix">移除路径前缀</option><option value="preserve_prefix">保留路径前缀</option></select></label>
+                <label>路径转发<select v-model="routeMode"><option v-if="!create" value="">保留原设置</option><option value="strip_prefix">移除路径前缀</option><option value="preserve_prefix">保留路径前缀</option></select></label>
               </template>
               <label v-if="!node" class="full">应用简介
                 <input v-model.trim="description" maxlength="500" placeholder="选填，简要描述应用用途" />

@@ -141,7 +141,8 @@ func (i Importer) Import(ctx context.Context, archive string, opts Options) (pla
 		plan.Effects = append(plan.Effects, "显式接管现有 Compose 工程，保留真实镜像、环境变量和具名卷，将 Web 服务连接共享入口")
 	}
 	a := registry.Record{Manifest: m, Digest: digest, Directory: content, Project: plan.Project, UpdatedAt: time.Now().UTC()}
-	a.Node = nodePackage(content, m)
+	a.NpmScript = nodeScript(content, m)
+	a.Node = a.NpmScript != ""
 	if err = r.CheckRegistration(a, old); err != nil {
 		return plan, err
 	}

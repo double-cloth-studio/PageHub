@@ -64,7 +64,7 @@ func (s Service) apply(ctx context.Context, p Plan, approved, currentPlatform st
 	completed := []string{}
 	operationFile := s.Legacy.Store.Path("state", "operations", fmt.Sprintf("apply-%d.json", time.Now().UnixNano()))
 	actor := "root"
-	if s.ExpectedFingerprint != "" {
+	if s.ExpectedFingerprint != "" || candidate != nil {
 		actor = "admin"
 	}
 	boot, _ := os.ReadFile("/proc/sys/kernel/random/boot_id")
