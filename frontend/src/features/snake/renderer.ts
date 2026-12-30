@@ -4,7 +4,7 @@ import { createSlideClock, sampleBackground, tileShade } from "./background";
 import type { Cell, SnakeEngine } from "./engine";
 import {
   crashDuration,
-  crashProgress,
+  crashWave,
   drawBite,
   drawCrash,
   drawFood,
@@ -365,14 +365,14 @@ export function createSnakeRenderer(
       if (dead && index === 0) ctx.fillStyle = color("error");
       if (dead && index > 0) {
         // 冲击过后逐节暗下，保留行进路线并突出撞击位置。
-        const progress = crashProgress(age, index, engine.cells.length);
-        const shock = Math.sin(Math.PI * progress) ** 2;
+        const { progress, strength } = crashWave(age, index);
+        const scale = 1 - 0.3 * strength;
         ctx.globalAlpha *= 1 - 0.45 * progress;
-        fillTile(ctx, rect, 1 - 0.3 * shock);
-        if (progress > 0 && progress < 1) {
-          ctx.globalAlpha = opacity(point) * shock;
+        fillTile(ctx, rect, scale);
+        if (strength > 0) {
+          ctx.globalAlpha = opacity(point) * strength;
           ctx.fillStyle = color("error");
-          fillTile(ctx, rect, 1 - 0.3 * shock);
+          fillTile(ctx, rect, scale);
         }
       } else ctx.fillRect(rect.x, rect.y, rect.width, rect.height);
       for (const reaction of reactions) {

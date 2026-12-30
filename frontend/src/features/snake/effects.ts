@@ -1,10 +1,13 @@
 type Tile = { x: number; y: number; width: number; height: number };
 type Color = (name: string) => string;
 const stepTime = 30;
-const travelTime = 32 * stepTime;
+const reactionRange = 32;
 const highlightTime = 240;
-export const reactionDuration = travelTime + highlightTime;
-export const crashDuration = 600;
+export const reactionDuration = reactionRange * stepTime + highlightTime;
+const crashRange = 40;
+const crashStep = 10;
+const shockTime = 200;
+export const crashDuration = crashRange * crashStep + shockTime;
 export const placementDuration = 420;
 export const rippleDuration = 340;
 
@@ -15,26 +18,29 @@ export function rippleOpacity(age: number, direct: boolean) {
   return (direct ? 0.2 : 0.08) * Math.min(1, t * 11) * (1 - t) ** 2;
 }
 
-// 每节延迟固定，强度随传播距离衰减，长蛇也不会整条同时闪亮。
+// 进食、抚摸和撞击共用同一条衰减曲线，传播距离只由格数决定。
+function waveStrength(t: number, distance: number, range: number) {
+  if (t <= 0 || t >= 1 || distance >= range) return 0;
+  return (Math.sin(Math.PI * t) * (1 - distance / range)) ** 2;
+}
+
 export function wave(age: number, offset: number) {
   const distance = Math.abs(offset);
   const t = (age - distance * stepTime) / highlightTime;
-  if (t <= 0 || t >= 1 || distance * stepTime >= travelTime) return 0;
-  return (Math.sin(Math.PI * t) * (1 - (distance * stepTime) / travelTime)) ** 2;
+  return waveStrength(t, distance, reactionRange);
+}
+
+export function crashWave(age: number, index: number) {
+  // 波纹耗尽后，剩余蛇身只淡入结算底色，不再闪红或收缩。
+  const start = Math.min(index, crashRange) * crashStep;
+  const progress = Math.max(0, Math.min(1, (age - start) / shockTime));
+  return { progress, strength: waveStrength(progress, index, crashRange) };
 }
 
 export function fillTile(ctx: CanvasRenderingContext2D, tile: Tile, scale: number) {
   const dx = (tile.width * (scale - 1)) / 2;
   const dy = (tile.height * (scale - 1)) / 2;
   ctx.fillRect(tile.x - dx, tile.y - dy, tile.width + 2 * dx, tile.height + 2 * dy);
-}
-
-// 让长蛇也能在结算前传到尾部，短蛇则限制每节的等待时间。
-export function crashProgress(age: number, index: number, length: number) {
-  if (age >= crashDuration) return 1;
-  const duration = 200;
-  const start = Math.min(36 * index, (crashDuration - duration) * index / Math.max(1, length - 1));
-  return Math.max(0, Math.min(1, (age - start) / duration));
 }
 
 // 先贴着撞击面压扁，再沿来路弹回。两段在起止点减速，眼睛和蛇头共用变形后的矩形。

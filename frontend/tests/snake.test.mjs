@@ -5,7 +5,7 @@ import { loadModule } from "./load-module.mjs";
 const { SnakeEngine, hamiltonian, automaticSpeed } = await loadModule(
   "../src/features/snake/engine.ts",
 );
-const { crashDuration, crashProgress, drawCrash, impactHead, rippleDuration, rippleOpacity, wave } =
+const { crashDuration, crashWave, drawCrash, impactHead, rippleDuration, rippleOpacity, wave } =
   await loadModule("../src/features/snake/effects.ts");
 const { createSlideClock, grayLevel, tileShade } = await loadModule("../src/features/snake/background.ts");
 const { limitProjectPan, projectLayout } = await loadModule(
@@ -323,17 +323,23 @@ test("进食与摸蛇的反馈随距离衰减，长蛇尾端不再闪烁", () =>
   assert.equal(wave(1080, 32), 0);
   assert.equal(wave(840, 319), 0);
 });
-test("撞击波纹按蛇身长度依次传到尾部，停止绘制前完成衰减", () => {
-  for (const length of [2, 12, 36, 320]) {
-    const tail = length - 1;
-    for (let i = 1; i <= tail; i++) {
-      assert.equal(crashProgress(0, i, length), 0);
-      assert.equal(crashProgress(crashDuration, i, length), 1);
-    }
-    const peak = Math.min(36 * tail, 400) + 100;
-    assert.equal(crashProgress(peak, tail, length), 0.5);
-    assert.ok(crashProgress(peak, tail - 1, length) > 0.5);
-    assert.equal(crashProgress(Infinity, tail, length), 1);
+test("撞击红光逐节减弱，比进食波纹多传播八格，长蛇尾部只变暗", () => {
+  let previous = 1;
+  for (let i = 1; i <= 40; i++) {
+    const start = i * 10;
+    const peak = crashWave(start + 100, i);
+    assert.equal(peak.progress, 0.5);
+    assert.ok(peak.strength < previous);
+    if (i < 40) assert.ok(peak.strength > wave(120 + 30 * i, i));
+    assert.deepEqual(crashWave(start, i), { progress: 0, strength: 0 });
+    assert.deepEqual(crashWave(start + 200, i), { progress: 1, strength: 0 });
+    previous = peak.strength;
+  }
+  for (const i of [40, 41, 319]) {
+    for (let age = 0; age < crashDuration; age += 10)
+      assert.equal(crashWave(age, i).strength, 0);
+    assert.deepEqual(crashWave(crashDuration, i), { progress: 1, strength: 0 });
+    assert.deepEqual(crashWave(Infinity, i), { progress: 1, strength: 0 });
   }
 });
 test("四个方向的撞击先贴边压缩再后退，蛇头与碎片在自动重开前复原", () => {
