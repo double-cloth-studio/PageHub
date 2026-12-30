@@ -38,7 +38,13 @@ const width = ref(window.innerWidth);
 const height = ref(window.innerHeight);
 const matches = computed(() => searchProjects(props.apps, query.value));
 const layout = computed(() =>
-  projectLayout(matches.value.length, width.value, height.value, { top: 0, bottom: 0 }),
+  projectLayout(
+    matches.value.length,
+    width.value,
+    height.value,
+    { top: 0, bottom: 0 },
+    window.innerHeight,
+  ),
 );
 const camera = { x: 0, y: 0, k: 1 };
 let observer: ResizeObserver;
@@ -111,7 +117,7 @@ function move(x: number, y: number, k = camera.k) {
   });
 }
 function changeScale(delta: number) {
-  const next = delta ? Math.max(0.6, Math.min(2.2, camera.k + delta)) : 1;
+  const next = Math.max(0.6, Math.min(2.2, camera.k + delta));
   const centerX = width.value / 2;
   const centerY = layout.value.centerY;
   move(
@@ -120,8 +126,8 @@ function changeScale(delta: number) {
     next,
   );
 }
-function center() {
-  move((width.value / 2) * (1 - camera.k), layout.value.centerY * (1 - camera.k));
+function resetView() {
+  move(0, 0, 1);
 }
 function visit(event: MouseEvent) {
   if (opening || (event.detail && dragged)) event.preventDefault();
@@ -504,7 +510,7 @@ onBeforeUnmount(() => {
         >
           <Icon name="minus" :size="16" />
         </button>
-        <button class="mono" aria-label="重置缩放" title="重置缩放" @click="changeScale(0)">
+        <button class="mono" aria-label="重置缩放并居中" title="重置缩放并居中" @click="resetView">
           {{ Math.round(scale * 100) }}%
         </button>
         <button
@@ -515,7 +521,12 @@ onBeforeUnmount(() => {
         >
           <Icon name="plus" :size="16" />
         </button>
-        <button class="icon-button" aria-label="回到中心" title="回到中心" @click="center">
+        <button
+          class="icon-button"
+          aria-label="回到中心并恢复 100%"
+          title="回到中心并恢复 100%"
+          @click="resetView"
+        >
           <Icon name="center" :size="18" />
         </button>
       </div>

@@ -91,9 +91,6 @@
   border-radius: 18%;
   overflow: hidden;
 }
-.avatar-button:hover {
-  transform: translateY(-2px);
-}
 .avatar-button img {
   display: block;
   width: clamp(92px, 13dvh, 124px);
@@ -154,15 +151,8 @@
   font-weight: 400;
   letter-spacing: 0.02em;
 }
-.launch-button svg {
-  transition: transform var(--ease);
-}
 .launch-button:hover {
   background: var(--strong);
-  transform: translateY(-2px);
-}
-.launch-button:hover svg {
-  transform: translateX(4px);
 }
 .launch-button:active:not(:disabled) {
   transform: scale(0.98);
@@ -505,33 +495,6 @@
     display: none;
   }
 }
-@media (hover: hover) and (prefers-reduced-motion: no-preference) {
-  .brand svg path:last-of-type {
-    transition: transform 0.25s ease-out;
-  }
-  a:hover .brand svg path:last-of-type {
-    transform: translate(-2px, -2px);
-  }
-  .keyboard-hint:hover kbd {
-    animation: key-press 0.3s ease-out;
-  }
-  .keyboard-hint:hover kbd:nth-child(2) {
-    animation-delay: 0.06s;
-  }
-  .keyboard-hint:hover kbd:nth-child(3) {
-    animation-delay: 0.12s;
-  }
-  .keyboard-hint:hover kbd:nth-child(4) {
-    animation-delay: 0.18s;
-  }
-}
-@keyframes key-press {
-  50% {
-    transform: translateY(2px);
-    background: var(--pressed);
-  }
-}
-
 .site-header,
 .bottom-dock,
 .game-hud,
@@ -555,19 +518,15 @@
     0 0 0 1px #ffffff36,
     0 8px 32px #0005;
 }
-.avatar-button img {
-  transition: transform 300ms ease;
-}
-.avatar-button:hover img {
-  transform: scale(1.06);
+.avatar-button:hover {
+  box-shadow:
+    0 0 0 1px var(--muted),
+    0 8px 32px #0005;
 }
 .launch-button {
   box-shadow:
     0 4px 20px #0003,
     inset 0 -2px #0002;
-}
-.launch-button:hover {
-  box-shadow: 0 8px 28px #0005;
 }
 .bottom-dock,
 .game-hud,
@@ -576,18 +535,12 @@
   background: color-mix(in srgb, var(--surface) 96%, transparent);
   box-shadow: var(--shadow);
 }
-.bottom-dock > :hover > svg:first-child {
-  transform: translateY(-2px);
-}
 .bottom-dock [aria-expanded="true"] [data-icon="up"] {
   transform: rotate(180deg);
 }
 .service-list a {
   padding-inline: 8px;
   border-radius: var(--radius);
-}
-.service-list a:hover .project-icon {
-  transform: scale(1.08);
 }
 .side-panel .dialog-body > .button {
   width: 100%;

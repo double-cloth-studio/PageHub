@@ -363,7 +363,7 @@
   color: var(--success);
 }
 .visibility-switch:hover span {
-  box-shadow: 0 0 0 4px var(--hover);
+  box-shadow: 0 0 0 2px var(--hover);
 }
 .project-attributes {
   display: grid;

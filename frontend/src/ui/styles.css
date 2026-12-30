@@ -262,8 +262,7 @@ kbd {
   border-color: var(--error);
 }
 .button.danger:hover:not(:disabled) {
-  background: var(--error);
-  color: var(--page);
+  background: color-mix(in srgb, var(--error) 12%, var(--error-bg));
 }
 .text-button,
 .icon-button {
@@ -488,16 +487,6 @@ summary svg {
   transition:
     color var(--ease),
     transform var(--ease);
-}
-button:enabled:hover [data-icon="arrow"],
-a:hover [data-icon="northeast"] {
-  transform: translateX(2px);
-}
-button:enabled:hover [data-icon="back"] {
-  transform: translateX(-2px);
-}
-button:enabled:hover [data-icon="reset"] {
-  transform: rotate(-30deg);
 }
 :is(.admin-heading, .status-panel) button:disabled [data-icon="reset"] {
   animation: turn 950ms linear infinite;

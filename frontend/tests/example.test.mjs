@@ -21,6 +21,7 @@ test("静态示例在标签页内完成管理、展示和弹幕操作，刷新�
   assert.equal(apps.length, 10);
   for (const app of apps) {
     assert.equal(app.publicUrl, "?project=" + app.id);
+    assert.ok(!app.iconPath, app.id + " 应使用统一的像素图标");
     for (const key of ["managed", "commit", "driver", "image"]) assert.ok(!(key in app));
   }
   await assert.rejects(request("/admin/api/apps"), { status: 401 });

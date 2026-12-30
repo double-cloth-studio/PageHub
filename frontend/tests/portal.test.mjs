@@ -86,6 +86,19 @@ test("项目分行保持均衡、首屏不越界，外围与中心不重叠", ()
   }
 });
 
+test("工具栏之间的首屏只显示完整行，外围项目位于整个手机视口之外", () => {
+  const width = 390;
+  const height = 844;
+  const header = 116;
+  const footer = 140;
+  const layout = projectLayout(20, width, height - header - footer, { top: 0, bottom: 0 }, height);
+  const half = layout.size / 2;
+  for (const point of layout.points.slice(layout.initialCount)) {
+    const y = header + layout.centerY + point.y;
+    assert.ok(Math.abs(point.x) - half > width / 2 || y + half < 0 || y - half > height);
+  }
+});
+
 test("开场折线按实际棋盘生成，蛇身连续且不会压住食物", () => {
   for (const [cols, rows] of [
     [14, 12],

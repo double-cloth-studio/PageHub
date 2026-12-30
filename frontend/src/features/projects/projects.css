@@ -5,6 +5,7 @@
   display: grid;
   grid-template-rows: auto minmax(0, 1fr);
   padding-bottom: var(--foot);
+  overflow: clip;
 }
 .universe-header {
   display: flex;
@@ -12,7 +13,24 @@
   gap: 16px;
   padding: env(safe-area-inset-top) var(--pad) 0;
   min-height: var(--header);
-  background: color-mix(in srgb, var(--page) 70%, transparent);
+  z-index: 1;
+  pointer-events: none;
+  text-shadow: 0 1px 4px var(--page);
+}
+.universe-header :is(a, button, .search, .view-mode) {
+  pointer-events: auto;
+}
+.projects-active .bottom-dock {
+  background: transparent;
+  border-color: transparent;
+  box-shadow: none;
+  pointer-events: none;
+}
+.projects-active .bottom-dock > * {
+  pointer-events: auto;
+}
+.projects-active .bottom-dock > :not(:hover, [aria-expanded="true"]) {
+  background: color-mix(in srgb, var(--surface) 86%, transparent);
 }
 .project-brand {
   padding-right: 24px;
@@ -55,7 +73,8 @@
 }
 .project-surface {
   position: relative;
-  overflow: clip;
+  /* 首屏避开工具栏，拖动后卡片可以继续显示在工具之间的空白处。 */
+  overflow: visible;
   cursor: grab;
   touch-action: none;
   --inv: clamp(1, 1 / var(--scale), 1.55);
@@ -153,9 +172,6 @@
   font-size: calc(16px * var(--inv));
   -webkit-line-clamp: 1;
 }
-.minimal .project-tile h2 {
-  -webkit-line-clamp: 1;
-}
 .minimal .project-tile .status {
   padding-top: 2px;
   font-size: calc(12px * var(--inv));
@@ -172,12 +188,10 @@
 }
 @media (hover: hover) {
   .project-tile:hover {
-    transform: translateY(-3px);
     border-color: var(--control);
-    background: var(--hover);
+    background-color: var(--hover);
   }
   .project-tile:hover .visit-arrow {
-    transform: translate(2px, -2px);
     color: var(--fg);
   }
 }
@@ -367,24 +381,11 @@
     justify-content: center;
   }
 }
-@media (hover: hover) {
-  .project-tile .project-icon {
-    transition: transform 0.2s ease-out;
-  }
-  .project-tile:hover .project-icon {
-    transform: translateY(-2px) scale(1.06);
-  }
-}
-
 .universe-header,
 .universe-empty,
 .universe-bottom,
 .project-list {
   animation: reveal var(--panel);
-}
-.universe-header {
-  backdrop-filter: blur(10px);
-  border-bottom: 1px solid var(--line);
 }
 .view-mode,
 .zoom-controls,
@@ -420,7 +421,6 @@
   color: var(--signal, var(--muted));
 }
 .project-list a:hover > svg:last-child {
-  transform: translate(2px, -2px);
   color: var(--strong);
 }
 @media (max-width: 420px) {

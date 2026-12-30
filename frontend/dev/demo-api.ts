@@ -125,7 +125,6 @@ export function createDemoApi({
         name: "Travel Diary",
         description: "用照片和日记记录每一段旅程",
         path: "/diary/",
-        iconPath: "/assets/projects/travel-diary.svg",
         managed: true,
         driver: "managed-compose",
         commit: "c".repeat(40),
@@ -140,7 +139,6 @@ export function createDemoApi({
         name: "Whalgebra",
         description: "在浏览器里完成日常计算与数学运算",
         path: "/calc/",
-        iconPath: "/assets/projects/whalgebra.svg",
         managed: true,
         driver: "managed-static",
         commit: "d".repeat(40),
@@ -155,7 +153,12 @@ export function createDemoApi({
     for (const app of apps) app.publicUrl = "?project=" + encodeURIComponent(app.id);
   }
   let settings = structuredClone(defaultPresentation);
-  const images = new Set([settings.profile.avatarPath, ...apps.map((app) => app.iconPath)]);
+  // 演示项目默认使用通用像素图标，展示编辑器仍允许显式选择随包资源。
+  const images = new Set([
+    settings.profile.avatarPath,
+    "/assets/projects/travel-diary.svg",
+    "/assets/projects/whalgebra.svg",
+  ]);
   settings.revision = 1;
   settings.projects = apps.map((app, index) => ({
     id: app.id,

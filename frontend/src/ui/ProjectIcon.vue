@@ -10,7 +10,7 @@ const kind = computed(() => {
     /创作|studio|design/i,
     /影像|相册|gallery|photo/i,
     /随手|日记|笔记|notes?|diary/i,
-    /工具|tools?/i,
+    /工具|计算|tools?|calc|algebra/i,
     /实验|lab/i,
     /旧作|档案|归档|archive/i,
     /阅读|读书|read|book/i,
