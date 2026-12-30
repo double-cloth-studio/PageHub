@@ -51,10 +51,11 @@ const scripts = computed(() => {
   return items;
 });
 const targets = computed(() => [
-  { value: "form" as const, label: type.value === "static" ? "站点文件" : compose.value ? "上传工程" : node.value ? "上传源码" : "填写参数" },
-  ...(compose.value ? [{ value: "editor" as const, label: "在线编写" }] : []),
-  ...(!external.value ? [{ value: "github" as const, label: "GitHub" }] : []),
-  ...(!node.value ? [{ value: "package" as const, label: "完整安装包" }] : []),
+  { value: "form" as const, label: type.value === "static" ? "站点文件" : compose.value ? "上传工程" : node.value ? "上传源码" : "填写参数",
+    icon: type.value === "static" ? "folder" : compose.value || node.value ? "upload" : "settings" },
+  ...(compose.value ? [{ value: "editor" as const, label: "在线编写", icon: "code" }] : []),
+  ...(!external.value ? [{ value: "github" as const, label: "GitHub", icon: "github" }] : []),
+  ...(!node.value ? [{ value: "package" as const, label: "完整安装包", icon: "archive" }] : []),
 ]);
 const routeExample = computed(() => (route(f.value) || "/app/") + "index");
 const invalid = (field: keyof Form) => props.problem?.[0] === field || undefined;
@@ -71,7 +72,7 @@ const portPlaceholder = computed(() => props.create ? "例如 8080" : "留空保
     <section class="source">
       <div v-if="!git" class="source-tabs" :class="{ four: targets.length === 4 }" role="group" aria-label="配置来源">
         <button v-for="item in targets" :key="item.value" type="button" :aria-pressed="f.input === item.value"
-          @click="emit('source',item.value)"><Icon v-if="item.value === 'github'" name="github" :size="15" />{{ item.label }}</button>
+          @click="emit('source',item.value)"><Icon :name="item.icon" :size="16" />{{ item.label }}</button>
       </div>
       <div v-if="git" class="repo">
         <Icon name="github" :size="20" />

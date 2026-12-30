@@ -1,4 +1,4 @@
-import { kindLabels, stateLabels, type AppEntry } from "../../models/app";
+import { kindLabels, stateIcons, stateLabels, type AppEntry, type AppState } from "../../models/app";
 
 export const icons = {
   static: "site", image: "box", compose: "layers", external: "external",
@@ -16,7 +16,7 @@ export const typeOptions = Object.entries(applicationTypes).map(([value, title])
 }));
 export const states = [
   { title: "全部状态", value: "all", icon: "filter" },
-  ...Object.entries(stateLabels).map(([value, title]) => ({ value, title, icon: "square" })),
+  ...Object.entries(stateLabels).map(([value, title]) => ({ value, title, icon: stateIcons[value as AppState] })),
 ];
 export const operations = ["start", "stop", "restart"] as const;
 export type Operation = (typeof operations)[number];

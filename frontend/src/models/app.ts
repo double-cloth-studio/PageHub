@@ -99,6 +99,15 @@ export const stateLabels: Record<AppState, string> = {
   stopping: "停止中",
   error: "发生错误",
 };
+export const stateIcons: Record<AppState, string> = {
+  unknown: "unknown",
+  stopped: "stop",
+  starting: "clock",
+  healthy: "square",
+  unhealthy: "alert",
+  stopping: "clock",
+  error: "alert",
+};
 export const actionLabels: Record<Action, string> = {
   start: "启动",
   stop: "停止",

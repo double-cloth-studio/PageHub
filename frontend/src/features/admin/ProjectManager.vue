@@ -141,8 +141,8 @@ const query = ref("");
 const visibility = ref("all");
 const filters = [
   { title: "全部项目", value: "all", icon: "grid" },
-  { title: "已显示", value: "shown", icon: "check" },
-  { title: "已隐藏", value: "hidden", icon: "minus" },
+  { title: "已显示", value: "shown", icon: "eye" },
+  { title: "已隐藏", value: "hidden", icon: "hidden" },
 ];
 const selected = ref(new Set<string>());
 const visible = computed(() => {
