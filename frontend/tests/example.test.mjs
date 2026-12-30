@@ -131,7 +131,16 @@ test("静态示例在标签页内完成管理、展示和弹幕操作，刷新�
   }), { status: 400 });
   const firstStart = { change: service, confirm_id: service.id, password: "demo", approved_plan_sha256: (await preview(service)).sha256 };
   await assert.rejects(runAction(service.id, "register", auth, { ...firstStart, initialInput: ["abc\n"] }), { status: 400 });
-  await runAction(service.id, "register", auth, { ...firstStart, initialInput: input });
+  const cli = { ...service, type: "node", startup: "always", script: "serve" };
+  const startup = await runAction(cli.id, "register", auth, { ...firstStart, change: cli, approved_plan_sha256: (await preview(cli)).sha256 });
+  assert.equal(startup.terminal, true);
+  const url = "/admin/api/jobs/" + startup.id + "/terminal";
+  assert.match((await request(url, auth)).output, /用户名/);
+  const reply = (seq, line) => request(url, auth, "POST", signal, { seq, line });
+  assert.match((await reply(0, "name")).output, /密码/);
+  await assert.rejects(reply(0, "retry"), { status: 409 });
+  assert.equal((await reply(1, "test-only-pass")).state, "succeeded");
+  await assert.rejects(reply(2, "late"), { status: 409 });
   assert.ok(!JSON.stringify(await request("/admin/api/audit", auth)).includes("test-only-pass"));
   assert.ok(!JSON.stringify(await loadCatalog(auth, signal)).includes("test-only-pass"));
 

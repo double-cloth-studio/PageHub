@@ -75,7 +75,7 @@
 
 400 表示输入无效，401 表示缺少凭据或需重新验证，403 表示来源或权限被拒，404 表示目标不存在或不可见，409 表示冲突或计划不可用，415 表示弹幕媒体类型不符，429 表示限流并附 `Retry-After`，503 表示服务暂不可用。任务已被接受后的失败记录在任务对象中。
 
-Runner 只在受限 Unix Socket 上提供 `GET /status/{id}`、`GET /managed/plan/{id}`、`GET /managed/self/{id}`、`GET /managed/operations`、`POST /execute`、`POST /archives/{format}` 和 `POST /registrations/{preview,apply}`。执行请求仅限结构化计划，运维层复核登记与审批。Manager 限制 Runner 响应为 1 MiB，并校验 UTF-8、完整 JSON、状态及执行结果。无效响应不会将任务标记为成功。详见[安全边界](SECURITY.md)。
+Runner 只在受限 Unix Socket 上提供 `GET /status/{id}`、`GET /managed/plan/{id}`、`GET /managed/self/{id}`、`GET /managed/operations`、`POST /execute`、`POST /archives/{format,discard}`、`POST /registrations/{preview,apply}` 和运行期的 `GET /terminals/{id}`、`POST /terminals/{id}`。执行请求仅限结构化计划，运维层复核登记与审批。Manager 限制 Runner 响应为 1 MiB，并校验 UTF-8、完整 JSON、状态及执行结果。无效响应不会将任务标记为成功。详见[安全边界](SECURITY.md)。
 
 ## 管理页登记应用
 
@@ -86,6 +86,6 @@ Runner 只在受限 Unix Socket 上提供 `GET /status/{id}`、`GET /managed/pla
 - `node` 使用源码归档，加上 `name`、`path`、`port`、`health` 和 `script`（默认 `start`）。上传时加 `?node=1` 可获取归档中可选的 `scripts` 名称列表。按 pack-node 生成公开的 Compose 包。更新自有容器时，先在服务器的 `state/maintenance/<id>.json` 准备符合 CLI 要求的有效维护收据，备份目录不得由网页指定。
 - `external` 和 `image` 还可直接提供 `name`、`description`、`path`、`health`、`startup`、`visibility`、`routeMode`，分别填写 `upstream` 或固定摘要的 `image` 和 `port`。编辑表单中省略上游、镜像、端口、健康路径和转发方式将保留原设置。需要自定义生命周期、备份等清单字段时请使用完整应用包。
 - `external-compose` 可直接提供主机上的 `directory`、`composeFile`、`project` 和 `upstream`。可选 `actions` 指定允许的启停操作，默认不授予。编辑沿用原有工程身份。Runner 按既有白名单提取须审批的准确值，预览仅返回字段名 `reviewFields` 和完整配置摘要 `configSha256`。逐项核对后将相同顺序的字段名放入提交顶层 `reviewed`。配置改变需重新审批。
-- `managed-static` 和 `managed-compose` 使用已审核的 Git 预设，填写 `name`、`description`、`path`、`startup` 和可选 `branch`。平台须已初始化。首次创建日记时在 apply 顶层传入六位数字 `diaryPassword`，仅通过受限 Socket 和容器标准输入交给日记原生初始化接口。已有口令卷可省略，原口令不会被覆盖。预览拒收口令，任务不记录该字段。已有工程的接管仍需由 CLI 审核。托管移除走原有的 uninstall 确认流程。
-- 首次新增常驻的单镜像、Compose 或 Node.js 时，最终 apply 可在顶层提供 `initialInput` 字符串数组。每项为一行，空字符串表示回车。仅支持 1 至 16 行，含每行末尾的换行共计不超过 4096 个 UTF-8 字节。拒绝行内回车、换行和 NUL。预览、更新、外部工程或手动启动不接受该输入。Runner 仅对本次新建的单个 Web 容器发送，既有日记口令使用单独的初始化接口。
+- `managed-static` 和 `managed-compose` 使用已审核的 Git 预设，填写 `name`、`description`、`path`、`startup` 和可选 `branch`。平台须已初始化。首次创建日记时按实际卷状态在部署终端设置口令。已有工程的接管仍需由 CLI 审核。托管移除走原有的 uninstall 确认流程。
+- 首次新增常驻单镜像、Compose、Node.js 或托管日记，若任务带 `terminal: true`，从 `GET /admin/api/jobs/{id}/terminal` 读取 `{state, ready, seq, output?, private?}`。仅在 ready 时，通过同路径 POST `{seq, line}` 发送一行。空字符串表示回车，拒绝行内回车、换行、NUL、过期序号、单行超过 4095 字节和超过 128 次输入。私有容器完成初始化时发送 `{seq, finish: true}`。输出限制 16 KiB，序号以返回值为准，发送失败不可无条件重放。完成后仅返回任务状态。预览及确认请求均不接受问答内容。
 - 非托管 remove 只需三个必填字段。移除应用路由和登记，保留数据卷和外部部署。门户展示仍须通过准入审核。

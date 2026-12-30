@@ -9,12 +9,13 @@ import (
 	"maps"
 	"net/http"
 	"os"
-	"regexp"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/double-cloth-studio/PageHub/backend/internal/desired"
+	"github.com/double-cloth-studio/PageHub/backend/internal/docker"
 	"github.com/double-cloth-studio/PageHub/backend/internal/httpapi"
 	"github.com/double-cloth-studio/PageHub/backend/internal/importer"
 	"github.com/double-cloth-studio/PageHub/backend/internal/lifecycle"
@@ -52,36 +53,14 @@ type registration struct {
 }
 
 type registrationRequest struct {
-	Change        registration `json:"change"`
-	Reviewed      []string     `json:"reviewed,omitempty"`
-	DiaryPassword string       `json:"diaryPassword,omitempty"`
-	InitialInput  []string     `json:"initialInput,omitempty"`
-	Approved      string       `json:"approved_plan_sha256,omitempty"`
+	Change   registration `json:"change"`
+	Reviewed []string     `json:"reviewed,omitempty"`
+	terminal *docker.Terminal
+	Approved string `json:"approved_plan_sha256,omitempty"`
 }
 
-var diaryDigits = regexp.MustCompile(`^[0-9]{6}$`)
-
 func (r registrationRequest) validApproval() bool {
-	if r.Approved == "" {
-		return r.DiaryPassword == "" && len(r.Reviewed) == 0 && r.InitialInput == nil
-	}
-	if r.InitialInput != nil {
-		if r.Change.Mode != "create" || !slices.Contains([]string{"node", "image", "compose"}, r.Change.Type) ||
-			len(r.InitialInput) == 0 || len(r.InitialInput) > 16 {
-			return false
-		}
-		size := 0
-		for _, line := range r.InitialInput {
-			size += len(line) + 1
-			if size > 4096 || strings.ContainsAny(line, "\r\n\x00") {
-				return false
-			}
-		}
-	}
-	if len(r.Reviewed) > 0 && (r.Change.Type != "external-compose" || r.Change.Mode == "remove") {
-		return false
-	}
-	return r.DiaryPassword == "" || r.Change.Mode == "create" && r.Change.Type == "managed-compose" && diaryDigits.MatchString(r.DiaryPassword)
+	return len(r.Reviewed) == 0 || r.Approved != "" && r.Change.Type == "external-compose" && r.Change.Mode != "remove"
 }
 
 // 不向页面返回部署清单、宿主机路径和预检命令输出。
@@ -123,6 +102,7 @@ func (c registration) action() string {
 }
 
 func (m *Manager) registrationRoutes(mux *http.ServeMux) {
+	m.terminalRoutes(mux)
 	mux.HandleFunc("POST /admin/api/archives/{format}", m.uploadArchive)
 	mux.HandleFunc("POST /admin/api/archives/discard", func(w http.ResponseWriter, r *http.Request) {
 		if !m.authorized(w, r) {
@@ -184,7 +164,7 @@ func (m *Manager) registrationRoutes(mux *http.ServeMux) {
 			return
 		}
 		if !approval.validApproval() {
-			httpapi.Fail(w, 400, "请检查审批字段及日记的六位数字访问口令")
+			httpapi.Fail(w, 400, "请检查审批字段")
 			return
 		}
 		if _, err := hex.DecodeString(approval.Approved); err != nil {
@@ -196,11 +176,15 @@ func (m *Manager) registrationRoutes(mux *http.ServeMux) {
 			return
 		}
 		payload, _ := json.Marshal(approval.registrationRequest)
-		m.queueJob(w, approval.Change.ID, approval.Change.action(), "/registrations/apply", payload)
+		c := approval.Change
+		interactive := c.Mode == "create" && (c.Type == "managed-compose" || c.Startup != "manual" && slices.Contains([]string{"node", "compose", "image"}, c.Type))
+		m.queueJob(w, c.ID, c.action(), "/registrations/apply", payload, interactive)
 	})
 }
 
 func runnerRegistrationRoutes(mux *http.ServeMux, service lifecycle.Service) {
+	var terminals sync.Map
+	runnerTerminalRoutes(mux, &terminals)
 	archives := &archiveStore{slots: make(chan struct{}, 8)}
 	mux.HandleFunc("POST /archives/{format}", archives.upload)
 	mux.HandleFunc("POST /archives/discard", func(w http.ResponseWriter, r *http.Request) {
@@ -222,6 +206,14 @@ func runnerRegistrationRoutes(mux *http.ServeMux, service lifecycle.Service) {
 			}
 			ctx, cancel := context.WithTimeout(r.Context(), 30*time.Minute)
 			defer cancel()
+			if id := r.URL.Query().Get("job"); apply && req.Change.Mode == "create" && terminalID.MatchString(id) {
+				req.terminal = &docker.Terminal{}
+				if _, exists := terminals.LoadOrStore(id, req.terminal); exists {
+					httpapi.Fail(w, 409, "终端已存在")
+					return
+				}
+				defer terminals.Delete(id)
+			}
 			plan, err := archives.run(ctx, service, req)
 			if !apply {
 				if err != nil {
@@ -290,7 +282,7 @@ func (s *archiveStore) run(ctx context.Context, service lifecycle.Service, req r
 		plan.ID, plan.Name, plan.Path, plan.Startup, plan.Visibility = c.ID, c.Name, c.Path, c.Startup, "public"
 		plan.Source, base = candidate.Plan.SHA256, candidate.Base()
 		plan.Actions = []string{"start", "stop", "restart"}
-		apply = func() error { return svc.ApplyApp(ctx, candidate, candidate.Plan.SHA256, req.DiaryPassword) }
+		apply = func() error { return svc.ApplyApp(ctx, candidate, candidate.Plan.SHA256, req.terminal) }
 	case c.Mode == "remove":
 		m := old.Manifest
 		plan = summary(m, old.Digest)
@@ -337,11 +329,8 @@ func (s *archiveStore) run(ctx context.Context, service lifecycle.Service, req r
 				plan.Warnings = append(plan.Warnings, check.Name)
 			}
 		}
-		if len(req.InitialInput) > 0 {
-			if !preview.Manifest.OwnsContainers() || preview.Manifest.Startup != "always" {
-				return plan, errors.New("只有首次部署的常驻容器支持启动输入")
-			}
-			opts.InitialInput = req.InitialInput
+		if preview.Manifest.OwnsContainers() && preview.Manifest.Startup == "always" && c.Mode == "create" {
+			opts.Terminal = req.terminal
 		}
 		opts.DryRun, opts.ApprovedSHA256 = false, preview.SHA256
 		apply = func() error { _, e := imp.Import(ctx, path, opts); return e }
@@ -368,11 +357,8 @@ func (s *archiveStore) run(ctx context.Context, service lifecycle.Service, req r
 		defer unlock()
 	}
 	if err := apply(); err != nil {
-		if errors.Is(err, managed.ErrDiaryUninitialized) {
-			return plan, managed.ErrDiaryUninitialized
-		}
-		if errors.Is(err, importer.ErrInitialInput) {
-			return plan, importer.ErrInitialInput
+		if errors.Is(err, docker.ErrTerminal) {
+			return plan, docker.ErrTerminal
 		}
 		return plan, errors.New("执行变更失败，请检查当前登记、维护收据与服务器运维记录")
 	}

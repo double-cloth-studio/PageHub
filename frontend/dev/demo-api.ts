@@ -194,6 +194,7 @@ export function createDemoApi({
     keywords: [],
   }));
   const jobs = new Map<string, Audit>();
+  const terminals = new Map<string, { output: string; step: number; diary: boolean; first?: string; complete: () => void }>();
   function record(appId: string, action: Audit["action"], details: Partial<Job> = {}) {
     const id = crypto.randomUUID().replaceAll("-", "");
     const now = new Date().toISOString();
@@ -205,7 +206,8 @@ export function createDemoApi({
       created_at: now,
       updated_at: now,
     };
-    jobs.set(id, { ...job, ...details, state: "succeeded" });
+    if (details.terminal) job.terminal = true;
+    jobs.set(id, { ...job, ...details, state: job.terminal ? "running" : "succeeded" });
     if (jobs.size > 5000) jobs.delete(jobs.keys().next().value!);
     return Response.json(job, { status: 202 });
   }
@@ -297,6 +299,8 @@ export function createDemoApi({
         || !Object.hasOwn(applicationTypes, c.type) || !Object.hasOwn(registrationAction, c.mode))
         return failure(400, "请检查应用 ID、类型和操作");
       const current = apps.find((a) => a.id === c.id);
+      if (Array.from(jobs.values()).some(job => job.terminal && job.state === "running" && job.app_id === c.id))
+        return failure(409, "该应用有未完成任务");
       const remove = c.mode === "remove";
       if ((c.mode === "create") === !!current) return failure(409, current ? "此应用 ID 已登记" : "应用不存在");
       if (current && (appType(current) !== c.type || (remove && current.managed)))
@@ -319,15 +323,8 @@ export function createDemoApi({
       const sha256 = Array.from(digest, (n) => n.toString(16).padStart(2, "0")).join("");
       const reviewFields = c.type === "external-compose" && (c.project || c.actions) && !remove ? ["web.ports", "web.volumes"] : [];
       if (reviewFields.length) actions.splice(0, actions.length, ...(c.actions || []));
-      const answers = payload.initialInput;
-      if (answers !== undefined && (url.endsWith("/preview") || c.mode !== "create" || startup !== "always" ||
-          !["image", "compose", "node"].includes(c.type) || !Array.isArray(answers) || !answers.length || answers.length > 16 ||
-          answers.some(row => typeof row !== "string" || /[\r\n\x00]/.test(row)) ||
-          new TextEncoder().encode(answers.join("\n")).length >= 4096))
-        return failure(400, "请检查首次启动输入");
-      if (payload.diaryPassword !== undefined && (url.endsWith("/preview") || c.mode !== "create" ||
-          c.type !== "managed-compose" || !/^[0-9]{6}$/.test(String(payload.diaryPassword))))
-        return failure(400, "日记初始化口令无效");
+      if (payload.initialInput !== undefined || payload.diaryPassword !== undefined)
+        return failure(400, "请在启动后通过部署终端回答");
       if (url.endsWith("/preview"))
         return Response.json({ id: c.id, name, path, actions, startup, visibility, sha256, version: c.version || "示例版本",
           reviewFields, configSha256: reviewFields.length ? sha256 : undefined });
@@ -351,6 +348,20 @@ export function createDemoApi({
             name, path, kind: c.type, startup, description: next.description ?? "",
           });
           next.publicUrl = "?project=" + c.id + "#" + preview;
+        }
+        // 模拟进程只保留问题和进度，输入不会写入应用或任务。
+        if (c.mode === "create" && c.startup && (c.type === "node" || c.type === "managed-compose")) {
+          const response = record(c.id, "register", { terminal: true, result: { plan_sha256: sha256 } });
+          const job = await response.clone().json() as Job;
+          const diary = c.type === "managed-compose";
+          terminals.set(job.id, { diary, step: 0, complete: () => apps.unshift(next),
+            output: diary ? "正在检查数据卷…\n请设置 6 位数字日记访问口令 " :
+              "正在启动 " + (c.script === "start" ? "npm start" : "npm run " + c.script) + "\n设置初始用户名（回车跳过） " });
+          if (typeof window !== "undefined") setTimeout(() => {
+            const running = jobs.get(job.id);
+            if (terminals.delete(job.id) && running) running.state = "error";
+          }, 300_000);
+          return response;
         }
         if (visibility === "private") privateApps.add(c.id);
         else privateApps.delete(c.id);
@@ -530,6 +541,30 @@ export function createDemoApi({
     }
     if (get && url === "/admin/api/audit")
       return Response.json(Array.from(jobs.values()).reverse().slice(0, 200));
+    const consoleId = /^\/admin\/api\/jobs\/([a-f0-9]{32})\/terminal$/.exec(url)?.[1];
+    if (consoleId) {
+      const job = jobs.get(consoleId), session = terminals.get(consoleId);
+      if (!job?.terminal) return failure(404, "终端不存在");
+      if (method === "POST") {
+        if (!session || session.step !== payload.seq || typeof payload.line !== "string" ||
+            /[\r\n\x00]/.test(payload.line)) return failure(409, "请查看最新提示");
+        if (session.diary && !/^[0-9]{6}$/.test(payload.line)) {
+          session.output += "\n需要 6 位数字，请重新输入 ";
+        } else if (session.diary && session.first && session.first !== payload.line) {
+          session.first = undefined;
+          session.output += "\n两次输入不一致，请重新设置日记访问口令 ";
+        } else if (session.diary ? !session.first : !session.step && payload.line) {
+          if (session.diary) session.first = payload.line;
+          session.output += session.diary ? "\n请再次输入日记访问口令 " : "\n请设置访问密码 ";
+        } else {
+          session.complete();
+          job.state = "succeeded";
+          terminals.delete(consoleId);
+        }
+        session.step++;
+      }
+      return Response.json({ state: job.state, ready: job.state === "running", seq: session?.step || 0, output: session?.output });
+    }
     if (get && url.startsWith("/admin/api/jobs/")) {
       const job = jobs.get(url.slice("/admin/api/jobs/".length));
       if (job) return Response.json(job);

@@ -49,8 +49,6 @@ export interface Approval {
   approved_plan_sha256: string;
   password: string;
   reviewed?: string[];
-  diaryPassword?: string;
-  initialInput?: string[];
 }
 export const registrationAction: Record<RegistrationMode, RegistrationAction> = {
   create: "register", replace: "replace", remove: "remove",

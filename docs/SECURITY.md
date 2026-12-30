@@ -15,9 +15,9 @@
 
 兼容 Token 位于安装目录的 `secrets/admin.token`，替换后新请求立即使用新值。前端在内存中使用 Token 或 CSRF 值，会话 ID 由浏览器以 HttpOnly Cookie 发送。托管维护操作另需管理员密码和目标 ID。请勿在 URL、日志、命令历史、截图或版本库中保留凭据。配置、快照、Compose 审批内容与备份可能含敏感值，按需授权并单独保管。
 
-新增托管日记时，只有最终提交接受独立的日记访问口令。Manager 重新校验管理密码后，仅将日记初始化口令通过 Runner Socket 传给受审容器的标准输入，使用日记原生排他创建接口。口令不写入部署配置、任务快照、命令参数或审计。已有数据卷的口令不会被替换。
+部署终端只在管理端提供，须按管理会话和 CSRF 规则访问。Manager 核对运行中的新增任务，Runner 只连接该任务新建的 Web 容器或日记初始化进程。单服务使用 [Docker start 的交互模式](https://docs.docker.com/reference/cli/docker/container/start/)，多服务保留 Compose 依赖启动并通过 [Docker attach](https://docs.docker.com/reference/cli/docker/container/attach/) 附加。服务运行配置只增加 `stdin_open`。终端只能回答目标进程，不接受主机命令、容器 ID 或路径。
 
-首次部署常驻容器时，可在确认页填写按顺序发送给程序的标准输入。回答仅在最终审批后经受限 Socket 交给 Runner，不写入任务、运行配置或审计。运行配置仅启用目标服务的 `stdin_open`。Runner 按工程和服务定位唯一容器，使用 [Docker attach](https://docs.docker.com/reference/cli/docker/container/attach/) 的标准输入，禁用信号转发并丢弃回显。回答会进入目标程序，必须确认程序不会记录敏感输入。需要 TTY、动态问答或构建阶段交互的程序应先适配非交互式初始化。
+终端只在内存中保留有限输出，任务结束后销毁。页面以纯文本渲染，输入默认遮挡，服务端过滤常见控制序列并屏蔽完整的输入回显。第三方程序仍可能自行记录或变换输入，输出也可能含敏感值。请核对应用来源及提示，切勿在终端填写平台管理密码。输入不进入登记配置、命令参数、任务快照和审计。新增托管日记时，仅在卷中缺少口令时由容器询问两次，日记原生初始化接口排他创建，已有口令不会被替换。
 
 应用包导入时核对来源、完整归档 SHA-256、Dockerfile 和挂载权限。计划摘要只授权已核对的目标版本。对会覆盖数据的操作先做[备份](BACKUP_AND_RECOVERY.md)及[恢复演练](RESTORE.md)。生产环境保持 `PAGEHUB_DEV_IMAGES=false`。`state/offline` 由 root 管理，目录组继承使 Manager 可读取 CLI 写入的审核记录。`state/social` 只供 Social 用户和授权的本机管理员访问。
 

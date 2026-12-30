@@ -9,14 +9,12 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
-	"strings"
 	"time"
 
+	"github.com/double-cloth-studio/PageHub/backend/internal/docker"
 	"github.com/double-cloth-studio/PageHub/backend/internal/manifests"
 	"github.com/double-cloth-studio/PageHub/backend/internal/registry"
 )
-
-var ErrDiaryUninitialized = errors.New("未发现可沿用的日记口令，请核对卷或在确认页设置初始口令")
 
 var backupNamePattern = regexp.MustCompile(`^travel-diary-[0-9T-]+$`)
 
@@ -33,21 +31,24 @@ func (s Service) initialize(ctx context.Context, a registry.Record) error {
 	if err == nil {
 		return nil
 	}
-	if s.initialPassword != nil {
-		if *s.initialPassword == "" {
-			return ErrDiaryUninitialized
+	if s.fromManager {
+		if s.terminal == nil {
+			return docker.ErrTerminal
 		}
-		// 标准输入直接交给受审日记镜像的排他初始化接口，即使探测失败也不能替换既有口令。
+		// 由容器逐次提问并核对，排他初始化不能覆盖已有口令。
 		const initScript = `const { initializeAuthConfig } = require("/opt/travel-diary/js/auth.js");
-      const password = require("node:fs").readFileSync(0,"utf8");
-      initializeAuthConfig("/var/lib/travel-diary",password).catch(()=>process.exit(1));`
-		cmd := exec.CommandContext(ctx, "docker", composeArgs(a, "run", "--rm", "--no-deps", "--pull", "never", "-T", "app", "node", "-e", initScript)...)
-		cmd.Stdin = strings.NewReader(*s.initialPassword)
-		diaryEnv(cmd)
-		if cmd.Run() != nil {
-			return errors.New("日记访问口令初始化失败，请核对受审版本和数据卷")
-		}
-		return nil
+const rl = require("node:readline/promises").createInterface({input:process.stdin,output:process.stdout,terminal:false});
+(async()=>{
+  for (;;) {
+    const password=await rl.question("请设置 6 位数字日记访问口令 ");
+    if (!/^[0-9]{6}$/.test(password)) {console.log("需要 6 位数字");continue}
+    if (password!==await rl.question("请再次输入日记访问口令 ")) {console.log("两次输入不一致");continue}
+    await initializeAuthConfig("/var/lib/travel-diary",password);
+    rl.close();
+    break;
+  }
+})().catch(()=>process.exit(1));`
+		return s.terminal.Initialize(ctx, a.Directory, composeArgs(a, "run", "--rm", "--no-deps", "--pull", "never", "-T", "app", "node", "-e", initScript)...)
 	}
 	// 原生工具从终端读取密码，密码不经过参数、配置和日志。
 	cmd := exec.CommandContext(ctx, "docker", composeArgs(a, "run", "--rm", "--no-deps", "--pull", "never", "app", "node", "/opt/travel-diary/scripts/set-auth-password.js", "--dir", "/var/lib/travel-diary")...)

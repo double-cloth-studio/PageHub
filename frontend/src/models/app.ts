@@ -53,6 +53,7 @@ export interface AppEntry {
   driver?: string;
 }
 export interface Job {
+  terminal?: boolean;
   actor?: string;
   created_at?: string;
   updated_at?: string;

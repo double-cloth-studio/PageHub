@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 
 	"github.com/double-cloth-studio/PageHub/backend/internal/adapters"
@@ -20,6 +21,7 @@ import (
 )
 
 type Job struct {
+	Terminal  bool              `json:"terminal,omitempty"`
 	Changes   []managed.Change  `json:"changes,omitempty"`
 	Commit    string            `json:"commit,omitempty"`
 	Result    map[string]string `json:"result,omitempty"`
@@ -90,10 +92,10 @@ func (m *Manager) startJob(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	payload, _ := json.Marshal(adapters.ExecutionPlan{ID: id, Action: action, Fingerprint: registry.Fingerprint(a), ApprovedPlan: approval.ApprovedPlan, Backup: approval.Backup})
-	m.queueJob(w, id, action, "/execute", payload)
+	m.queueJob(w, id, action, "/execute", payload, false)
 }
 
-func (m *Manager) queueJob(w http.ResponseWriter, id, action, endpoint string, payload []byte) {
+func (m *Manager) queueJob(w http.ResponseWriter, id, action, endpoint string, payload []byte, terminal bool) {
 	m.mu.Lock()
 	if m.active[id] {
 		m.mu.Unlock()
@@ -108,7 +110,7 @@ func (m *Manager) queueJob(w http.ResponseWriter, id, action, endpoint string, p
 		httpapi.Fail(w, 500, "生成任务失败")
 		return
 	}
-	job := Job{ID: hex.EncodeToString(random), AppID: id, Action: action, State: "queued", CreatedAt: time.Now().UTC(), UpdatedAt: time.Now().UTC()}
+	job := Job{Terminal: terminal, ID: hex.EncodeToString(random), AppID: id, Action: action, State: "queued", CreatedAt: time.Now().UTC(), UpdatedAt: time.Now().UTC()}
 	file := m.Store.Path("state", "manager", "jobs", job.ID+".json")
 	if err := m.writeJob(file, job); err != nil {
 		m.release(id)
@@ -133,12 +135,15 @@ func (m *Manager) executeJob(job Job, file, endpoint string, payload []byte) {
 	ctx, cancel := context.WithTimeout(context.Background(), 31*time.Minute)
 	defer cancel()
 	var result map[string]string
+	if job.Terminal {
+		endpoint += "?job=" + job.ID
+	}
 	err := m.Runner.Call(ctx, "POST", endpoint, bytes.NewReader(payload), &result)
 	switch {
 	case err != nil:
 		job.State = "error"
 		job.Error = err.Error()
-	case endpoint == "/registrations/apply" && result["state"] == "error" && result["error"] != "":
+	case strings.HasPrefix(endpoint, "/registrations/apply") && result["state"] == "error" && result["error"] != "":
 		job.State, job.Error = "error", result["error"]
 	case result["state"] == "succeeded" && result["request_id"] == "":
 		job.State, job.Result = "succeeded", result

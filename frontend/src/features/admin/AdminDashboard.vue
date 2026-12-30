@@ -17,6 +17,7 @@ import SelectMenu from "../../ui/SelectMenu.vue";
 import Brand from "../../ui/Brand.vue";
 import type { Operation } from "./applications";
 import { pageSize } from "./record-filters";
+import DeploymentTerminal from "./DeploymentTerminal.vue";
 import AuditList from "./AuditList.vue";
 import DanmakuPanel from "../social/DanmakuPanel.vue";
 import "./admin.css";
@@ -66,6 +67,7 @@ const visitedEditor = ref(false);
 const auditFailed = ref(false);
 const auditPartial = ref(false);
 const audit = ref<Job[]>([]);
+const terminal = ref<Job>();
 const auditTotal = ref(0);
 const auditQuery = ref("page=1&limit=" + pageSize);
 function filterAudit(params: string) {
@@ -77,6 +79,7 @@ const maintenance = ref<{ app: AppEntry; action: MaintenanceAction; plan?: Deplo
 const registration = ref<{ mode: RegistrationMode; app?: AppEntry }>();
 function registered(plan: Pick<AppEntry, "name" | "id">, job: Job) {
   registration.value = undefined;
+  if (job.terminal) terminal.value = job;
   void action(plan, job.action, undefined, job);
 }
 const batching = ref(false);
@@ -377,7 +380,7 @@ onBeforeUnmount(() => {
             "
           />
           <AuditList v-if="showAudit" :jobs="audit" :total="auditTotal" :loading="auditLoading"
-            :failed="auditFailed" :partial="auditPartial" @filter="filterAudit" />
+            :failed="auditFailed" :partial="auditPartial" @filter="filterAudit" @terminal="terminal = $event" />
           <DanmakuPanel
             v-if="section === '弹幕管理'"
             open @notify="notify"
@@ -391,6 +394,8 @@ onBeforeUnmount(() => {
     </main>
     <ToastStack ref="feedback" />
     <ConfirmDialog ref="confirmation" />
+    <DeploymentTerminal v-if="terminal" :job="terminal" :token="token" @expired="emit('expired')"
+      @close="terminal = undefined; if (showAudit) refreshAudit()" />
     <RegistrationPanel v-if="registration" :apps="apps" :mode="registration.mode" :app="registration.app"
       :token="token" @close="registration = undefined" @expired="emit('expired')" @submitted="registered" />
     <MaintenancePanel

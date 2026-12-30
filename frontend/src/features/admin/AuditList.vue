@@ -7,7 +7,7 @@ import { pageSize, timeOptions, auditStates as states } from "./record-filters";
 import { actionLabels, type Job } from "../../models/app";
 import Icon from "../../ui/Icon.vue";
 defineProps<{ jobs: Job[]; total: number; loading: boolean; failed: boolean; partial: boolean }>();
-const emit = defineEmits<{ filter: [query: string] }>();
+const emit = defineEmits<{ filter: [query: string]; terminal: [job: Job] }>();
 const labels: Record<string, string> = {
   ...actionLabels,
   apply: "应用托管计划",
@@ -106,6 +106,10 @@ function formatTime(value?: string) {
         <dd>
           <code>{{ job.id }}</code>
         </dd>
+        <template v-if="job.terminal && ['queued','running'].includes(job.state)">
+          <dt>部署交互</dt>
+          <dd><button class="button" @click="emit('terminal',job)"><Icon name="terminal" :size="16" />打开终端</button></dd>
+        </template>
         <template v-if="job.actor"
           ><dt>操作人</dt>
           <dd>{{ job.actor }}</dd></template

@@ -8,6 +8,7 @@ import (
 	"sort"
 
 	"github.com/double-cloth-studio/PageHub/backend/internal/desired"
+	"github.com/double-cloth-studio/PageHub/backend/internal/docker"
 	"github.com/double-cloth-studio/PageHub/backend/internal/lifecycle"
 	"github.com/double-cloth-studio/PageHub/backend/internal/manifests"
 	"github.com/double-cloth-studio/PageHub/backend/internal/registry"
@@ -17,7 +18,8 @@ type Service struct {
 	Legacy              lifecycle.Service
 	ExpectedFingerprint string
 	ConfigPath          string
-	initialPassword     *string
+	terminal            *docker.Terminal
+	fromManager         bool
 }
 
 func (s Service) checkRecord(a registry.Record) error {

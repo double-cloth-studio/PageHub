@@ -9,7 +9,6 @@ import ToastStack from "../../ui/ToastStack.vue";
 import { applicationTypes, appType, icons, typeOptions, type ApplicationType } from "./applications";
 import { checkLabels, registrationAction, typeGroups, type Approval, type Preview, type Registration, type RegistrationMode } from "./registration";
 import { initialForm, registrationData, route, uploadKind, validateForm, type Form, type InputMode, type Problem, type Upload } from "./registration-form";
-import InitialInput from "./InitialInput.vue";
 import RegistrationFields from "./RegistrationFields.vue";
 import "./registration.css";
 
@@ -28,17 +27,12 @@ const controller = new AbortController();
 const { signal } = controller;
 const pending = ref("");
 const problem = ref<Problem>();
-const initial = ref<InstanceType<typeof InitialInput>>();
-const answers = ref<string[]>([]);
-const approval = reactive({ id: "", password: "", diary: "", repeat: "", existing: false, fields: [] as string[] });
+const approval = reactive({ id: "", password: "", fields: [] as string[] });
 const plan = ref<Preview>();
 const change = ref<Registration>();
 const review = computed(() => !!plan.value || remove);
-const diary = computed(() => create && type.value === "managed-compose");
-const pinRequired = computed(() => diary.value && !approval.existing);
-const disabled = computed(() => !!pending.value || !!initial.value?.problem || (!!plan.value && (
+const disabled = computed(() => !!pending.value || (!!plan.value && (
   approval.id !== plan.value.id || (!isExample && !approval.password) ||
-  (pinRequired.value && (!/^[0-9]{6}$/.test(approval.diary) || approval.repeat !== approval.diary)) ||
   plan.value.reviewFields?.some(field => !approval.fields.includes(field)))));
 const submitLabel = computed(() => {
   if (pending.value) return pending.value;
@@ -66,15 +60,13 @@ function close() {
   if (pending.value !== "正在提交…") emit("close");
 }
 function resetSecrets() {
-  approval.password = approval.diary = approval.repeat = "";
-  answers.value = [];
+  approval.password = "";
 }
 function back() {
   if (!plan.value || remove) return close();
   plan.value = undefined;
   approval.id = "";
   approval.fields = [];
-  approval.existing = false;
   resetSecrets();
   focusArea();
 }
@@ -216,8 +208,6 @@ async function submit() {
         change: change.value, confirm_id: approval.id, approved_plan_sha256: plan.value.sha256,
         password: isExample ? "example" : approval.password,
         reviewed: plan.value.reviewFields?.filter(field => approval.fields.includes(field)),
-        diaryPassword: pinRequired.value ? approval.diary : undefined,
-        initialInput: answers.value.length ? [...answers.value] : undefined,
       };
       const job = await runAction(plan.value.id, registrationAction[props.mode], props.token, payload, signal);
       submitted = true;
@@ -230,7 +220,6 @@ async function submit() {
     pending.value = "";
   }
 }
-watch(() => approval.existing, resetSecrets);
 watch(() => problem.value && [problem.value[0], f.value[problem.value[0]]], (current, last) => {
   if (current && last && current[0] === last[0] && current[1] !== last[1]) {
     problem.value = undefined;
@@ -311,21 +300,10 @@ onBeforeUnmount(() => {
               <span v-else-if="demo">仅使用演示数据，刷新后还原。请勿输入真实密码。</span>
               <span v-else>请核实来源。公开应用与门户共享站点权限。{{ !create ? "切换版本可能短暂中断服务。" : "展示前仍需满足准入要求。" }}</span>
             </p>
-            <InitialInput v-if="create && plan.startup === 'always' && ['node','image','compose'].includes(type)"
-              ref="initial" v-model="answers" :pending="!!pending" />
-            <template v-if="diary">
-              <label class="confirm-line"><input type="checkbox" class="select-row" v-model="approval.existing" :disabled="!!pending" />
-                数据卷已有访问口令，沿用原口令</label>
-              <div v-if="pinRequired" class="confirm-inputs">
-                <label>日记访问口令<input v-model="approval.diary" type="password" inputmode="numeric" maxlength="6"
-                  placeholder="6 位数字" autocomplete="new-password" :disabled="!!pending" /></label>
-                <label>再次输入日记口令<input v-model="approval.repeat" type="password" inputmode="numeric" maxlength="6"
-                  autocomplete="new-password" :disabled="!!pending" /></label>
-              </div>
-              <small v-if="pinRequired && approval.repeat && (approval.diary !== approval.repeat || !/^[0-9]{6}$/.test(approval.diary))" class="error">
-                请两次输入相同的六位数字
-              </small>
-            </template>
+            <p v-if="create && (type === 'managed-compose' || (plan.startup === 'always' && ['node','image','compose'].includes(type)))"
+              class="registration-hint" style="color:var(--muted)">
+              <Icon name="terminal" :size="17" />启动时如需交互，可在部署终端按提示回答。
+            </p>
             <div class="confirm-inputs">
               <label>输入 {{ plan.id }} 确认
                 <input v-model.trim="approval.id" autocomplete="off" :placeholder="plan.id" :disabled="!!pending" />

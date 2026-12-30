@@ -11,12 +11,11 @@ import (
 	"time"
 
 	"github.com/double-cloth-studio/PageHub/backend/internal/adapters"
+	"github.com/double-cloth-studio/PageHub/backend/internal/docker"
 	"github.com/double-cloth-studio/PageHub/backend/internal/gateway"
 	"github.com/double-cloth-studio/PageHub/backend/internal/manifests"
 	"github.com/double-cloth-studio/PageHub/backend/internal/registry"
 )
-
-var ErrInitialInput = errors.New("无法向新建 Web 容器发送输入，请确认启动方式、服务和标准输入支持")
 
 func webService(a registry.Record) string {
 	if a.Manifest.Kind == "image" {
@@ -39,7 +38,7 @@ type Options struct {
 	ExpectedID          string
 	ExpectedKind        string
 	ExpectedFingerprint string
-	InitialInput        []string `json:"-"`
+	Terminal            *docker.Terminal `json:"-"`
 }
 type Plan struct {
 	Preflight []adapters.PreflightCheck `json:"preflight,omitempty"`
@@ -161,8 +160,8 @@ func (i Importer) Import(ctx context.Context, archive string, opts Options) (pla
 		plan.Preflight = i.Adapter.PreflightExternal(ctx, a)
 	}
 	a.Adopted = opts.AdoptProject != "" || (old != nil && old.Adopted)
-	if len(opts.InitialInput) > 0 && (old != nil || opts.Update || opts.DryRun || a.Adopted || !m.OwnsContainers() || m.Startup != "always") {
-		return plan, ErrInitialInput
+	if opts.Terminal != nil && (old != nil || opts.Update || opts.DryRun || a.Adopted || !m.OwnsContainers() || m.Startup != "always") {
+		return plan, docker.ErrTerminal
 	}
 	if opts.DryRun {
 		// 仅在系统临时目录生成解析产物，正式目录、容器、路由均不变。
@@ -241,7 +240,7 @@ func (i Importer) Import(ctx context.Context, archive string, opts Options) (pla
 				return plan, err
 			}
 		}
-		if err = i.pinImages(ctx, a, len(opts.InitialInput) > 0); err != nil {
+		if err = i.pinImages(ctx, a, opts.Terminal != nil); err != nil {
 			return plan, err
 		}
 	}
@@ -316,21 +315,22 @@ func (i Importer) Import(ctx context.Context, archive string, opts Options) (pla
 	}
 	if (m.Startup == "always" || adoptionOriginal != nil) && m.OwnsContainers() {
 		started = true
-		if err = i.Adapter.Start(ctx, a); err != nil {
+		if opts.Terminal != nil {
+			closeTerminal, e := opts.Terminal.Start(ctx, a, webService(a))
+			if e != nil {
+				return plan, e
+			}
+			defer closeTerminal()
+		} else if err = i.Adapter.Start(ctx, a); err != nil {
 			return plan, err
-		}
-	}
-	if len(opts.InitialInput) > 0 {
-		if err = i.Adapter.Docker.SendInput(ctx, a, webService(a), opts.InitialInput); err != nil {
-			return plan, ErrInitialInput
 		}
 	}
 	stage = "STARTED"
 	if err = i.Gateway.Commit(ctx, next); err != nil {
 		return plan, err
 	}
-	if (m.Startup == "always" || adoptionOriginal != nil) && m.Visibility == "public" {
-		if err = i.WaitHealthy(ctx, a); err != nil {
+	if opts.Terminal != nil || (m.Startup == "always" || adoptionOriginal != nil) && m.Visibility == "public" {
+		if err = i.waitHealthy(ctx, a, opts.Terminal); err != nil {
 			return plan, err
 		}
 	}
@@ -343,16 +343,33 @@ func (i Importer) Import(ctx context.Context, archive string, opts Options) (pla
 }
 
 func (i Importer) WaitHealthy(ctx context.Context, a registry.Record) error {
+	return i.waitHealthy(ctx, a, nil)
+}
+func (i Importer) waitHealthy(ctx context.Context, a registry.Record, terminal *docker.Terminal) error {
 	ticker := time.NewTicker(time.Second)
 	defer ticker.Stop()
 	duration := 60 * time.Second
 	if a.Managed != nil {
 		duration = 180 * time.Second
 	}
-	ctx, cancel := context.WithTimeoutCause(ctx, duration, errors.New("应用健康检查超时，已启动回退流程"))
+	cause := errors.New("应用健康检查超时，已启动回退流程")
+	if terminal != nil {
+		duration = 5 * time.Minute
+		cause = docker.ErrTerminal
+	}
+	ctx, cancel := context.WithTimeoutCause(ctx, duration, cause)
 	defer cancel()
 	for {
-		if s := i.Adapter.Inspect(ctx, a); s.State == "healthy" {
+		if terminal != nil {
+			finished, closed := terminal.Status()
+			if closed {
+				return docker.ErrTerminal
+			}
+			if a.Manifest.Visibility == "private" && finished && i.Adapter.Inspect(ctx, a).Running {
+				return nil
+			}
+		}
+		if s := i.Adapter.Inspect(ctx, a); s.State == "healthy" && (terminal == nil || a.Manifest.Visibility != "private") {
 			return nil
 		}
 		select {

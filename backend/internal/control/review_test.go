@@ -13,34 +13,6 @@ import (
 	"github.com/double-cloth-studio/PageHub/backend/internal/registry"
 )
 
-func TestNewDiarySecretScope(t *testing.T) {
-	req := registrationRequest{Change: registration{Type: "managed-compose", Mode: "create"}, DiaryPassword: "005862"}
-	if req.validApproval() {
-		t.Fatal("预览不应接收口令")
-	}
-	req.Approved = "approved"
-	if !req.validApproval() {
-		t.Fatal("应接收首位为零的口令")
-	}
-	for _, mode := range []string{"replace", "remove"} {
-		req.Change.Mode = mode
-		if req.validApproval() {
-			t.Fatal("现有应用不允许改口令")
-		}
-	}
-	req.Change.Mode = "create"
-	for _, bad := range []string{"12345", "1234567", "abcdef", "123456\n"} {
-		req.DiaryPassword = bad
-		if req.validApproval() {
-			t.Fatal("口令格式未校验")
-		}
-	}
-	req.DiaryPassword = "005862"
-	req.Change.Type = "managed-static"
-	if req.validApproval() {
-		t.Fatal("其他类型不允许传入口令")
-	}
-}
 func TestExternalComposeReview(t *testing.T) {
 	if runtime.GOOS != "linux" {
 		t.Skip("使用 Linux 模拟 Compose")

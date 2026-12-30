@@ -6,6 +6,7 @@ import (
 	"os"
 
 	"github.com/double-cloth-studio/PageHub/backend/internal/desired"
+	"github.com/double-cloth-studio/PageHub/backend/internal/docker"
 )
 
 // 管理页面只能改已审核来源的公开资料和分支，不能提供工程配置或挂载。
@@ -83,8 +84,8 @@ func (s Service) PreviewApp(ctx context.Context, edit AppEdit) (AppCandidate, er
 
 func (c AppCandidate) Base() string { return c.base }
 
-func (s Service) ApplyApp(ctx context.Context, candidate AppCandidate, approved, initialPassword string) error {
-	// 仅用于本次调用，初始化口令不进入候选配置、审批摘要或任务快照。
-	s.initialPassword = &initialPassword
+func (s Service) ApplyApp(ctx context.Context, candidate AppCandidate, approved string, terminal *docker.Terminal) error {
+	s.fromManager = true
+	s.terminal = terminal
 	return s.apply(ctx, candidate.Plan, approved, "", &candidate)
 }
