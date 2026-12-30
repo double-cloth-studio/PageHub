@@ -21,6 +21,7 @@ test("配置文件使用字段白名单，兼容全局、局部和八类应用�
   const all = { ...emptyFile(), profile, projects, social:{enabled:false}, applications:apps.map(catalogTemplate) };
   const read = data => parseSettings(JSON.stringify(data));
   const example = parseSettings(await readFile(new URL("../../config/settings.example.json",import.meta.url),"utf8"));
+  assert.equal(example.profile.signature, profile.signature);
   assert.equal(example.applications[0].staticDir,"dist");
   const guide = example.applications[1];
   assert.equal(guide.github.directory, "dist");

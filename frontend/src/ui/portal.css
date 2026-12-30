@@ -129,6 +129,10 @@
   color: var(--muted);
   letter-spacing: 0.02em;
 }
+.signature-dot {
+  color: var(--brand);
+  font-weight: 600;
+}
 .launch-group {
   margin-top: clamp(28px, 4.5dvh, 44px);
 }

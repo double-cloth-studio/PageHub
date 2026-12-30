@@ -41,6 +41,14 @@ type Mode =
 const mode = ref<Mode>("HOME_AUTO");
 const panel = ref<"status" | "social" | "">("");
 const settings = ref<Presentation>(structuredClone(defaultPresentation));
+const signature = computed(() => {
+  const text = settings.value.profile.signature;
+  const motto = defaultPresentation.profile.signature;
+  // 旧版默认签名缺少末尾句点，仅在首页补齐，不更改保存的资料。
+  const prefix = motto.slice(0, -1);
+  const dot = text === motto || text === prefix;
+  return { text: dot ? prefix : text, dot };
+});
 const world = ref<InstanceType<typeof SnakeWorld>>();
 const universe = ref<InstanceType<typeof ProjectUniverse>>();
 const hero = ref<HTMLElement>();
@@ -569,7 +577,9 @@ onBeforeUnmount(() => {
                 <path fill="currentColor" d="M0 0h10v10H0z" />
               </svg>
             </h1>
-            <p v-if="settings.profile.signature">{{ settings.profile.signature }}</p>
+            <p v-if="signature.text">
+              {{ signature.text }}<span v-if="signature.dot" class="signature-dot">.</span>
+            </p>
           </div>
           <div class="hero-group launch-group">
             <button class="launch-button" @click="openProjects()">
