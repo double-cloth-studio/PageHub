@@ -5,6 +5,7 @@ import {
   assetUrl,
   defaultPresentation,
   imagePrefix,
+  maxBackgrounds,
   type DisplayProject,
   type Presentation,
 } from "../../models/presentation";
@@ -17,6 +18,7 @@ import { draftKey, mergeOrder, reorder, shiftSelected } from "./project-order";
 import { useProjectSort } from "./project-sort";
 import { uploadImage } from "./project-images";
 import ImagePicker from "./ImagePicker.vue";
+import BackgroundGallery from "./BackgroundGallery.vue";
 import ProjectIcon from "../../ui/ProjectIcon.vue";
 import ConfirmDialog from "../../ui/ConfirmDialog.vue";
 import TextEditor from "../../ui/TextEditor.vue";
@@ -48,12 +50,14 @@ const expanded = ref("");
 const failedAvatar = ref("");
 const uploading = ref("");
 const avatarKey = "@avatar";
+const backgroundKey = "@background";
 const imageErrors = ref(new Map<string, string>());
 const keywordInput = ref<{ id: string; text: string }>();
 const busy = computed(() => saving.value || !!uploading.value);
 const previews = ref(new Map<string, string>());
 const defaultAvatar = defaultPresentation.profile.avatarPath;
 const avatar = computed(() => preview(draft.value.profile.avatarPath));
+const backgrounds = computed(() => draft.value.profile.backgroundPaths ?? []);
 const byId = computed(() => new Map(props.apps.map((app) => [app.id, app])));
 const savedIcons = computed(
   () => new Map(props.settings.projects.map((item) => [item.id, item.iconPath])),
@@ -66,7 +70,7 @@ watch(
     const paths = saved.projects
       .filter((project) => isExample || !project.displayEnabled)
       .map((project) => project.iconPath);
-    if (isExample) paths.push(saved.profile.avatarPath);
+    if (isExample) paths.push(saved.profile.avatarPath, ...(saved.profile.backgroundPaths ?? []));
     const keep = new Set(paths);
     for (const path of previews.value.keys()) {
       if (!keep.has(path)) previews.value.delete(path);
@@ -120,7 +124,7 @@ async function upload(file: File, project?: DisplayProject) {
   uploading.value = key;
   imageErrors.value.delete(key);
   try {
-    const image = await uploadImage(file, props.token, signal, project?.appId);
+    const image = await uploadImage(file, props.token, signal, project ? { appId: project.appId } : {});
     if (signal.aborted) return;
     previews.value.set(image.path, image.preview);
     changeImage(image.path, project);
@@ -129,6 +133,42 @@ async function upload(file: File, project?: DisplayProject) {
     if (signal.aborted) return;
     if (sessionExpired(cause)) return emit("expired");
     imageErrors.value.set(key, cause instanceof Error ? cause.message : "图片上传失败");
+  } finally {
+    uploading.value = "";
+  }
+}
+function changeBackgrounds(paths: string[]) {
+  imageErrors.value.delete(backgroundKey);
+  for (const old of backgrounds.value) {
+    if (!paths.includes(old) && !props.settings.profile.backgroundPaths?.includes(old))
+      previews.value.delete(old);
+  }
+  draft.value.profile.backgroundPaths = paths;
+}
+async function uploadBackgrounds(files: File[]) {
+  if (busy.value || !files.length) return;
+  if (backgrounds.value.length + files.length > maxBackgrounds) {
+    imageErrors.value.set(backgroundKey, `最多上传 ${maxBackgrounds} 张，请减少选择或先移除图片`);
+    return;
+  }
+  uploading.value = backgroundKey;
+  imageErrors.value.delete(backgroundKey);
+  try {
+    // 逐张解码以限制峰值内存。整批成功后再更新草稿，避免半个图集被误保存。
+    const added = new Map<string, string>();
+    for (const file of files) {
+      const image = await uploadImage(file, props.token, signal, { background: true });
+      if (signal.aborted) return;
+      if (!backgrounds.value.includes(image.path)) added.set(image.path, image.preview);
+    }
+    if (!added.size) throw new Error("所选图片已在图集中");
+    for (const [path, src] of added) previews.value.set(path, src);
+    changeBackgrounds([...backgrounds.value, ...added.keys()]);
+    emit("notify", `已添加 ${added.size} 张背景图，保存后生效`);
+  } catch (cause) {
+    if (signal.aborted) return;
+    if (sessionExpired(cause)) return emit("expired");
+    imageErrors.value.set(backgroundKey, cause instanceof Error ? cause.message : "背景图上传失败");
   } finally {
     uploading.value = "";
   }
@@ -324,6 +364,14 @@ onBeforeUnmount(() => {
           >
           <input v-model="draft.profile.signature" placeholder="用一句话介绍自己" maxlength="140" />
         </label>
+        <BackgroundGallery
+          :paths="backgrounds"
+          :preview="preview"
+          :uploading="uploading === backgroundKey"
+          :error="imageErrors.get(backgroundKey)"
+          @change="changeBackgrounds"
+          @upload="uploadBackgrounds"
+        />
       </div>
       <div class="section-heading">
         <h2>项目排序</h2>

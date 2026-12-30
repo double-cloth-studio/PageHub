@@ -1,6 +1,6 @@
 import type { AppEntry } from "../../models/app";
 import type { DisplayProject, Presentation } from "../../models/presentation";
-import { imagePrefix } from "../../models/presentation";
+import { imagePrefix, maxBackgrounds } from "../../models/presentation";
 import { appType, applicationTypes, operations } from "./applications";
 import { githubProblem, initialForm, sourceSpec, type Form } from "./registration-form";
 import { draftKey } from "./project-order";
@@ -65,12 +65,11 @@ function fields(o: object, allowed: readonly string[]) {
 function string(v: unknown, max: number, required = false): asserts v is string {
   check(typeof v === "string" && (!required || v.trim()) && Array.from(v).length <= max && !v.includes("\0"), "字段为空、类型错误或超出长度限制");
 }
-function image(path: string, appId = "") {
+function image(path: string, slot: string) {
   string(path, 300, true);
-  const slot = appId ? "project-" + appId : "avatar";
-  check(/^\/assets\/[\w./-]+$/.test(path) && !path.includes("..") ||
+  check(/^\/assets\/[\w./-]+$/.test(path) && !path.includes("..") && (slot !== "background" || /\.[a-z0-9]+$/i.test(path)) ||
     path.startsWith(imagePrefix + slot + "-") && /^[a-f0-9]{64}\.png$/.test(path.slice((imagePrefix + slot + "-").length)),
-    "图片必须是站内资源并匹配当前项目");
+    "图片必须是站内资源并匹配当前用途");
 }
 function appID(value: string) {
   check(typeof value === "string" && /^[a-z][a-z0-9-]{1,47}$/.test(value) && !["self","pagehub"].includes(value), "无效的应用 ID");
@@ -107,10 +106,16 @@ export function parseSettings(text: string): SettingsFile {
   check(scopes.some(s => data[s.key] !== undefined), "没有可以导入的配置");
   if (data.profile !== undefined) {
     const p = data.profile;
-    fields(p, ["name","signature","avatarPath","githubUrl"]);
+    fields(p, ["name","signature","avatarPath","backgroundPaths","githubUrl"]);
     string(p.name,60,true);
     string(p.signature,140);
-    image(p.avatarPath);
+    image(p.avatarPath,"avatar");
+    if (p.backgroundPaths !== undefined) {
+      const paths = p.backgroundPaths;
+      check(Array.isArray(paths) && paths.length <= maxBackgrounds && new Set(paths).size === paths.length,
+        `背景图集最多 ${maxBackgrounds} 张，图片不能重复`);
+      for (const path of paths) image(path,"background");
+    }
     string(p.githubUrl,512,true);
     check(/^https:\/\/github\.com(?:\/[\w./-]*)?$/.test(p.githubUrl), "GitHub 地址无效");
   }
@@ -130,7 +135,7 @@ export function parseSettings(text: string): SettingsFile {
       check((p.sourceType === undefined || p.sourceType === "app") && typeof p.displayEnabled === "boolean");
       string(p.titleOverride,80);
       if (p.descriptionOverride !== undefined) string(p.descriptionOverride,200);
-      if (p.iconPath !== undefined && p.iconPath !== "") image(p.iconPath,p.appId);
+      if (p.iconPath !== undefined && p.iconPath !== "") image(p.iconPath,"project-" + p.appId);
       check(Array.isArray(p.keywords) && p.keywords.length <= 20);
       p.keywords.forEach(word => string(word,60));
       check(p.displayOrder === undefined || (Number.isInteger(p.displayOrder) && p.displayOrder >= 0), "展示位置格式无效");
@@ -156,7 +161,7 @@ export function parseSettings(text: string): SettingsFile {
 }
 
 export function imagePaths(data: Pick<SettingsFile, "profile"|"projects">) {
-  return [data.profile?.avatarPath, ...(data.projects || []).map(p => p.iconPath)]
+  return [data.profile?.avatarPath, ...(data.profile?.backgroundPaths ?? []), ...(data.projects || []).map(p => p.iconPath)]
     .filter((path): path is string => !!path?.startsWith(imagePrefix));
 }
 
@@ -175,7 +180,10 @@ export function mergeSettings(current: Presentation, apps: AppEntry[], data: Set
   const next: Presentation = { ...current, projects: [...current.projects] };
   const changes: string[] = [], skipped: string[] = [];
   if (selected.includes("profile") && data.profile) {
-    next.profile = { ...data.profile };
+    // 旧文件未包含背景字段时保留当前选择，显式空值才恢复默认山水。
+    next.profile = { ...current.profile, ...data.profile };
+    if (JSON.stringify(next.profile.backgroundPaths ?? []) !== JSON.stringify(current.profile.backgroundPaths ?? []))
+      changes.push(next.profile.backgroundPaths?.length ? "更新首页背景图集" : "恢复默认山水背景");
     const labels = { name:"显示名称", signature:"签名", avatarPath:"头像", githubUrl:"GitHub 地址" };
     for (const key of Object.keys(labels) as (keyof typeof labels)[])
       if (next.profile[key] !== current.profile[key]) changes.push(labels[key] + "　" + current.profile[key] + " → " + next.profile[key]);

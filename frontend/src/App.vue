@@ -530,6 +530,7 @@ onBeforeUnmount(() => {
       v-if="isExample || !adminMode"
       v-show="!adminMode"
       ref="world"
+      :backgrounds="adminMode ? undefined : settings.profile.backgroundPaths"
       :active="isGame || (mode === 'HOME_AUTO' && !paused && !panel)"
       @change="updateGame"
       @layout="universe?.prepare()"

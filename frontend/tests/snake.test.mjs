@@ -6,12 +6,44 @@ const { SnakeEngine, hamiltonian, automaticSpeed } = await loadModule(
   "../src/features/snake/engine.ts",
 );
 const { rippleDuration, rippleOpacity, wave } = await loadModule("../src/features/snake/effects.ts");
+const { createSlideClock, grayLevel, tileShade } = await loadModule("../src/features/snake/background.ts");
 const { limitProjectPan, projectLayout } = await loadModule(
   "../src/features/projects/project-layout.ts",
 );
 const { searchProjects } = await loadModule(
   "../src/features/projects/project-search.ts",
 );
+
+test("第 3 次进食或满 60 秒切图，共用重置，暂停时间不计入", () => {
+  const clock = createSlideClock();
+  assert.equal(clock.tick(0, false), undefined);
+  assert.equal(clock.tick(3500, true), undefined);
+  assert.equal(clock.tick(5000, true), undefined);
+  assert.equal(clock.tick(59000, true), "bite");
+  assert.equal(clock.tick(60000, true), undefined);
+  clock.pause();
+  assert.equal(clock.tick(160000, false), undefined);
+  assert.equal(clock.tick(218999, true), undefined);
+  assert.equal(clock.tick(219000, false), "timer");
+  assert.equal(clock.tick(219500, true), undefined);
+  assert.equal(clock.tick(220000, true), undefined);
+  assert.equal(clock.tick(279000, true), "bite");
+  assert.equal(clock.tick(279125, false), undefined);
+});
+
+test("背景按亮度换算，透明区域保留原色，资料区和反色时收窄色差", () => {
+  const pixels = new Uint8ClampedArray([255,0,0,255, 0,255,0,255, 0,0,255,255, 255,255,255,0]);
+  assert.deepEqual([0,4,8,12].map(i => grayLevel(pixels,i)), [54,182,18,96]);
+  for (const distance of [0,0.5,1,2]) {
+    const base = tileShade(distance);
+    assert.equal(tileShade(distance,96),base);
+    assert.equal(tileShade(distance,0,0),base);
+    assert.equal(tileShade(distance,255,0),base);
+    assert.ok(tileShade(distance,0) > base && base > tileShade(distance,255));
+  }
+  const range = distance => tileShade(distance,0) - tileShade(distance,255);
+  assert.ok(range(0) < range(1));
+});
 
 test("闭合回路覆盖偶数列棋盘，每一步均相邻", () => {
   for (const [columns, rows] of [

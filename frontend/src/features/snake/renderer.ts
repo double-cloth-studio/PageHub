@@ -1,4 +1,6 @@
 import { gsap } from "gsap";
+import { assetUrl, defaultBackgrounds, landscapeFocus } from "../../models/presentation";
+import { createSlideClock, sampleBackground, tileShade } from "./background";
 import type { Cell, SnakeEngine } from "./engine";
 import {
   drawBite,
@@ -12,7 +14,7 @@ import {
   wave,
 } from "./effects";
 
-// 背景只在尺寸、配色或被项目取走的格子发生变化时重画。前景单独清除，不复制整张棋盘。
+// 背景只在图片、尺寸、配色或被项目取走的格子发生变化时重画。前景移步时单独清除。
 export function createSnakeRenderer(
   host: HTMLElement,
   engine: SnakeEngine,
@@ -104,9 +106,9 @@ export function createSnakeRenderer(
     if (!tokens.has(name)) tokens.set(name, palette.getPropertyValue("--" + name).trim());
     return tokens.get(name)!;
   }
+  const snap = (value: number) => Math.round(value * density) / density;
+  // 共用物理像素端点，Canvas 与项目卡片从相同的格子边界起步。
   function tileBounds({ x, y }: Cell) {
-    // 共用物理像素端点，Canvas 与项目卡片从相同的格子边界起步。
-    const snap = (value: number) => Math.round(value * density) / density;
     const left = snap(x * cellWidth);
     const top = snap(y * cellHeight);
     const margin = snap(gap());
@@ -135,7 +137,100 @@ export function createSnakeRenderer(
     return tile;
   }
 
-  const colors = { tile: color("grid"), snake: color("tail") };
+  const colors = { tile: color("grid"), snake: color("tail"), detail: 1 };
+  // 细分只影响明暗，移动、碰撞、悬停和项目展开仍共用原来的方格。
+  const samples = 3;
+  let paths: string[] = [];
+  let pictures: { image: HTMLImageElement; focus?: number }[] = [];
+  let index = 0;
+  let levels: Uint8Array | undefined;
+  let clock = createSlideClock();
+  let transition: gsap.core.Tween | undefined;
+
+  function sample() {
+    const picture = pictures[index];
+    levels = undefined;
+    if (!picture) return;
+    try {
+      levels = sampleBackground(
+        picture.image, engine.columns * samples, engine.rows * samples, picture.focus,
+      );
+    } catch {
+      // 浏览器禁止读取画布像素时仍可使用原有渐变棋盘。
+    }
+  }
+
+  function samePaths(list: string[]) {
+    return paths.length === list.length && paths.every((path, i) => path === list[i]);
+  }
+
+  async function setBackgrounds(selection: string[] = []): Promise<void> {
+    const next = [...(selection.length ? selection : defaultBackgrounds)];
+    if (samePaths(next)) return;
+    paths = next;
+    transition?.kill();
+    clock = createSlideClock();
+    pictures = [];
+    index = 0;
+    // 首张就绪即展示，之后按顺序预载其余缩略图，跳过损坏的文件。
+    for (const path of next) {
+      const image = new Image();
+      image.src = assetUrl(path);
+      const loaded = await image.decode().then(() => true, () => false);
+      if (paths !== next) return;
+      if (!loaded) continue;
+      pictures.push({ image, focus: landscapeFocus[path] });
+      if (pictures.length === 1) {
+        sample();
+        drawGrid();
+        freezeGrid();
+      }
+    }
+    if (!pictures.length) {
+      if (!samePaths(defaultBackgrounds)) return setBackgrounds();
+      sample();
+      drawGrid();
+      freezeGrid();
+    }
+  }
+
+  // 仅过渡时保留旧棋盘的快照。进食从蛇头向外晕开，计时切换则沿斜线缓缓扫过。
+  function nextSlide(bite?: Cell) {
+    transition?.kill();
+    const old = !reducedMotion.matches && levels && document.createElement("canvas").getContext("2d");
+    if (old) {
+      old.canvas.width = background.canvas.width;
+      old.canvas.height = background.canvas.height;
+      old.fillStyle = color("page");
+      old.fillRect(0, 0, old.canvas.width, old.canvas.height);
+      old.drawImage(background.canvas, 0, 0);
+      context.canvas.before(old.canvas);
+      const x = bite ? (bite.x + 0.5) * 100 / engine.columns : 0;
+      const y = bite ? (bite.y + 0.5) * 100 / engine.rows : 0;
+      const gradient = bite
+        ? `radial-gradient(circle farthest-corner at ${x}% ${y}%`
+        : "linear-gradient(110deg";
+      const fade = { edge: -65 };
+      const remove = () => {
+        old.canvas.remove();
+        transition = undefined;
+      };
+      transition = gsap.to(fade, {
+        edge: 100,
+        duration: 1.8,
+        ease: "sine.inOut",
+        onUpdate() {
+          old.canvas.style.maskImage = `${gradient},transparent ${fade.edge}%,black ${fade.edge + 65}%)`;
+        },
+        onComplete: remove,
+        onInterrupt: remove,
+      });
+    }
+    index = (index + 1) % pictures.length;
+    sample();
+    drawGrid();
+  }
+
   function gap() {
     const side = Math.min(cellWidth, cellHeight);
     return Math.min(side / 3, Math.max(1, side * 0.045));
@@ -143,11 +238,13 @@ export function createSnakeRenderer(
 
   function resize(width: number, height: number) {
     clearEffects();
+    transition?.kill();
     cellWidth = width / engine.columns;
     cellHeight = height / engine.rows;
 
     boardWidth = width;
     boardHeight = height;
+    sample();
     density = Math.min(devicePixelRatio, 3);
     dirty.length = 0;
     tiles = new Array(engine.route.length);
@@ -168,8 +265,9 @@ export function createSnakeRenderer(
   }
   const shades = new Map<number, string>();
 
-  function tileColor(x: number, y: number) {
-    const shade = Math.round(Math.max(0, 1 - distance(x, y)) * 16);
+  function tileColor(x: number, y: number, dx = 1, dy = 1) {
+    const index = (y * samples + dy) * engine.columns * samples + x * samples + dx;
+    const shade = tileShade(distance(x, y), levels?.[index], colors.detail);
     if (!shades.has(shade))
       shades.set(shade, gsap.utils.interpolate(colors.tile, color("page"), shade / 32));
     return shades.get(shade)!;
@@ -178,12 +276,30 @@ export function createSnakeRenderer(
     host.classList.remove("frozen");
     shades.clear();
     background.clearRect(0, 0, boardWidth, boardHeight);
+    const margin = snap(gap());
     for (let y = 0; y < engine.rows; y++) {
       for (let x = 0; x < engine.columns; x++) {
         if (liftedCells.size && liftedCells.has(y * engine.columns + x)) continue;
         const rect = box(x, y);
         background.fillStyle = tileColor(x, y);
-        background.fillRect(rect.x, rect.y, rect.width, rect.height);
+        if (!levels) {
+          background.fillRect(rect.x, rect.y, rect.width, rect.height);
+          continue;
+        }
+        // 格缝只透出少量本格的颜色，在小屏上也能看清连续的山脊。
+        background.globalAlpha = 0.4;
+        background.fillRect(rect.x, rect.y, rect.width + margin, rect.height + margin);
+        background.globalAlpha = 1;
+        const w = snap(rect.width / samples);
+        const h = snap(rect.height / samples);
+        const xs = [0, w, rect.width - w, rect.width];
+        const ys = [0, h, rect.height - h, rect.height];
+        for (let dy = 0; dy < samples; dy++) {
+          for (let dx = 0; dx < samples; dx++) {
+            background.fillStyle = tileColor(x, y, dx, dy);
+            background.fillRect(rect.x + xs[dx], rect.y + ys[dy], xs[dx + 1] - xs[dx], ys[dy + 1] - ys[dy]);
+          }
+        }
       }
     }
   }
@@ -296,11 +412,15 @@ export function createSnakeRenderer(
       placed = false;
     }
 
+    const trigger = pictures.length > 1 && clock.tick(now, ate);
+    if (trigger) nextSlide(trigger === "bite" ? engine.cells[0] : undefined);
     if (engine.colorPhase !== colorPhase) {
+      transition?.kill();
       colorPhase = engine.colorPhase;
       gsap.to(colors, {
         tile: color(colorPhase ? "tail" : "grid"),
         snake: color(colorPhase ? "grid" : "tail"),
+        detail: colorPhase ? 0.1 : 1,
         duration: reducedMotion.matches ? 0 : 0.65,
         overwrite: true,
         onUpdate: () => {
@@ -313,10 +433,13 @@ export function createSnakeRenderer(
   }
   function stop() {
     clearEffects();
+    clock.pause();
+    transition?.kill();
     if (gsap.isTweening(colors)) {
       gsap.killTweensOf(colors);
       colors.tile = color(colorPhase ? "tail" : "grid");
       colors.snake = color(colorPhase ? "grid" : "tail");
+      colors.detail = colorPhase ? 0.1 : 1;
       drawGrid();
     }
     draw();
@@ -338,6 +461,7 @@ export function createSnakeRenderer(
   }
 
   function sources(count: number, bounds: DOMRectReadOnly) {
+    transition?.kill();
     if (!count) {
       restoreSources();
       return [];
@@ -375,6 +499,7 @@ export function createSnakeRenderer(
   }
 
   return {
+    setBackgrounds,
     resize,
     interact,
     ripple,
@@ -384,6 +509,8 @@ export function createSnakeRenderer(
     sources,
     restoreSources,
     dispose() {
+      paths = [];
+      transition?.kill();
       clearEffects();
       gsap.killTweensOf(colors);
     },

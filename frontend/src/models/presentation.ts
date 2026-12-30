@@ -4,8 +4,22 @@ export function assetUrl(path: string) {
 }
 
 export const imagePrefix = "/_pagehub/api/portal/images/";
+// 横向裁切的对齐位置，竖屏优先保留山峰、林线和海岸主体。
+export const landscapeFocus: Record<string, number> = {
+  "/assets/landscape.jpg": 0.5,
+  "/assets/li-river.jpg": 0.66,
+  "/assets/evergreen.jpg": 0.48,
+  "/assets/sunrise.jpg": 0.5,
+  "/assets/haystack.jpg": 0.75,
+  "/assets/yosemite.jpg": 0.24,
+  "/assets/yaquina.jpg": 0.83,
+  "/assets/mesa-arch.jpg": 0.19,
+};
+export const defaultBackgrounds = Object.keys(landscapeFocus);
+export const maxBackgrounds = 8;
 export interface ImageUpload {
   appId?: string;
+  background?: boolean;
   png: string;
 }
 
@@ -27,6 +41,7 @@ export interface Presentation {
     name: string;
     signature: string;
     avatarPath: string;
+    backgroundPaths?: string[];
     githubUrl: string;
   };
   projects: DisplayProject[];
@@ -38,6 +53,7 @@ export const defaultPresentation: Presentation = {
     name: "Double Cloth",
     signature: "Explore. Build. Create.",
     avatarPath: "/assets/avatar.webp",
+    backgroundPaths: [],
     githubUrl: "https://github.com/double-cloth-studio",
   },
   projects: [],

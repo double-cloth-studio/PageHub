@@ -39,6 +39,17 @@
           "maxLength": 300,
           "pattern": "^(?:/assets/(?!.*\\.\\.)[a-zA-Z0-9_./-]+|/_pagehub/api/portal/images/(?:avatar|project-[a-z][a-z0-9-]{1,47})-[a-f0-9]{64}\\.png)$"
         },
+        "backgroundPaths": {
+          "description": "按顺序轮播的首页方格背景，空数组使用内置山水，单张固定显示",
+          "type": "array",
+          "maxItems": 8,
+          "uniqueItems": true,
+          "items": {
+            "type": "string",
+            "maxLength": 300,
+            "pattern": "^(?:/assets/(?!.*\\.\\.)[a-zA-Z0-9_./-]+\\.[a-zA-Z0-9]+|/_pagehub/api/portal/images/background-[a-f0-9]{64}\\.png)$"
+          }
+        },
         "githubUrl": {
           "type": "string",
           "maxLength": 512,

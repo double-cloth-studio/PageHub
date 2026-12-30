@@ -57,14 +57,18 @@ if settings.exists():
             or not isinstance(value.get('projects', []), list)):
         raise SystemExit('展示配置格式无效')
     prefix = '/_pagehub/api/portal/images/'
-    paths = [value.get('profile', {}).get('avatarPath', '')]
+    profile = value.get('profile', {})
+    backgrounds = profile.get('backgroundPaths', [])
+    if not isinstance(backgrounds, list) or any(not isinstance(path, str) for path in backgrounds):
+        raise SystemExit('背景图集格式无效')
+    paths = [profile.get('avatarPath', ''), *backgrounds]
     paths.extend(item.get('iconPath', '') for item in value.get('projects', []))
     images = []
     for path in paths:
         if not path or not path.startswith(prefix):
             continue
         name = path[len(prefix):]
-        match = re.fullmatch(r'(?:avatar|project-[a-z][a-z0-9-]{1,47})-([a-f0-9]{64})\.png', name)
+        match = re.fullmatch(r'(?:avatar|background|project-[a-z][a-z0-9-]{1,47})-([a-f0-9]{64})\.png', name)
         file = root / 'portal/images' / name
         if not match or not file.is_file() or hashlib.sha256(file.read_bytes()).hexdigest() != match[1]:
             raise SystemExit('展示图片缺失或内容不符')

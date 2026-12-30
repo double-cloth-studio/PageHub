@@ -16,6 +16,15 @@ test("静态示例在标签页内完成管理、展示和弹幕操作，刷新�
   const fetch = t.mock.method(globalThis, "fetch", async () => assert.fail("不应发送真实请求"));
   const { request, loadCatalog, runAction, refreshStatuses } =
     await vite.ssrLoadModule("/src/api/client.ts");
+  const { defaultBackgrounds, landscapeFocus } = await vite.ssrLoadModule("/src/models/presentation.ts");
+  const credits = await readFile(new URL("../public/assets/landscape-LICENSE.txt", import.meta.url), "utf8");
+  assert.equal(defaultBackgrounds.length, 8);
+  for (const path of defaultBackgrounds) {
+    assert.ok(landscapeFocus[path] >= 0 && landscapeFocus[path] <= 1);
+    const jpeg = await readFile(new URL("../public" + path, import.meta.url));
+    assert.equal(jpeg.readUInt16BE(), 0xffd8);
+    assert.ok(credits.includes(path.slice("/assets/".length)));
+  }
   const signal = new AbortController().signal;
   const { entries: apps } = await loadCatalog("", signal);
   assert.equal(apps.length, 10);
@@ -75,17 +84,27 @@ test("静态示例在标签页内完成管理、展示和弹幕操作，刷新�
   const upload = (body) => request("/admin/api/portal/images", auth, "POST", signal, body);
   await assert.rejects(upload({ png: "bad" }), { status: 400 });
   await assert.rejects(upload({ png, appId: "unknown" }), { status: 400 });
+  await assert.rejects(upload({ png, appId: "docs", background: true }), { status: 400 });
+  const background = (await upload({ png, background: true })).path;
+  assert.match(background, /^\/_pagehub\/api\/portal\/images\/background-[a-f0-9]{64}\.png$/);
+  await assert.rejects(request(background), { status: 404 });
   draft.profile.avatarPath = (await upload({ png })).path;
   assert.match(draft.profile.avatarPath, /^\/_pagehub\/api\/portal\/images\/avatar-/);
   const icon = await upload({ png, appId: draft.projects[1].appId });
   draft.projects[1].iconPath = icon.path;
   draft.projects[0].displayEnabled = false;
   const save = () => request("/admin/api/portal", auth, "PUT", signal, draft);
+  for (const paths of [[draft.profile.avatarPath], [background,background], "bad"]) {
+    draft.profile.backgroundPaths = paths;
+    await assert.rejects(save(), { status: 400 });
+  }
+  draft.profile.backgroundPaths = [background, "/assets/sunrise.jpg"];
   assert.equal((await save()).revision, 2);
   await assert.rejects(save(), { status: 409 });
   const visible = await request("/_pagehub/api/portal");
   assert.equal(visible.profile.name, draft.profile.name);
   assert.equal(visible.profile.avatarPath, "data:image/png;base64," + png);
+  assert.deepEqual(visible.profile.backgroundPaths, ["data:image/png;base64," + png, "/assets/sunrise.jpg"]);
   assert.equal(visible.projects[0].iconPath, "data:image/png;base64," + png);
   assert.equal(visible.projects.length, 9);
 

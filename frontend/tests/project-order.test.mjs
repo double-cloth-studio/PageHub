@@ -19,6 +19,13 @@ test("排序还原和空字段不要求保存，标题、开关、头像和关�
     Object.assign(edited.projects[0], change);
     assert.notEqual(draftKey(initial), draftKey(edited));
   }
+  draft.profile.backgroundPaths = ["a", "b"];
+  assert.notEqual(draftKey(initial), draftKey(draft));
+  const saved = draftKey(draft);
+  draft.profile.backgroundPaths.reverse();
+  assert.notEqual(saved, draftKey(draft));
+  draft.profile.backgroundPaths = [];
+  assert.equal(draftKey(initial), draftKey(draft));
   draft.profile.avatarPath = "a";
   assert.notEqual(draftKey(initial), draftKey(draft));
 });

@@ -37,11 +37,13 @@
 | `GET /admin/api/jobs/{jobId}` | 查询 32 位十六进制 ID 对应的任务 |
 | `GET /admin/api/audit` | 合并任务、门户审计与可用的 Runner 运维记录。无参数时保留最近 200 条数组。带分页参数返回 `{jobs,total,partial}`，按游标分批合并全部可用运维记录。`partial=true` 表示部分运维记录暂不可用。支持 `q` 匹配应用、操作、任务、操作人、错误、提交和收据，`action`、`state` 精确匹配 |
 | `GET /admin/api/portal` | 完整展示配置 |
-| `POST /admin/api/portal/images` | 上传头像或项目图标，JSON 最大 2 MiB。成功返回 201 和 `{"path":"/_pagehub/api/portal/images/…png"}`，保留当前修订号 |
+| `POST /admin/api/portal/images` | 上传一张头像、背景图或项目图标，JSON 最大 2 MiB。成功返回 201 和 `{"path":"/_pagehub/api/portal/images/…png"}`，保留当前修订号 |
 | `GET /admin/api/portal/images/{name}` | 已保存配置中包含的图片，含隐藏项目。返回 `{"png":"…"}`，内容为 Base64 |
 | `PUT /admin/api/portal` | 提交完整展示配置，最大 256 KiB。校验准入和连续排序，内容有变化时 `revision` 加一并记录审计，原样提交不写盘。修订冲突返回 409，客户端保留草稿，重新加载前提示确认 |
 
-上传头像传 `{"png":"…"}`，项目图标传 `{"appId":"travel-diary","png":"…"}`。`png` 是不带 Data URL 前缀的 Base64。服务端限制头像和图标的宽高分别不超过 512 和 256 像素，解码后重新编码为 PNG。文件名包含用途、图标对应的应用 ID 和内容摘要。将返回路径填入 `profile.avatarPath` 或对应项目的 `iconPath`，随配置一起保存。不能跨项目引用或混用头像与图标。原有 `/assets/` 路径继续有效。
+上传头像传 `{"png":"…"}`，背景图传 `{"background":true,"png":"…"}`，项目图标传 `{"appId":"travel-diary","png":"…"}`。背景图不能指定项目。`png` 是不带 Data URL 前缀的 Base64。服务端限制头像最长边 512 像素，背景图和图标最长边 256 像素。图片解码后重新编码为 PNG，背景图统一转为不透明灰度图。文件名包含用途、图标对应的应用 ID 和内容摘要。将返回路径填入 `profile.avatarPath`、`profile.backgroundPaths` 数组或对应项目的 `iconPath`，随配置一起保存。不能跨项目或跨用途引用托管图片。原有 `/assets/` 路径继续有效。
+
+`profile.backgroundPaths` 按播放顺序列出最多 8 条不重复的路径，每条最长 300 字节。允许站内 `/assets/` 图片和已上传的 `/_pagehub/api/portal/images/background-<摘要>.png`。空数组恢复内置图集，单张固定显示。旧配置缺少该字段时默认使用内置图集，旧客户端提交时省略该字段会保留现有图集。保存前上传的文件不可公开读取，撤下后也不再公开。
 
 `start`、`stop`、`restart` 无需请求体。以下维护动作仅适用于托管应用或平台自更新，请求体最大 4 KiB，均需 `confirm_id` 与 `password` 重新核实操作范围和管理员身份，包括使用 Token 登录的场景。
 

@@ -2,7 +2,8 @@
 import { computed, onBeforeUnmount, onMounted, ref, shallowRef, watch } from "vue";
 import { request, sessionExpired } from "../../api/client";
 import type { AppEntry } from "../../models/app";
-import { imagePrefix, type Presentation } from "../../models/presentation";
+import { imagePrefix, type ImageUpload, type Presentation } from "../../models/presentation";
+import { uploadImage } from "./project-images";
 import Icon from "../../ui/Icon.vue";
 import SearchField from "../../ui/SearchField.vue";
 import TextEditor from "../../ui/TextEditor.vue";
@@ -157,10 +158,15 @@ async function download() {
   } catch (cause) { error(cause); }
   finally { busy.value = ""; }
 }
-async function restoreImage(path: string, appId?: string) {
+async function restoreImage(path: string, target: Omit<ImageUpload, "png"> = {}) {
   const png = file.value?.images?.[path];
   if (!png) return path;
-  const uploaded = await request<{ path: string }>("/admin/api/portal/images",props.token,"POST",signal,{appId,png});
+  if (target.background) {
+    const bytes = Uint8Array.from(atob(png), c => c.charCodeAt(0));
+    const photo = new File([bytes], "background.png", { type:"image/png" });
+    return (await uploadImage(photo,props.token,signal,target)).path;
+  }
+  const uploaded = await request<{ path: string }>("/admin/api/portal/images",props.token,"POST",signal,{...target,png});
   return uploaded.path;
 }
 async function save() {
@@ -193,8 +199,13 @@ async function save() {
       const local = new Set(imagePaths(current));
       if (subset.value.profile && !local.has(draft.profile.avatarPath))
         draft.profile.avatarPath = await restoreImage(draft.profile.avatarPath);
+      if (subset.value.profile && draft.profile.backgroundPaths) {
+        const paths = draft.profile.backgroundPaths;
+        for (const [index,path] of paths.entries())
+          if (!local.has(path)) paths[index] = await restoreImage(path, { background:true });
+      }
       for (const p of draft.projects) if (p.iconPath && !local.has(p.iconPath))
-        p.iconPath = await restoreImage(p.iconPath,p.appId);
+        p.iconPath = await restoreImage(p.iconPath,{ appId:p.appId });
       const result = await request<Presentation>("/admin/api/portal",props.token,"PUT",signal,draft);
       emit("saved",result);
       saved = true;
@@ -304,7 +315,7 @@ function info(scope: Scope) {
               {{ s.label }}<span>{{ s.key === 'projects' ? subset.projects?.length : s.key === 'applications' ? subset.applications?.length : info(s.key) }}</span>
             </li>
           </ul>
-          <p>导出当前已保存的设置，包含自定义头像和项目图标。应用模板取自管理目录，安装包、运行环境、主机路径和凭据不会写入文件。</p>
+          <p>导出当前已保存的设置，包含自定义头像、背景图集和项目图标。应用模板取自管理目录，安装包、运行环境、主机路径和凭据不会写入文件。</p>
         </template>
         <p v-if="blocked" class="warning">{{ blocked }}</p>
         <button v-if="socialFailed && subset.social" class="text-button" @click="readSocial()">重新读取弹幕设置</button>

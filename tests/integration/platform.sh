@@ -155,7 +155,10 @@ touch "$PAGEHUB_ROOT/state/portal/settings.lock"
 printf 'test-avatar' > "$work/avatar"
 avatar="avatar-$(sha256sum "$work/avatar" | cut -d ' ' -f1).png"
 cp "$work/avatar" "$image_dir/$avatar"
-printf '{"schemaVersion":1,"revision":1,"profile":{"avatarPath":"/_pagehub/api/portal/images/%s"}}\n' "$avatar" > "$settings"
+printf 'test-background' > "$work/background"
+background="background-$(sha256sum "$work/background" | cut -d ' ' -f1).png"
+cp "$work/background" "$image_dir/$background"
+printf '{"schemaVersion":1,"revision":1,"profile":{"avatarPath":"/_pagehub/api/portal/images/%s","backgroundPaths":["/assets/landscape.jpg","/_pagehub/api/portal/images/%s"]}}\n' "$avatar" "$background" > "$settings"
 bash "$scripts/portal-state.sh" backup
 snapshots=("$PAGEHUB_ROOT/backups"/portal-*)
 backup="${snapshots[0]}"
@@ -170,10 +173,11 @@ grep -v "$avatar" "$backup/SHA256SUMS" > "$work/no-image/SHA256SUMS"
 if bash "$scripts/portal-state.sh" restore "$work/no-image" 2>"$work/error"; then die '快照缺少已引用的头像应拒绝恢复'; fi
 [[ ! -s "$PAGEHUB_ROOT/state/units" ]] || die '图片缺失不应停服'
 echo '{"schemaVersion":1,"revision":2}' > "$settings"
-rm "$image_dir/$avatar"
+rm "$image_dir/$avatar" "$image_dir/$background"
 bash "$scripts/portal-state.sh" restore "$backup"
 grep -q '"revision":1' "$settings"
 cmp "$work/avatar" "$image_dir/$avatar"
+cmp "$work/background" "$image_dir/$background"
 bash "$scripts/portal-state.sh" restore "$PAGEHUB_ROOT/backups"/portal-before-restore-*
 grep -q '"revision":2' "$settings"
 grep -q '^start pagehub-social pagehub-manager$' "$PAGEHUB_ROOT/state/units"

@@ -3,7 +3,7 @@ import { onMounted, onUnmounted, ref, watch } from "vue";
 import { automaticSpeed, SnakeEngine, type Direction } from "./engine";
 import { createSnakeRenderer } from "./renderer";
 
-const props = defineProps<{ active: boolean }>();
+const props = defineProps<{ active: boolean; backgrounds?: string[] }>();
 const emit = defineEmits<{
   change: [mode: string, score: number, speed: number];
   layout: [];
@@ -56,6 +56,7 @@ function resize() {
   if (!engine) {
     engine = new SnakeEngine(columns, rows);
     renderer = createSnakeRenderer(host.value, engine, reducedMotion);
+    renderer?.setBackgrounds(props.backgrounds);
   } else if (rotating || engine.columns !== columns || engine.rows !== rows) {
     const rotation = landscape ? "clockwise" : "counterclockwise";
     engine.resize(columns, rows, rotating ? rotation : undefined);
@@ -159,6 +160,9 @@ defineExpose({
   restoreSources: () => renderer?.restoreSources(),
 });
 watch(() => props.active, syncClock);
+watch(() => props.backgrounds, (paths) => {
+  if (paths) renderer?.setBackgrounds(paths);
+});
 onMounted(() => {
   observer = new ResizeObserver(() => {
     cancelAnimationFrame(resizeFrame);

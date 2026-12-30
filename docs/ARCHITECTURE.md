@@ -19,7 +19,7 @@
 | `lifecycle`、`gateway`、`docker` | 生命周期、恢复和备份通过适配器或 Docker CLI 执行。网关校验候选配置，提交路由和公开快照。 |
 | `social` | 独立 SQLite WAL 服务，写入提交后广播。公开和管理接口使用不同的 Socket。 |
 
-门户的 [SnakeWorld.vue](../frontend/src/features/snake/SnakeWorld.vue) 处理输入、视口与计时。[engine.ts](../frontend/src/features/snake/engine.ts) 负责游戏规则和自动寻路，棋盘尺寸变化时重建搜索缓冲区。[renderer.ts](../frontend/src/features/snake/renderer.ts) 分层绘制棋盘与前景，进食动效和移步只清理上一帧画过的区域。
+门户的 [SnakeWorld.vue](../frontend/src/features/snake/SnakeWorld.vue) 处理输入、视口与计时。[engine.ts](../frontend/src/features/snake/engine.ts) 负责游戏规则和自动寻路，棋盘尺寸变化时重建搜索缓冲区。[background.ts](../frontend/src/features/snake/background.ts) 负责背景灰度取样、明暗映射和轮播计数，复用游戏步进时钟。[renderer.ts](../frontend/src/features/snake/renderer.ts) 分层绘制棋盘与前景，进食动效和移步只清理上一帧画过的区域。切图期间临时保留旧棋盘快照，不复制前景。
 
 ## 三条主路径
 

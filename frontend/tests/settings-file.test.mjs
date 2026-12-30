@@ -50,7 +50,23 @@ test("配置文件使用字段白名单，兼容全局、局部和八类应用�
   const image = imagePrefix + "avatar-" + "a".repeat(64)+".png";
   const custom = read({...emptyFile(),profile:{...profile,avatarPath:image}, images:{[image]:"iVBORw0KGgo="}});
   assert.deepEqual(imagePaths(custom),[image]);
+  const backgroundPath = imagePrefix + "background-" + "b".repeat(64) + ".png";
+  const backgroundPaths = [backgroundPath, imagePrefix + "background-" + "c".repeat(64) + ".png"];
+  const landscape = read({...emptyFile(),profile:{...profile,backgroundPaths},images:{[backgroundPath]:"iVBORw0KGgo="}});
+  assert.deepEqual(imagePaths(landscape),backgroundPaths);
+  const edited = mergeSettings(current,apps,landscape,["profile"],false);
+  assert.equal(edited.changed,true);
+  assert.deepEqual(edited.changes,["更新首页背景图集"]);
+  assert.deepEqual(mergeSettings(edited.next,apps,all,["profile"],false).next.profile.backgroundPaths,[]);
+  const old = read({...all,profile:{...profile,backgroundPaths:undefined}});
+  assert.equal(mergeSettings(edited.next,apps,old,["profile"],false).changed,false);
   for (const data of [
+    {...all,profile:{...profile,backgroundPaths:[image]}}, {...all,profile:{...profile,avatarPath:backgroundPath}},
+    {...all,profile:{...profile,backgroundPaths:["https://example.org/image.png"]}},
+    {...all,profile:{...profile,backgroundPaths:["/assets/../x.png"]}},
+    {...all,profile:{...profile,backgroundPaths:["/assets/"]}},
+    {...all,profile:{...profile,backgroundPaths:[backgroundPath,backgroundPath]}},
+    {...all,profile:{...profile,backgroundPaths:Array.from({length:9},(_,i)=>`/assets/${i}.png`)}},
     {...all,version:2}, {...all,token:"bad"}, {...all,profile:{...profile,avatarPath:"/assets/../admin/x"}},
     {...all,profile:{...profile,githubUrl:"javascript:alert(1)"}}, {...all,social:{enabled:"false"}},
     {...all,images:{unused:"iVBORw0KGgo="}}, {...all,projects:[projects[0],projects[0]]},

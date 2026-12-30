@@ -16,10 +16,11 @@ import (
 )
 
 type Profile struct {
-	Name       string `json:"name"`
-	Signature  string `json:"signature"`
-	AvatarPath string `json:"avatarPath"`
-	GithubURL  string `json:"githubUrl"`
+	Name            string   `json:"name"`
+	Signature       string   `json:"signature"`
+	AvatarPath      string   `json:"avatarPath"`
+	BackgroundPaths []string `json:"backgroundPaths"`
+	GithubURL       string   `json:"githubUrl"`
 }
 type Project struct {
 	ID                  string   `json:"id"`
@@ -75,6 +76,9 @@ func readSettings(store registry.Store) (Settings, error) {
 	if settings.SchemaVersion != 1 {
 		return settings, errors.New("展示配置版本不支持")
 	}
+	if settings.Profile.BackgroundPaths == nil {
+		settings.Profile.BackgroundPaths = []string{}
+	}
 	return settings, nil
 }
 
@@ -87,7 +91,10 @@ func Load(store registry.Store) (Settings, error) {
 }
 
 func defaults(store registry.Store) (Settings, error) {
-	settings := Settings{SchemaVersion: 1, Revision: 0, Profile: Profile{Name: "Double Cloth", Signature: "Explore. Build. Create.", AvatarPath: "/assets/avatar.webp", GithubURL: "https://github.com/double-cloth-studio"}, Projects: []Project{}}
+	settings := Settings{SchemaVersion: 1, Projects: []Project{}, Profile: Profile{
+		Name: "Double Cloth", Signature: "Explore. Build. Create.", AvatarPath: "/assets/avatar.webp",
+		BackgroundPaths: []string{}, GithubURL: "https://github.com/double-cloth-studio",
+	}}
 	apps, loadErr := store.Load()
 	if loadErr != nil {
 		return settings, loadErr
@@ -139,11 +146,15 @@ func Save(store registry.Store, next Settings) (Settings, error) {
 	if current.Revision != next.Revision {
 		return next, ErrConflict
 	}
+	// 旧管理端不会提交图集。显式提交空数组才恢复内置山水。
+	if next.Profile.BackgroundPaths == nil {
+		next.Profile.BackgroundPaths = current.Profile.BackgroundPaths
+	}
 	if err = validate(store, next); err != nil {
 		return next, err
 	}
 	sort.Slice(next.Projects, func(i, j int) bool { return next.Projects[i].DisplayOrder < next.Projects[j].DisplayOrder })
-	if current.Profile == next.Profile && slices.EqualFunc(current.Projects, next.Projects, sameProject) {
+	if sameProfile(current.Profile, next.Profile) && slices.EqualFunc(current.Projects, next.Projects, sameProject) {
 		return current, nil
 	}
 	next.Revision++
@@ -155,6 +166,11 @@ func Save(store registry.Store, next Settings) (Settings, error) {
 		cleanImages(store, next, current)
 	}
 	return next, err
+}
+
+func sameProfile(a, b Profile) bool {
+	return a.Name == b.Name && a.Signature == b.Signature && a.AvatarPath == b.AvatarPath &&
+		a.GithubURL == b.GithubURL && slices.Equal(a.BackgroundPaths, b.BackgroundPaths)
 }
 
 // 旧配置省略 sourceType 时也表示应用。可选关键词的空数组与 nil 等价。
@@ -172,8 +188,17 @@ func validate(store registry.Store, settings Settings) error {
 	if settings.SchemaVersion != 1 || len(settings.Projects) > 500 || utf8.RuneCountInString(strings.TrimSpace(settings.Profile.Name)) < 1 || utf8.RuneCountInString(settings.Profile.Name) > 60 || utf8.RuneCountInString(settings.Profile.Signature) > 140 {
 		return errors.New("资料无效，请检查显示名称和签名")
 	}
-	if !validImage(store, settings.Profile.AvatarPath, "") {
+	if !validImage(store, settings.Profile.AvatarPath, "avatar") {
 		return errors.New("头像无效或已过期，请重新上传")
+	}
+	paths := settings.Profile.BackgroundPaths
+	if len(paths) > 8 {
+		return errors.New("背景图集最多 8 张")
+	}
+	for i, path := range paths {
+		if len(path) > 300 || slices.Contains(paths[:i], path) || !validImage(store, path, "background") {
+			return errors.New("背景图重复、无效或已过期，请重新选择")
+		}
 	}
 	github, err := url.Parse(settings.Profile.GithubURL)
 	if err != nil || github.Scheme != "https" || github.Host != "github.com" || github.User != nil {
@@ -193,7 +218,7 @@ func validate(store registry.Store, settings Settings) error {
 		if (project.SourceType != "" && project.SourceType != "app") || utf8.RuneCountInString(project.DescriptionOverride) > 200 {
 			return errors.New("项目来源或描述无效")
 		}
-		if project.IconPath != "" && !validImage(store, project.IconPath, project.AppID) {
+		if project.IconPath != "" && !validImage(store, project.IconPath, "project-"+project.AppID) {
 			return errors.New("项目图标无效或已过期，请重新上传")
 		}
 		if !validID(project.ID) {

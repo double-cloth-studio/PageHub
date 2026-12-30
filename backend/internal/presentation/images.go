@@ -5,10 +5,14 @@ import (
 	"crypto/sha256"
 	"errors"
 	"fmt"
+	"image"
+	"image/color"
 	"image/png"
 	"log"
+	"math"
 	"os"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 
@@ -18,24 +22,38 @@ import (
 
 const ImagePrefix = "/_pagehub/api/portal/images/"
 
-var imageName = regexp.MustCompile(`^(avatar|project-[a-z][a-z0-9-]{1,47})-[a-f0-9]{64}\.png$`)
+var imageName = regexp.MustCompile(`^(avatar|background|project-[a-z][a-z0-9-]{1,47})-[a-f0-9]{64}\.png$`)
 
 type ImageUpload struct {
-	AppID string `json:"appId,omitempty"`
-	PNG   []byte `json:"png"`
+	AppID      string `json:"appId,omitempty"`
+	Background bool   `json:"background,omitempty"`
+	PNG        []byte `json:"png"`
 }
 
-func imageSlot(appID string) string {
-	if appID == "" {
-		return "avatar"
+// 与前端 grayLevel 使用相同的亮度权重与中性灰。RGBA 已预乘透明度，补上底色即可。
+func grayscaleBackground(src image.Image) *image.Gray {
+	bounds := src.Bounds()
+	dst := image.NewGray(bounds)
+	for y := bounds.Min.Y; y < bounds.Max.Y; y++ {
+		for x := bounds.Min.X; x < bounds.Max.X; x++ {
+			r, g, b, a := src.At(x, y).RGBA()
+			light := (0.2126*float64(r) + 0.7152*float64(g) + 0.0722*float64(b)) / 257
+			gray := light + 96*(1-float64(a)/65535)
+			dst.SetGray(x, y, color.Gray{Y: uint8(math.Round(gray))})
+		}
 	}
-	return "project-" + appID
+	return dst
 }
 
 // 图片按用途和内容命名。上传只保存文件，配置提交后才允许公开访问。
 func UploadImage(store registry.Store, upload ImageUpload) (string, error) {
-	limit := 512
-	if upload.AppID != "" {
+	slot, limit := "avatar", 512
+	if upload.Background {
+		if upload.AppID != "" {
+			return "", errors.New("背景图不能指定项目")
+		}
+		slot, limit = "background", 256
+	} else if upload.AppID != "" {
 		if !manifests.IDPattern.MatchString(upload.AppID) {
 			return "", errors.New("项目标识无效")
 		}
@@ -43,7 +61,7 @@ func UploadImage(store registry.Store, upload ImageUpload) (string, error) {
 		if err != nil || !DisplayReady(store, app) {
 			return "", errors.New("项目暂不可展示")
 		}
-		limit = 256
+		slot, limit = "project-"+upload.AppID, 256
 	}
 	config, err := png.DecodeConfig(bytes.NewReader(upload.PNG))
 	if err != nil || config.Width > limit || config.Height > limit {
@@ -53,12 +71,15 @@ func UploadImage(store registry.Store, upload ImageUpload) (string, error) {
 	if err != nil {
 		return "", errors.New("图片内容无效")
 	}
+	if upload.Background {
+		img = grayscaleBackground(img)
+	}
 	// 重新编码，去掉元数据、额外数据块和文件尾部内容。
 	var data bytes.Buffer
 	if err := png.Encode(&data, img); err != nil {
 		return "", errors.New("图片处理失败")
 	}
-	name := fmt.Sprintf("%s-%x.png", imageSlot(upload.AppID), sha256.Sum256(data.Bytes()))
+	name := fmt.Sprintf("%s-%x.png", slot, sha256.Sum256(data.Bytes()))
 	unlock, err := registry.Lock(store.Path("state", "portal", "settings.lock"))
 	if err != nil {
 		return "", errors.New("展示配置正在写入，请稍后重试")
@@ -70,13 +91,13 @@ func UploadImage(store registry.Store, upload ImageUpload) (string, error) {
 	return ImagePrefix + name, nil
 }
 
-func validImage(store registry.Store, path, appID string) bool {
+func validImage(store registry.Store, path, slot string) bool {
 	if localAsset(path) {
 		return true
 	}
 	name, ok := strings.CutPrefix(path, ImagePrefix)
 	parts := imageName.FindStringSubmatch(name)
-	if !ok || parts == nil || parts[1] != imageSlot(appID) {
+	if !ok || parts == nil || parts[1] != slot {
 		return false
 	}
 	info, err := os.Lstat(store.Path("state", "portal", "images", name))
@@ -94,7 +115,8 @@ func ReadImage(store registry.Store, name string, admin bool) ([]byte, error) {
 	}
 	// 按文件名定位单个项目，只对该项目复核与公开目录相同的准入条件。
 	path := ImagePrefix + name
-	allowed := parts[1] == "avatar" && settings.Profile.AvatarPath == path
+	allowed := parts[1] == "avatar" && settings.Profile.AvatarPath == path ||
+		parts[1] == "background" && slices.Contains(settings.Profile.BackgroundPaths, path)
 	if appID, ok := strings.CutPrefix(parts[1], "project-"); ok {
 		for _, project := range settings.Projects {
 			if project.AppID != appID || project.IconPath != path {
@@ -127,8 +149,12 @@ func cleanImages(store registry.Store, current, previous Settings) {
 		log.Printf("读取展示图片目录失败: %v", err)
 		return
 	}
-	keep := map[string]bool{current.Profile.AvatarPath: true, previous.Profile.AvatarPath: true}
+	keep := map[string]bool{}
 	for _, version := range []Settings{current, previous} {
+		keep[version.Profile.AvatarPath] = true
+		for _, path := range version.Profile.BackgroundPaths {
+			keep[path] = true
+		}
 		for _, project := range version.Projects {
 			keep[project.IconPath] = true
 		}

@@ -4,6 +4,8 @@ import { draftKey } from "../src/features/admin/project-order";
 import { githubProblem, sourceSpec } from "../src/features/admin/registration-form";
 import type { AppEntry, GitHubSource, GitHubVersion, Job, MaintenanceAction } from "../src/models/app";
 import {
+  defaultBackgrounds,
+  maxBackgrounds,
   defaultPresentation,
   imagePrefix,
   type ImageUpload,
@@ -179,12 +181,15 @@ export function createDemoApi({
   const uploads = new Map<string, ImageUpload>();
   const images = new Set([
     settings.profile.avatarPath,
+    ...defaultBackgrounds,
     "/assets/projects/travel-diary.svg",
     "/assets/projects/whalgebra.svg",
   ]);
-  function validImage(path: string, appId?: string) {
-    if (uploads.has(path)) return uploads.get(path)?.appId === appId;
-    return example ? images.has(path) : path?.startsWith("/assets/");
+  function validImage(path: string, appId?: string, background = false) {
+    if (typeof path !== "string") return false;
+    const image = uploads.get(path);
+    if (image) return !!image.background === background && image.appId === appId;
+    return example ? images.has(path) : /^\/assets\/[\w./-]+\.[a-z0-9]+$/i.test(path) && !path.includes("..");
   }
   // Pages 没有图片服务器，在公开预览里用当前标签页中的图片替换地址。
   function publicImage(path?: string) {
@@ -413,7 +418,9 @@ export function createDemoApi({
     }
 
     if (url === uploadPath && method === "POST") {
-      const { appId, png } = payload;
+      const { appId, background, png } = payload;
+      if ((background !== undefined && typeof background !== "boolean") || (background && appId))
+        return failure(400, "背景图用途无效");
       if (appId !== undefined && !apps.some((app) => app.id === appId))
         return failure(400, "项目暂不可展示");
       if (typeof png !== "string" || !png.startsWith("iVBORw0KGgo"))
@@ -421,15 +428,16 @@ export function createDemoApi({
       try {
         const data = Uint8Array.from(atob(png), (char) => char.charCodeAt(0));
         const header = new DataView(data.buffer);
-        const limit = appId ? 256 : 512;
+        const limit = appId || background ? 256 : 512;
         if ([header.getUint32(16), header.getUint32(20)].some((size) => !size || size > limit))
           return failure(400, "图片尺寸无效");
         const digest = await crypto.subtle.digest("SHA-256", data);
         const hash = Array.from(new Uint8Array(digest), (n) =>
           n.toString(16).padStart(2, "0"),
         ).join("");
-        const path = imagePrefix + (appId ? "project-" + appId : "avatar") + "-" + hash + ".png";
-        uploads.set(path, { appId, png });
+        const slot = appId ? "project-" + appId : background ? "background" : "avatar";
+        const path = imagePrefix + slot + "-" + hash + ".png";
+        uploads.set(path, { appId, background, png });
         record("portal", "portal.image");
         return Response.json({ path }, { status: 201 });
       } catch {
@@ -441,6 +449,7 @@ export function createDemoApi({
       const image = uploads.get(path);
       const shown =
         settings.profile.avatarPath === path ||
+        settings.profile.backgroundPaths?.includes(path) ||
         settings.projects.some((p) => p.iconPath === path && (p.displayEnabled || admin));
       if (!image || !shown) return failure(404, "图片不存在");
       if (admin) return Response.json({ png: image.png });
@@ -462,13 +471,16 @@ export function createDemoApi({
       )
         return failure(400, "展示配置格式无效");
       if (revision !== settings.revision) return failure(409, "展示配置已被修改，请重新加载");
+      const paths = profile.backgroundPaths ?? settings.profile.backgroundPaths ?? [];
       if (
         !profile.name.trim() ||
         !validImage(profile.avatarPath) ||
+        !Array.isArray(paths) || paths.length > maxBackgrounds || new Set(paths).size !== paths.length ||
+        paths.some((path) => !validImage(path, undefined, true) || path.length > 300) ||
         projects.some((p) => p.iconPath && !validImage(p.iconPath, p.appId))
       )
-        return failure(400, "请检查显示名称、头像和项目图标");
-      const next = { schemaVersion, profile, projects, revision: revision + 1 };
+        return failure(400, "请检查显示名称、头像、背景图和项目图标");
+      const next = { schemaVersion, profile: { ...profile, backgroundPaths: paths }, projects, revision: revision + 1 };
       if (draftKey(settings) === draftKey(next)) return Response.json(settings);
       settings = next;
       record("portal", "portal.update");
@@ -478,7 +490,11 @@ export function createDemoApi({
     if (get && url === "/_pagehub/api/portal")
       return Response.json({
         ...settings,
-        profile: { ...settings.profile, avatarPath: publicImage(settings.profile.avatarPath) },
+        profile: {
+          ...settings.profile,
+          avatarPath: publicImage(settings.profile.avatarPath),
+          backgroundPaths: settings.profile.backgroundPaths?.map((path) => publicImage(path)),
+        },
         projects: settings.projects
           .filter((p) => p.displayEnabled && !privateApps.has(p.appId) && apps.some((a) => a.id === p.appId))
           .map((p) => ({ ...p, iconPath: publicImage(p.iconPath) })),

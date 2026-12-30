@@ -1,0 +1,52 @@
+PageHub 首页背景图集
+
+下列文件使用 Wikimedia Commons 提供的 330 像素宽缩略图。页面展示时按窗口裁切，
+将亮度映射为方格的明暗，并在图片之间做渐变。照片各自的许可和署名如下。
+
+landscape.jpg
+Reflection on Lake McDonald (7198413770)
+David Restivo, NPS / GlacierNPS
+https://commons.wikimedia.org/wiki/File:Reflection_on_Lake_McDonald_%287198413770%29.jpg
+CC BY 2.0 · https://creativecommons.org/licenses/by/2.0/
+
+li-river.jpg
+Li River, mountain tops in the fog (6169746265)
+Arian Zwegers
+https://commons.wikimedia.org/wiki/File:Li_River%2C_mountain_tops_in_the_fog_%286169746265%29.jpg
+CC BY 2.0 · https://creativecommons.org/licenses/by/2.0/
+
+evergreen.jpg
+Evergreen forest wreathed in fog (Unsplash)
+Milo McDowell
+https://commons.wikimedia.org/wiki/File:Evergreen_forest_wreathed_in_fog_%28Unsplash%29.jpg
+CC0 1.0 · https://creativecommons.org/publicdomain/zero/1.0/
+
+sunrise.jpg
+Sunrise at Many Glacier
+NPS Photo / Tim Rains
+https://commons.wikimedia.org/wiki/File:Sunrise_at_Many_Glacier_%28995eb22d-1dd8-b71b-0bef-cb8eeaf1a0f5%29.jpg
+美国国家公园管理局作品，在美国属于公有领域。
+
+haystack.jpg
+Haystack Rock at sunset
+Joe Valentine
+https://commons.wikimedia.org/wiki/File:Haystack_Rock_at_sunset.jpg
+CC0 1.0 · https://creativecommons.org/publicdomain/zero/1.0/
+
+yosemite.jpg
+Tunnel View, Yosemite, on a snowy morning (13554962825)
+Robbie Shade
+https://commons.wikimedia.org/wiki/File:Tunnel_View%2C_Yosemite%2C_on_a_snowy_morning_%2813554962825%29.jpg
+CC BY 2.0 · https://creativecommons.org/licenses/by/2.0/
+
+yaquina.jpg
+Sunset at Yaquina Head
+BLM Oregon & Washington
+https://commons.wikimedia.org/wiki/File:Sunset_at_Yaquina_Head.jpg
+CC BY 2.0 · https://creativecommons.org/licenses/by/2.0/
+
+mesa-arch.jpg
+National Park Service (48754600317) · Mesa Arch
+NPS Natural Resources
+https://commons.wikimedia.org/wiki/File:National_Park_Service_%2848754600317%29.jpg
+美国国家公园管理局作品，在美国属于公有领域。

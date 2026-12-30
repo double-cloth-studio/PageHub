@@ -3,7 +3,7 @@ import type { DisplayProject, Presentation } from "../../models/presentation";
 // 位置只由当前数组决定。空的可选字段、恢复默认图标和旧版省略的来源都等价。
 export function draftKey({ profile, projects }: Presentation) {
   return JSON.stringify([
-    profile.name, profile.signature, profile.avatarPath, profile.githubUrl,
+    profile.name, profile.signature, profile.avatarPath, profile.backgroundPaths ?? [], profile.githubUrl,
     projects.map((p) => [
       p.id, p.appId, p.sourceType || "app", p.titleOverride || "", p.descriptionOverride || "",
       p.iconPath || "", p.displayEnabled, p.keywords ?? [],
