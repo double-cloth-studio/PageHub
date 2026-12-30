@@ -6,7 +6,7 @@ PageHub 用同一组方格连接身份、游戏与项目。品牌标志的红格
 
 - [Linear 的界面重构](https://linear.app/now/how-we-redesigned-the-linear-ui)、[Geist 色阶](https://vercel.com/geist/colors)和 [Geist Pixel](https://vercel.com/blog/introducing-geist-pixel)用于校准界面层级、交互状态与像素节奏。基础变量和控件在 `src/ui/styles.css`，门户、项目画布和管理端各自维护布局。
 - 参考 [Bruno Simon 的交互作品集](https://bruno-simon.com/)、[tldraw 的镜头控制](https://tldraw.dev/sdk-features/camera)和 [Raycast 的键盘交互](https://www.raycast.com/)，保留自由探索，提供等效的列表与搜索入口。
-- 后台参考 [Carbon 表格](https://carbondesignsystem.com/components/data-table/usage/)与[动效规范](https://carbondesignsystem.com/elements/motion/overview/)，把低频操作收进行内展开区。中文和数字排版参考 [Ant Design 字体规范](https://ant.design/docs/spec/font-cn/)。按 [WCAG 2.2](https://www.w3.org/TR/WCAG22/) 和 [WAI-ARIA 对话框模式](https://www.w3.org/WAI/ARIA/apg/patterns/dialog-modal/)检查焦点、对比度和持续运动。
+- 后台参考 [Carbon 表格](https://carbondesignsystem.com/components/data-table/usage/)与[动效规范](https://carbondesignsystem.com/elements/motion/overview/)，把低频操作收进「更多」浮层。中文和数字排版参考 [Ant Design 字体规范](https://ant.design/docs/spec/font-cn/)。按 [WCAG 2.2](https://www.w3.org/TR/WCAG22/) 和 [WAI-ARIA 对话框模式](https://www.w3.org/WAI/ARIA/apg/patterns/dialog-modal/)检查焦点、对比度和持续运动。
 
 间距以 4px 为基准。普通控件圆角 8px，卡片 10px，浮层 14px。正文 14–16px，辅助信息至少 12px。按压、悬停、面板和重排分别约为 100、160、240、300 毫秒。项目从原格展开，错峰时间限制在 120 毫秒内。
 
@@ -25,7 +25,7 @@ PageHub 用同一组方格连接身份、游戏与项目。品牌标志的红格
 | 操作 | 结果 |
 | --- | --- |
 | `/` 或 `Ctrl/Cmd + K` | 聚焦搜索，按名称、描述、路径和关键词即时筛选，列表与画布共享结果 |
-| 上下方向键、回车 | 在结果之间移动焦点，镜头跟随。搜索框内回车打开首项 |
+| 上下方向键、回车 | 在结果之间移动焦点，画布镜头跟随，列表在自身边框内滚动。搜索框内回车打开首项 |
 | `Esc` | 先关闭对话框或清空搜索，再返回主页并恢复入口焦点。也支持浏览器后退 |
 | 比例数字、回到中心 | 两个按钮都将当前搜索结果移回中心并恢复 100% 缩放 |
 | 游戏中按空格 | 暂停或继续。按钮获得焦点时保留原生按键行为 |
@@ -38,7 +38,7 @@ Dock 在刷新、静态清单或读取失败时单独说明数据状态。已确
 
 ## 本地预览
 
-使用 `npm run example` 或[访问在线示例](https://double-cloth-studio.github.io/PageHub/)可体验十个项目。所有示例项目默认按类别显示像素图标，Travel Diary 和 Whalgebra 分别复用笔记与工具图标。首页右上角的「管理演示」直接进入模拟管理端，点击「返回门户」或管理端标志即可在当前标签页查看修改。维护操作仍需核对应用 ID，无需输入密码。展示编辑器可手动指定 `/assets/avatar.webp`、`/assets/projects/travel-diary.svg` 和 `/assets/projects/whalgebra.svg`。刷新恢复初始数据。
+使用 `npm run example` 或[访问在线示例](https://double-cloth-studio.github.io/PageHub/)可体验十个项目。所有示例项目默认按类别显示像素图标，Travel Diary 和 Whalgebra 分别复用笔记与工具图标。首页右上角的「管理演示」直接进入模拟管理端，点击「返回门户」或管理端标志即可在当前标签页查看修改。维护操作仍需核对应用 ID，无需输入密码。上传的头像和项目图标只留在当前标签页，刷新恢复初始数据。
 
 按[开发指南](DEVELOPMENT.md)运行 `dev:ui` 使用八个演示项目，或用 `dev` 连接测试服务器。默认资料采用 Double Cloth、Build. Explore. Create. 与原始本地头像。英文姓名使用 [Fraunces](https://github.com/google/fonts/tree/main/ofl/fraunces) 的拉丁字形，其他英文保留 Barlow。中文界面使用 [Noto Sans SC](https://github.com/google/fonts/tree/main/ofl/notosanssc) 的界面文案子集，新增文案或自定义内容缺字时由系统中文字体补足。字体和对应 OFL 许可证都位于 `frontend/public/assets/fonts/`，页面运行时无需访问外部字体或图片服务。
 
@@ -54,7 +54,11 @@ Dock 在刷新、静态清单或读取失败时单独说明数据状态。已确
 
 应用启停与重启按管理目录的 `actions` 显示。托管应用在“更多”中提供维护操作，仅托管 Compose 应用可从管理端恢复日记。确认框显示目标、影响和接口提供的版本，更新时绑定核对过的计划摘要。任务完成后单独读取健康状态。任务行可展开查看错误、版本变化与收据。
 
-展示配置按个人资料与项目分区。点击项目名可展开标题、描述、图标和关键词。支持预览本地图片、切换显示、拖动或上下移动排序、撤销、添加和移除。切换管理模块会保留本页草稿。底部操作栏显示未保存状态。保存时检查 `revision` 并原子写入。收到 409 时保留草稿，确认重新加载后再替换。配置保存于 `state/portal/ui-settings.json`，上一版本另存。
+展示配置按个人资料与项目分区。点击项目名展开或收起详情，宽屏左侧显示图标，右侧并排编辑标题与关键词，描述单独一行。窄屏纵向排列。用鼠标或手指拖动手柄时可预览新顺序，靠近上下边缘自动滚动，松开确认，Esc 取消。也可使用上移、下移按钮。切换管理模块会保留本页草稿。
+
+点击头像或图标区域，或拖入一张不超过 5 MB 的 PNG、JPG、WebP 图片。浏览器等比缩小为 PNG，头像最长边 512 像素，图标 256 像素。上传后自动生成路径并立即预览。「恢复默认」切回内置头像或项目原有图标。已有 `/assets/` 路径可继续使用。
+
+点击底部「保存修改」发布图片和其他草稿。保存时检查 `revision` 并原子写入。收到 409 时保留草稿，确认重新加载后再替换。配置保存于 `state/portal/ui-settings.json`，上一版本另存。图片保存在 `state/portal/images/`。成功保存配置时，会清理当前和上一版本都未引用且写入超过 24 小时的图片。
 
 ## 离线项目准入
 

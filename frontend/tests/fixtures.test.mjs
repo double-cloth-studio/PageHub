@@ -31,6 +31,31 @@ test("演示服务隔离公开与管理接口，并通过任务 ID 查询终态"
   );
   assert.equal((await call("/_pagehub/api/audit")).status, 404);
   assert.equal((await call("/_pagehub/api/apps/self/status")).status, 404);
+  const images = "/admin/api/portal/images";
+  const png =
+    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=";
+  const upload = { method: "POST", body: JSON.stringify({ png, appId: "docs" }) };
+  assert.equal((await call(images, upload)).status, 401);
+  const result = await call(images, { ...upload, headers });
+  assert.equal(result.status, 201);
+  const { path } = await result.json();
+  assert.match(path, /^\/_pagehub\/api\/portal\/images\/project-docs-[a-f0-9]{64}\.png$/);
+  assert.equal((await call(path)).status, 404);
+  const draft = await (await call("/admin/api/portal", { headers })).json();
+  const project = draft.projects.find((p) => p.appId === "docs");
+  project.iconPath = path;
+  const save = () =>
+    call("/admin/api/portal", { headers, method: "PUT", body: JSON.stringify(draft) });
+  draft.revision = (await (await save()).json()).revision;
+  const visible = await call(path);
+  assert.equal(visible.headers.get("Content-Type"), "image/png");
+  assert.deepEqual(Buffer.from(await visible.arrayBuffer()), Buffer.from(png, "base64"));
+  project.displayEnabled = false;
+  assert.equal((await save()).status, 200);
+  assert.equal((await call(path)).status, 404);
+  const preview = images + "/" + path.split("/").at(-1);
+  assert.equal((await call(preview)).status, 401);
+  assert.deepEqual(await (await call(preview, { headers })).json(), { png });
   const response = await call("/admin/api/apps/studio/start", { headers, method: "POST" });
   assert.equal(response.status, 202);
   const job = await response.json();

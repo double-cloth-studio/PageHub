@@ -5,6 +5,7 @@ defineProps<{ jobs: Job[]; loading: boolean; failed: boolean }>();
 const labels: Record<string, string> = {
   ...actionLabels,
   "portal.update": "保存展示配置",
+  "portal.image": "上传展示图片",
   "social.manage": "管理弹幕",
 };
 const states = { queued: "排队中", running: "执行中", succeeded: "成功", error: "失败" };

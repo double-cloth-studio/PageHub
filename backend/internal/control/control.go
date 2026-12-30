@@ -51,6 +51,17 @@ func writeCatalog(w http.ResponseWriter, apps []presentation.AppEntry, origin st
 
 func (m *Manager) public(origin string) http.Handler {
 	mux := http.NewServeMux()
+	mux.HandleFunc("GET "+presentation.ImagePrefix+"{name}", func(w http.ResponseWriter, r *http.Request) {
+		data, err := presentation.ReadImage(m.Store, r.PathValue("name"), false)
+		if err != nil {
+			httpapi.Fail(w, 404, "图片不存在")
+			return
+		}
+		w.Header().Set("Content-Type", "image/png")
+		w.Header().Set("X-Content-Type-Options", "nosniff")
+		w.Header().Set("Cache-Control", "no-store")
+		_, _ = w.Write(data)
+	})
 	mux.HandleFunc("GET /_pagehub/api/portal", func(w http.ResponseWriter, r *http.Request) {
 		settings, err := presentation.Public(m.Store)
 		if err != nil {

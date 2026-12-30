@@ -10,6 +10,7 @@
 | `GET /_pagehub/api/apps` | 已启用且公开的应用目录数组，默认 `state=unknown` |
 | `GET /_pagehub/api/apps/{id}/status` | `id`、`state`、`running`。不可见的目标返回 404，Runner 不可用时返回未知状态 |
 | `GET /_pagehub/api/portal` | `schemaVersion`、`revision`、`profile` 和已允许展示的 `projects` |
+| `GET /_pagehub/api/portal/images/{name}` | 当前公开配置所引用的 PNG 图片。未发布、已撤下或不再符合准入条件的图片返回 404 |
 | `GET /_pagehub/catalog.json` | 由网关提供的静态目录，无法确认实时状态 |
 
 公开条目包含 `id`、`name`、`path`、`kind`、`startup`、`state`、`actions`、`offlineReady`、`displayReady`，可选 `description`、`iconPath`。`offlineReady` 表示审核记录匹配当前登记，`displayReady` 表示允许进入展示配置。隐藏展示项目不会关闭已公开的应用路由。在管理端口请求目录时，若已配置公开 Origin，额外返回 `publicUrl`。
@@ -31,7 +32,11 @@
 | `GET /admin/api/jobs/{jobId}` | 查询 32 位十六进制 ID 对应的任务 |
 | `GET /admin/api/audit` | 按创建时间倒序，最多 200 条，合并任务、门户审计与可用的 Runner 运维记录 |
 | `GET /admin/api/portal` | 完整展示配置 |
+| `POST /admin/api/portal/images` | 上传头像或项目图标，JSON 最大 2 MiB。成功返回 201 和 `{"path":"/_pagehub/api/portal/images/…png"}`，保留当前修订号 |
+| `GET /admin/api/portal/images/{name}` | 已保存配置中包含的图片，含隐藏项目。返回 `{"png":"…"}`，内容为 Base64 |
 | `PUT /admin/api/portal` | 提交完整展示配置，最大 256 KiB。校验准入和连续排序，成功后 `revision` 加一。修订冲突返回 409，客户端保留草稿，重新加载前提示确认 |
+
+上传头像传 `{"png":"…"}`，项目图标传 `{"appId":"travel-diary","png":"…"}`。`png` 是不带 Data URL 前缀的 Base64。服务端限制头像和图标的宽高分别不超过 512 和 256 像素，解码后重新编码为 PNG。文件名包含用途、图标对应的应用 ID 和内容摘要。将返回路径填入 `profile.avatarPath` 或对应项目的 `iconPath`，随配置一起保存。不能跨项目引用或混用头像与图标。原有 `/assets/` 路径继续有效。
 
 `start`、`stop`、`restart` 无需请求体。以下维护动作仅适用于托管应用或平台自更新，请求体最大 4 KiB，均需 `confirm_id` 与 `password` 重新核实操作范围和管理员身份，包括使用 Token 登录的场景。
 

@@ -1,8 +1,17 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref, toRaw } from "vue";
+import { computed, onBeforeUnmount, onMounted, ref, toRaw, watch } from "vue";
 import type { AppEntry } from "../../models/app";
-import { assetUrl, type DisplayProject, type Presentation } from "../../models/presentation";
-import { ApiError, request, sessionExpired } from "../../api/client";
+import {
+  assetUrl,
+  defaultPresentation,
+  imagePrefix,
+  type DisplayProject,
+  type Presentation,
+} from "../../models/presentation";
+import { ApiError, isExample, request, sessionExpired } from "../../api/client";
+import { useProjectSort } from "./project-sort";
+import { uploadImage } from "./project-images";
+import ImagePicker from "./ImagePicker.vue";
 import ProjectIcon from "../../ui/ProjectIcon.vue";
 import ConfirmDialog from "../../ui/ConfirmDialog.vue";
 import Icon from "../../ui/Icon.vue";
@@ -24,11 +33,51 @@ const error = ref("");
 const conflict = ref(false);
 const saving = ref(false);
 const dirty = ref(false);
-const dragged = ref(-1);
-const target = ref(-1);
+const { dragged, order, start } = useProjectSort(move);
 const expanded = ref("");
 const failedAvatar = ref("");
+const uploading = ref("");
+const avatarKey = "@avatar";
+const imageErrors = ref(new Map<string, string>());
+const keywordInput = ref<{ id: string; text: string }>();
+const busy = computed(() => saving.value || !!uploading.value);
+const previews = ref(new Map<string, string>());
+const defaultAvatar = defaultPresentation.profile.avatarPath;
+const avatar = computed(() => preview(draft.value.profile.avatarPath));
+const byId = computed(() => new Map(props.apps.map((app) => [app.id, app])));
+const savedIcons = computed(
+  () => new Map(props.settings.projects.map((item) => [item.id, item.iconPath])),
+);
+
+// 隐藏项目不走公开图片地址。静态示例同样通过标签页内的模拟接口预览。
+watch(
+  () => props.settings,
+  (saved) => {
+    const paths = saved.projects
+      .filter((project) => isExample || !project.displayEnabled)
+      .map((project) => project.iconPath);
+    if (isExample) paths.push(saved.profile.avatarPath);
+    const keep = new Set(paths);
+    for (const path of previews.value.keys()) {
+      if (!keep.has(path)) previews.value.delete(path);
+    }
+    for (const path of paths) {
+      if (!path?.startsWith(imagePrefix) || previews.value.has(path)) continue;
+      const url = "/admin/api/portal/images/" + path.slice(imagePrefix.length);
+      previews.value.set(path, "");
+      request<{ png: string }>(url, props.token, "GET", signal)
+        .then(({ png }) => {
+          if (previews.value.has(path)) previews.value.set(path, "data:image/png;base64," + png);
+        })
+        .catch((cause) => {
+          if (!signal.aborted && sessionExpired(cause)) emit("expired");
+        });
+    }
+  },
+  { immediate: true },
+);
 function preview(path?: string) {
+  if (path?.startsWith(imagePrefix)) return previews.value.get(path) ?? path;
   if (!path?.startsWith("/assets/")) return;
   try {
     const decoded = decodeURIComponent(path);
@@ -38,11 +87,42 @@ function preview(path?: string) {
     return;
   }
 }
-function endDrag() {
-  dragged.value = -1;
-  target.value = -1;
+function projectImage(project: DisplayProject) {
+  return preview(project.iconPath || byId.value.get(project.appId)?.iconPath);
 }
-const byId = computed(() => new Map(props.apps.map((app) => [app.id, app])));
+function projectName(project: DisplayProject) {
+  return project.titleOverride || byId.value.get(project.appId)?.name || project.appId;
+}
+function changeImage(path: string, project?: DisplayProject) {
+  imageErrors.value.delete(project?.id ?? avatarKey);
+  const old = project ? project.iconPath : draft.value.profile.avatarPath;
+  const saved = project ? savedIcons.value.get(project.id) : props.settings.profile.avatarPath;
+  if (old && old !== saved && old !== path) previews.value.delete(old);
+  if (project) project.iconPath = path;
+  else {
+    failedAvatar.value = "";
+    draft.value.profile.avatarPath = path;
+  }
+  dirty.value = true;
+}
+async function upload(file: File, project?: DisplayProject) {
+  if (busy.value) return;
+  const key = project?.id ?? avatarKey;
+  uploading.value = key;
+  imageErrors.value.delete(key);
+  try {
+    const image = await uploadImage(file, props.token, signal, project?.appId);
+    if (signal.aborted) return;
+    previews.value.set(image.path, image.preview);
+    changeImage(image.path, project);
+  } catch (cause) {
+    if (signal.aborted) return;
+    if (sessionExpired(cause)) return emit("expired");
+    imageErrors.value.set(key, cause instanceof Error ? cause.message : "图片上传失败");
+  } finally {
+    uploading.value = "";
+  }
+}
 const unlisted = computed(() => {
   const ids = new Set(draft.value.projects.map((project) => project.appId));
   return props.apps.filter((app) => !ids.has(app.id));
@@ -85,7 +165,7 @@ async function remove(project: DisplayProject) {
   dirty.value = true;
 }
 async function save() {
-  if (saving.value) return;
+  if (busy.value || dragged.value) return;
   saving.value = true;
   error.value = "";
   draft.value.projects.forEach((project, index) => {
@@ -101,6 +181,7 @@ async function save() {
     );
     if (signal.aborted) return;
     dirty.value = false;
+    imageErrors.value.clear();
     draft.value = structuredClone(result);
     conflict.value = false;
     emit("saved", result);
@@ -114,7 +195,7 @@ async function save() {
   }
 }
 async function reload() {
-  if (saving.value) return;
+  if (busy.value) return;
   if (
     dirty.value &&
     !(await confirmation.value?.ask("重新加载最新版本？", "当前修改将丢失。", "重新加载"))
@@ -125,6 +206,7 @@ async function reload() {
     const latest = await request<Presentation>("/admin/api/portal", props.token, "GET", signal);
     if (signal.aborted) return;
     draft.value = structuredClone(latest);
+    imageErrors.value.clear();
     dirty.value = false;
     conflict.value = false;
     error.value = "";
@@ -139,7 +221,7 @@ async function reload() {
 }
 async function canLeave() {
   return (
-    !saving.value &&
+    !busy.value &&
     (!dirty.value ||
       (await confirmation.value?.ask(
         "放弃未保存的修改？",
@@ -150,7 +232,9 @@ async function canLeave() {
 }
 defineExpose({ canLeave });
 function keywords(project: DisplayProject, event: Event) {
-  project.keywords = (event.target as HTMLInputElement).value
+  const text = (event.target as HTMLInputElement).value;
+  keywordInput.value = { id: project.id, text };
+  project.keywords = text
     .split(/[,，]/)
     .map((word) => word.trim())
     .filter(Boolean);
@@ -158,12 +242,13 @@ function keywords(project: DisplayProject, event: Event) {
 }
 function undo() {
   draft.value = structuredClone(toRaw(props.settings));
+  imageErrors.value.clear();
   dirty.value = false;
   conflict.value = false;
   error.value = "";
 }
 function preventLeave(event: BeforeUnloadEvent) {
-  if (dirty.value) event.preventDefault();
+  if (dirty.value || busy.value) event.preventDefault();
 }
 
 onMounted(() => {
@@ -175,58 +260,65 @@ onBeforeUnmount(() => {
 });
 </script>
 <template>
-  <section class="manager-panel" aria-label="展示配置" :aria-busy="saving">
+  <section class="manager-panel" aria-label="展示配置" :aria-busy="busy">
     <ConfirmDialog ref="confirmation" />
-    <div :inert="saving" @input="dirty = true">
+    <div :inert="busy" @input="dirty = true">
       <h2>个人资料</h2>
       <div class="profile-fields">
-        <img
-          v-if="preview(draft.profile.avatarPath) && draft.profile.avatarPath !== failedAvatar"
-          :src="assetUrl(draft.profile.avatarPath)"
-          alt="头像预览"
-          width="88"
-          height="88"
-          @error="failedAvatar = draft.profile.avatarPath"
-        />
-        <span v-else class="muted">暂无预览</span>
-        <label>显示名称<input v-model="draft.profile.name" maxlength="60" /></label>
-        <label>签名<input v-model="draft.profile.signature" maxlength="140" /></label>
-        <label>本地头像路径<input v-model="draft.profile.avatarPath" spellcheck="false" /></label>
+        <ImagePicker
+          label="头像"
+          :custom="draft.profile.avatarPath !== defaultAvatar"
+          :pending="
+            draft.profile.avatarPath !== defaultAvatar &&
+            draft.profile.avatarPath !== settings.profile.avatarPath
+          "
+          :uploading="uploading === avatarKey"
+          :error="imageErrors.get(avatarKey)"
+          @invalid="imageErrors.set(avatarKey, $event)"
+          @change="upload($event)"
+          @reset="changeImage(defaultAvatar)"
+        >
+          <img
+            :src="assetUrl(avatar && avatar !== failedAvatar ? avatar : defaultAvatar)"
+            alt="头像预览"
+            width="80"
+            height="80"
+            @error="failedAvatar = avatar || ''"
+          />
+        </ImagePicker>
+        <label>
+          <span
+            >显示名称<small>{{ draft.profile.name.length }} / 60</small></span
+          >
+          <input v-model="draft.profile.name" placeholder="输入主页显示名称" maxlength="60" />
+        </label>
+        <label>
+          <span
+            >签名<small>{{ draft.profile.signature.length }} / 140</small></span
+          >
+          <input v-model="draft.profile.signature" placeholder="用一句话介绍自己" maxlength="140" />
+        </label>
       </div>
       <h2>项目排序</h2>
       <p class="muted">拖动或用上下按钮调整顺序。排在前面的项目优先出现在首屏。</p>
-      <TransitionGroup tag="ol" class="editor-list" name="rows">
+      <TransitionGroup tag="ol" class="editor-list" :class="{ sorting: dragged }" name="rows">
         <li
-          v-for="(project, index) in draft.projects"
+          v-for="(project, index) in order || draft.projects"
           :key="project.id"
-          :class="{
-            dragging: dragged === index,
-            before: target === index && dragged > index,
-            after: target === index && dragged < index,
-          }"
-          @dragover.prevent="target = index"
-          @drop.prevent="
-            move(dragged, index);
-            endDrag();
-          "
+          :class="{ dragging: dragged === project.id, expanded: expanded === project.id }"
         >
           <div class="edit-row">
             <span
               class="drag-handle"
-              draggable="true"
               title="拖动排序"
-              @dragstart="
-                dragged = index;
-                $event.dataTransfer?.setData('text/plain', project.id);
-              "
-              @dragend="endDrag"
+              @pointerdown="start($event, draft.projects, index)"
             >
               <Icon name="grip" :size="17" />
             </span>
             <ProjectIcon
-              :src="preview(project.iconPath || byId.get(project.appId)?.iconPath)"
+              :src="projectImage(project)"
               :id="project.appId"
-              :name="project.titleOverride || byId.get(project.appId)?.name || project.appId"
+              :name="projectName(project)"
             />
             <button
               class="editor-name"
@@ -234,8 +326,7 @@ onBeforeUnmount(() => {
               @click="expanded = expanded === project.id ? '' : project.id"
             >
               <span
-                >{{ project.titleOverride || byId.get(project.appId)?.name || project.appId
-                }}<code>{{ project.appId }}</code></span
+                >{{ projectName(project) }}<code>{{ project.appId }}</code></span
               >
               <Icon name="down" :size="17" />
             </button>
@@ -274,33 +365,68 @@ onBeforeUnmount(() => {
               </button>
             </div>
           </div>
-          <div v-if="expanded === project.id" class="project-attributes">
-            <label
-              >展示标题<input
-                v-model="project.titleOverride"
-                :placeholder="byId.get(project.appId)?.name || project.appId"
-                maxlength="80"
-            /></label>
-            <label
-              >本地图标路径<input
-                v-model="project.iconPath"
-                placeholder="/assets/projects/icon.webp"
-                spellcheck="false"
-            /></label>
-            <label
-              >项目描述<textarea
-                v-model="project.descriptionOverride"
-                :placeholder="byId.get(project.appId)?.description"
-                maxlength="200"
-                rows="2"
-              />
-            </label>
-            <label
-              >关键词，以逗号分隔<input
-                :value="(project.keywords || []).join(', ')"
-                @change="keywords(project, $event)"
-            /></label>
-          </div>
+          <Transition name="details">
+            <div v-if="expanded === project.id" class="project-details">
+              <div class="details-clip">
+                <div class="project-attributes">
+                  <ImagePicker
+                    label="图标"
+                    :custom="!!project.iconPath"
+                    :pending="!!project.iconPath && project.iconPath !== savedIcons.get(project.id)"
+                    :uploading="uploading === project.id"
+                    :error="imageErrors.get(project.id)"
+                    @invalid="imageErrors.set(project.id, $event)"
+                    @change="upload($event, project)"
+                    @reset="changeImage('', project)"
+                  >
+                    <ProjectIcon
+                      :src="projectImage(project)"
+                      :id="project.appId"
+                      :name="projectName(project)"
+                    />
+                  </ImagePicker>
+                  <label>
+                    <span
+                      >展示标题<small>{{ project.titleOverride.length }} / 80</small></span
+                    >
+                    <input
+                      v-model="project.titleOverride"
+                      :placeholder="byId.get(project.appId)?.name || project.appId"
+                      maxlength="80"
+                    />
+                  </label>
+                  <label>
+                    <span
+                      >关键词<small>{{ project.keywords?.length || 0 }} / 20</small></span
+                    >
+                    <input
+                      :value="
+                        keywordInput?.id === project.id
+                          ? keywordInput.text
+                          : (project.keywords || []).join(', ')
+                      "
+                      placeholder="多个关键词用逗号分隔"
+                      @input="keywords(project, $event)"
+                      @blur="keywordInput = undefined"
+                    />
+                  </label>
+                  <label class="project-description">
+                    <span
+                      >项目描述<small
+                        >{{ project.descriptionOverride?.length || 0 }} / 200</small
+                      ></span
+                    >
+                    <textarea
+                      v-model="project.descriptionOverride"
+                      :placeholder="byId.get(project.appId)?.description || '简要介绍项目的用途'"
+                      maxlength="200"
+                      rows="2"
+                    />
+                  </label>
+                </div>
+              </div>
+            </div>
+          </Transition>
         </li>
       </TransitionGroup>
       <div v-if="unlisted.length" class="add-projects">
@@ -321,18 +447,23 @@ onBeforeUnmount(() => {
     <footer class="editor-footer">
       <p v-if="error" class="message error" role="alert">
         {{ error
-        }}<button v-if="conflict" class="text-button" :disabled="saving" @click="reload">
+        }}<button v-if="conflict" class="text-button" :disabled="busy" @click="reload">
           重新加载最新版本
         </button>
       </p>
       <div>
         <span role="status" :class="dirty ? 'unsaved' : 'muted'"
-          >版本 {{ draft.revision }} · {{ dirty ? "未保存" : "已同步" }}</span
+          >版本 {{ draft.revision }} ·
+          {{ uploading ? "图片上传中…" : dirty ? "未保存" : "已同步" }}</span
         >
-        <button class="text-button" :disabled="saving || !dirty" @click="undo">
+        <button class="text-button" :disabled="busy || !!dragged || !dirty" @click="undo">
           <Icon name="reset" :size="16" />撤销修改
         </button>
-        <button class="button primary" :disabled="saving || !dirty || conflict" @click="save">
+        <button
+          class="button primary"
+          :disabled="busy || !!dragged || !dirty || conflict"
+          @click="save"
+        >
           {{ saving ? "处理中…" : "保存修改" }}<Icon name="check" :size="16" />
         </button>
       </div>

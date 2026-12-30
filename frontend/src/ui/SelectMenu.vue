@@ -119,7 +119,8 @@ li {
   border-color: var(--muted);
   background: var(--raised);
 }
-svg:last-child {
+.select-trigger svg:last-child,
+li [data-icon="check"] {
   margin-left: auto;
   transition: transform var(--ease);
 }
@@ -130,7 +131,9 @@ ul {
   position: absolute;
   z-index: 4;
   inset: calc(100% + 6px) 0 auto auto;
-  min-width: max(100%, 172px);
+  width: max-content;
+  min-width: 100%;
+  max-width: calc(100vw - 24px);
   overflow-y: auto;
   max-height: min(320px, 50dvh);
   background: var(--surface);
@@ -150,7 +153,7 @@ li.highlighted {
 li[aria-selected="true"] {
   color: var(--strong);
 }
-li[aria-selected="true"] svg:last-child {
+li [data-icon="check"] {
   color: var(--success);
 }
 @media (pointer: coarse), (max-width: 767px) {

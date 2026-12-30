@@ -1,5 +1,10 @@
 import type { AppEntry, Job, MaintenanceAction } from "../src/models/app";
-import { defaultPresentation, type Presentation } from "../src/models/presentation";
+import {
+  defaultPresentation,
+  imagePrefix,
+  type ImageUpload,
+  type Presentation,
+} from "../src/models/presentation";
 
 const maintenance: MaintenanceAction[] = [
   "backup",
@@ -10,8 +15,15 @@ const maintenance: MaintenanceAction[] = [
   "uninstall",
 ];
 
-type Payload = Partial<Presentation> & Record<string, unknown>;
-type Audit = Omit<Job, "action"> & { action: Job["action"] | "portal.update" | "social.manage" };
+type Payload = Partial<Presentation & ImageUpload> & Record<string, unknown>;
+type Audit = Omit<Job, "action"> & {
+  action: Job["action"] | "portal.update" | "portal.image" | "social.manage";
+};
+
+const uploadPath = "/admin/api/portal/images";
+export function bodyLimit(url: string) {
+  return url === uploadPath ? 2 * 1024 * 1024 : 256 * 1024;
+}
 
 function failure(status: number, error: string) {
   return Response.json({ error }, { status });
@@ -153,12 +165,21 @@ export function createDemoApi({
     for (const app of apps) app.publicUrl = "?project=" + encodeURIComponent(app.id);
   }
   let settings = structuredClone(defaultPresentation);
-  // 演示项目默认使用通用像素图标，展示编辑器仍允许显式选择随包资源。
+  const uploads = new Map<string, ImageUpload>();
   const images = new Set([
     settings.profile.avatarPath,
     "/assets/projects/travel-diary.svg",
     "/assets/projects/whalgebra.svg",
   ]);
+  function validImage(path: string, appId?: string) {
+    if (uploads.has(path)) return uploads.get(path)?.appId === appId;
+    return example ? images.has(path) : path?.startsWith("/assets/");
+  }
+  // Pages 没有图片服务器，在公开预览里用当前标签页中的图片替换地址。
+  function publicImage(path?: string) {
+    const image = path && example ? uploads.get(path) : undefined;
+    return image ? "data:image/png;base64," + image.png : path;
+  }
   settings.revision = 1;
   settings.projects = apps.map((app, index) => ({
     id: app.id,
@@ -227,7 +248,7 @@ export function createDemoApi({
     let payload: Payload = {};
     if (init.body) {
       try {
-        if (typeof init.body !== "string" || init.body.length > 256 * 1024)
+        if (typeof init.body !== "string" || init.body.length > bodyLimit(url))
           return failure(400, "请求格式无效");
         payload = JSON.parse(init.body);
         if (!payload || typeof payload !== "object" || Array.isArray(payload))
@@ -252,6 +273,45 @@ export function createDemoApi({
     if (url === "/admin/api/session/logout" && method === "POST")
       return Response.json({ ok: true });
 
+    if (url === uploadPath && method === "POST") {
+      const { appId, png } = payload;
+      if (appId !== undefined && !apps.some((app) => app.id === appId))
+        return failure(400, "项目暂不可展示");
+      if (typeof png !== "string" || !png.startsWith("iVBORw0KGgo"))
+        return failure(400, "图片格式无效");
+      try {
+        const data = Uint8Array.from(atob(png), (char) => char.charCodeAt(0));
+        const header = new DataView(data.buffer);
+        const limit = appId ? 256 : 512;
+        if ([header.getUint32(16), header.getUint32(20)].some((size) => !size || size > limit))
+          return failure(400, "图片尺寸无效");
+        const digest = await crypto.subtle.digest("SHA-256", data);
+        const hash = Array.from(new Uint8Array(digest), (n) =>
+          n.toString(16).padStart(2, "0"),
+        ).join("");
+        const path = imagePrefix + (appId ? "project-" + appId : "avatar") + "-" + hash + ".png";
+        uploads.set(path, { appId, png });
+        record("portal", "portal.image");
+        return Response.json({ path }, { status: 201 });
+      } catch {
+        return failure(400, "图片内容无效");
+      }
+    }
+    if (get && (url.startsWith(imagePrefix) || url.startsWith(uploadPath + "/"))) {
+      const path = admin ? imagePrefix + url.slice(uploadPath.length + 1) : url;
+      const image = uploads.get(path);
+      const shown =
+        settings.profile.avatarPath === path ||
+        settings.projects.some((p) => p.iconPath === path && (p.displayEnabled || admin));
+      if (!image || !shown) return failure(404, "图片不存在");
+      if (admin) return Response.json({ png: image.png });
+      return new Response(
+        Uint8Array.from(atob(image.png), (c) => c.charCodeAt(0)),
+        {
+          headers: { "Content-Type": "image/png", "X-Content-Type-Options": "nosniff" },
+        },
+      );
+    }
     if (url === "/admin/api/portal" && method === "PUT") {
       const { revision, profile, projects, schemaVersion } = payload;
       if (
@@ -263,15 +323,12 @@ export function createDemoApi({
       )
         return failure(400, "展示配置格式无效");
       if (revision !== settings.revision) return failure(409, "展示配置已被修改，请重新加载");
-      if (example) {
-        if (
-          !profile.name.trim() ||
-          !profile.avatarPath ||
-          !images.has(profile.avatarPath) ||
-          projects.some((project) => project.iconPath && !images.has(project.iconPath))
-        )
-          return failure(400, "请填写显示名称，并使用示例自带的头像和项目图标");
-      }
+      if (
+        !profile.name.trim() ||
+        !validImage(profile.avatarPath) ||
+        projects.some((p) => p.iconPath && !validImage(p.iconPath, p.appId))
+      )
+        return failure(400, "请检查显示名称、头像和项目图标");
       settings = { schemaVersion, profile, projects, revision: revision + 1 };
       record("portal", "portal.update");
       return Response.json(settings);
@@ -280,7 +337,10 @@ export function createDemoApi({
     if (get && url === "/_pagehub/api/portal")
       return Response.json({
         ...settings,
-        projects: settings.projects.filter((p) => p.displayEnabled),
+        profile: { ...settings.profile, avatarPath: publicImage(settings.profile.avatarPath) },
+        projects: settings.projects
+          .filter((p) => p.displayEnabled)
+          .map((p) => ({ ...p, iconPath: publicImage(p.iconPath) })),
       });
     if (get && ["/admin/api/apps", "/_pagehub/api/apps", "/_pagehub/catalog.json"].includes(url)) {
       return Response.json(

@@ -147,6 +147,9 @@ func Save(store registry.Store, next Settings) (Settings, error) {
 		return next, err
 	}
 	err = registry.WriteJSON(store.Path("state", "portal", "ui-settings.json"), next, 0600)
+	if err == nil {
+		cleanImages(store, next, current)
+	}
 	return next, err
 }
 func localAsset(value string) bool {
@@ -154,8 +157,11 @@ func localAsset(value string) bool {
 	return err == nil && parsed.Scheme == "" && parsed.Host == "" && strings.HasPrefix(parsed.Path, "/assets/") && !strings.Contains(parsed.Path, "..") && !strings.Contains(parsed.Path, "\\") && strings.HasPrefix(value, "/assets/") && filepath.Ext(parsed.Path) != ""
 }
 func validate(store registry.Store, settings Settings) error {
-	if settings.SchemaVersion != 1 || len(settings.Projects) > 500 || utf8.RuneCountInString(strings.TrimSpace(settings.Profile.Name)) < 1 || utf8.RuneCountInString(settings.Profile.Name) > 60 || utf8.RuneCountInString(settings.Profile.Signature) > 140 || !localAsset(settings.Profile.AvatarPath) {
-		return errors.New("资料或本地头像路径无效")
+	if settings.SchemaVersion != 1 || len(settings.Projects) > 500 || utf8.RuneCountInString(strings.TrimSpace(settings.Profile.Name)) < 1 || utf8.RuneCountInString(settings.Profile.Name) > 60 || utf8.RuneCountInString(settings.Profile.Signature) > 140 {
+		return errors.New("资料无效，请检查显示名称和签名")
+	}
+	if !validImage(store, settings.Profile.AvatarPath, "") {
+		return errors.New("头像无效或已过期，请重新上传")
 	}
 	github, err := url.Parse(settings.Profile.GithubURL)
 	if err != nil || github.Scheme != "https" || github.Host != "github.com" || github.User != nil {
@@ -172,8 +178,11 @@ func validate(store registry.Store, settings Settings) error {
 	}
 	ids, appIDs, orders := map[string]bool{}, map[string]bool{}, map[int]bool{}
 	for _, project := range settings.Projects {
-		if (project.SourceType != "" && project.SourceType != "app") || (project.IconPath != "" && !localAsset(project.IconPath)) || utf8.RuneCountInString(project.DescriptionOverride) > 200 {
-			return errors.New("项目来源、图标或描述无效")
+		if (project.SourceType != "" && project.SourceType != "app") || utf8.RuneCountInString(project.DescriptionOverride) > 200 {
+			return errors.New("项目来源或描述无效")
+		}
+		if project.IconPath != "" && !validImage(store, project.IconPath, project.AppID) {
+			return errors.New("项目图标无效或已过期，请重新上传")
 		}
 		if !validID(project.ID) {
 			return errors.New("项目标识无效")

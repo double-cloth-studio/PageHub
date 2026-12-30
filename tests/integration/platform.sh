@@ -56,7 +56,9 @@ cat >> "$scripts/lib/common.sh" <<'SH'
 require_root() { :; }
 platform_lock() { :; }
 systemctl() { printf '%s\n' "$*" >> "$PAGEHUB_ROOT/state/units"; }
-install() { cp -- "${@: -2}"; }
+install() {
+  if [[ "$1" == -d ]]; then mkdir -p -- "${!#}"; else cp -- "${@: -2}"; fi
+}
 mv() {
   if [[ "${FAIL_PORTAL_CONFIG:-}" == true && "${!#}" == "$PAGEHUB_ROOT/state/portal/ui-settings.json" ]]; then
     return 1
@@ -147,7 +149,13 @@ INSERT INTO settings VALUES(1,1);
 ''')
 connection.close()
 PY
-echo '{"schemaVersion":1,"revision":1}' > "$settings"
+image_dir="$PAGEHUB_ROOT/state/portal/images"
+mkdir "$image_dir"
+touch "$PAGEHUB_ROOT/state/portal/settings.lock"
+printf 'test-avatar' > "$work/avatar"
+avatar="avatar-$(sha256sum "$work/avatar" | cut -d ' ' -f1).png"
+cp "$work/avatar" "$image_dir/$avatar"
+printf '{"schemaVersion":1,"revision":1,"profile":{"avatarPath":"/_pagehub/api/portal/images/%s"}}\n' "$avatar" > "$settings"
 bash "$scripts/portal-state.sh" backup
 snapshots=("$PAGEHUB_ROOT/backups"/portal-*)
 backup="${snapshots[0]}"
@@ -156,9 +164,16 @@ grep -v messages.db "$backup/SHA256SUMS" > "$work/incomplete/SHA256SUMS"
 : > "$PAGEHUB_ROOT/state/units"
 if bash "$scripts/portal-state.sh" restore "$work/incomplete" 2>"$work/error"; then die '遗漏数据库摘要的快照应被拒绝'; fi
 [[ ! -s "$PAGEHUB_ROOT/state/units" ]] || die '校验失败不应访问 systemd'
+cp -a "$backup" "$work/no-image"
+rm "$work/no-image/portal/images/$avatar"
+grep -v "$avatar" "$backup/SHA256SUMS" > "$work/no-image/SHA256SUMS"
+if bash "$scripts/portal-state.sh" restore "$work/no-image" 2>"$work/error"; then die '快照缺少已引用的头像应拒绝恢复'; fi
+[[ ! -s "$PAGEHUB_ROOT/state/units" ]] || die '图片缺失不应停服'
 echo '{"schemaVersion":1,"revision":2}' > "$settings"
+rm "$image_dir/$avatar"
 bash "$scripts/portal-state.sh" restore "$backup"
 grep -q '"revision":1' "$settings"
+cmp "$work/avatar" "$image_dir/$avatar"
 bash "$scripts/portal-state.sh" restore "$PAGEHUB_ROOT/backups"/portal-before-restore-*
 grep -q '"revision":2' "$settings"
 grep -q '^start pagehub-social pagehub-manager$' "$PAGEHUB_ROOT/state/units"

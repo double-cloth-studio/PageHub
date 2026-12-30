@@ -488,7 +488,10 @@ summary svg {
     color var(--ease),
     transform var(--ease);
 }
-:is(.admin-heading, .status-panel) button:disabled [data-icon="reset"] {
+.admin-heading button:disabled [data-icon="reset"] {
+  animation: turn 600ms linear infinite;
+}
+.status-panel button:disabled [data-icon="reset"] {
   animation: turn 950ms linear infinite;
 }
 button[aria-busy="true"] {

@@ -172,6 +172,7 @@ async function logout() {
 }
 
 watch(section, async (next) => {
+  refreshCount.value = 0;
   if (next === "展示配置") visitedEditor.value = true;
   if (showAudit.value) void refreshAudit();
   else auditRequest?.abort();
@@ -188,6 +189,15 @@ watch(section, async (next) => {
 });
 let auditRequest: AbortController | undefined;
 const auditLoading = ref(false);
+const refreshCount = ref(0);
+function manualRefresh() {
+  // 快速响应也让图标转完一圈，数据返回时立即更新。
+  refreshCount.value++;
+  if (showAudit.value) {
+    error.value = "";
+    void refreshAudit();
+  } else void props.refresh();
+}
 async function refreshAudit() {
   auditRequest?.abort();
   auditRequest = new AbortController();
@@ -261,23 +271,20 @@ onBeforeUnmount(() => {
         <header class="admin-heading">
           <h1>{{ section }}</h1>
           <button
-            v-if="section === '应用管理'"
+            v-if="section === '应用管理' || showAudit"
             class="button"
-            :disabled="loading"
-            @click="refresh()"
+            :disabled="showAudit ? auditLoading : loading"
+            @click="manualRefresh"
           >
-            <Icon name="reset" :size="16" />{{ loading ? "刷新中…" : "刷新状态" }}
-          </button>
-          <button
-            v-if="showAudit"
-            class="button"
-            :disabled="auditLoading"
-            @click="
-              error = '';
-              refreshAudit();
-            "
-          >
-            <Icon name="reset" :size="16" />{{ auditLoading ? "读取中…" : "刷新记录" }}
+            <Icon
+              :key="refreshCount"
+              name="reset"
+              :size="16"
+              :class="{ 'refresh-once': refreshCount }"
+            />
+            {{
+              showAudit ? (auditLoading ? "读取中…" : "刷新记录") : loading ? "刷新中…" : "刷新状态"
+            }}
           </button>
         </header>
         <div class="feedback">

@@ -1,17 +1,86 @@
 <script setup lang="ts">
-import { ref } from "vue";
+import { onBeforeUnmount, onMounted, useId } from "vue";
 import type { Action, AppEntry, MaintenanceAction } from "../../models/app";
 import { actionLabels, kindLabels } from "../../models/app";
 import ProjectIcon from "../../ui/ProjectIcon.vue";
 import AppStatus from "../../ui/AppStatus.vue";
 import Icon from "../../ui/Icon.vue";
 defineProps<{ apps: AppEntry[]; busy: Record<string, boolean> }>();
-defineEmits<{
+const emit = defineEmits<{
   action: [app: AppEntry, action: Action];
   maintenance: [app: AppEntry, action: MaintenanceAction];
 }>();
-const expanded = ref("");
+const id = useId();
 const operations = ["start", "stop", "restart"] as const;
+const maintenance = [
+  { action: "update", icon: "upload" },
+  { action: "backup", icon: "archive" },
+  { action: "restore", icon: "restore" },
+  { action: "rollback", icon: "reset" },
+  { action: "uninstall", icon: "trash" },
+] as const;
+let opened: HTMLElement | undefined;
+let triggerTop = 0;
+function placeMenu(event: ToggleEvent) {
+  const panel = event.currentTarget as HTMLElement;
+  if (event.newState === "closed") {
+    if (opened === panel) opened = undefined;
+    return;
+  }
+  opened = panel;
+  const rect = panel.previousElementSibling!.getBoundingClientRect();
+  triggerTop = rect.top;
+  const below = window.innerHeight - rect.bottom;
+  const above = below < 360 && rect.top > below;
+  panel.style.top = above ? "auto" : rect.bottom + 6 + "px";
+  panel.style.bottom = above ? window.innerHeight - rect.top + 6 + "px" : "auto";
+  panel.style.right =
+    Math.max(12, Math.min(window.innerWidth - rect.right, window.innerWidth - 268)) + "px";
+  panel.style.maxHeight = Math.max(0, (above ? rect.top : below) - 18) + "px";
+}
+function dismiss(event?: Event) {
+  if (!opened) return;
+  const trigger = opened.previousElementSibling;
+  // 浏览器可能在弹层打开后才派发上一次滚动的事件。
+  if (
+    event?.type === "scroll" &&
+    trigger &&
+    Math.abs(trigger.getBoundingClientRect().top - triggerTop) < 2
+  )
+    return;
+  if (event?.target instanceof Node && (opened.contains(event.target) || trigger === event.target))
+    return;
+  opened.hidePopover();
+}
+function navigate(event: KeyboardEvent) {
+  const buttons = Array.from(opened?.querySelectorAll<HTMLButtonElement>("button:enabled") ?? []);
+  const index = buttons.indexOf(document.activeElement as HTMLButtonElement);
+  if (!buttons.length || !["ArrowUp", "ArrowDown", "Home", "End"].includes(event.key)) return;
+  event.preventDefault();
+  const next =
+    event.key === "Home"
+      ? 0
+      : event.key === "End"
+        ? buttons.length - 1
+        : (index + (event.key === "ArrowDown" ? 1 : -1) + buttons.length) % buttons.length;
+  buttons[next]?.focus();
+}
+function choose(app: AppEntry, action: MaintenanceAction) {
+  const trigger = opened?.previousElementSibling as HTMLElement | undefined;
+  dismiss();
+  trigger?.focus({ preventScroll: true });
+  emit("maintenance", app, action);
+}
+onMounted(() => {
+  window.addEventListener("resize", dismiss);
+  window.addEventListener("scroll", dismiss, true);
+  window.addEventListener("focusin", dismiss);
+});
+onBeforeUnmount(() => {
+  window.removeEventListener("resize", dismiss);
+  window.removeEventListener("scroll", dismiss, true);
+  window.removeEventListener("focusin", dismiss);
+});
 </script>
 <template>
   <div class="app-table">
@@ -63,56 +132,41 @@ const operations = ["start", "stop", "restart"] as const;
                 :size="16"
               />{{ actionLabels[action] }}
             </button>
-            <button
-              v-if="app.managed"
-              class="text-button"
-              :aria-expanded="expanded === app.id"
-              @click="expanded = expanded === app.id ? '' : app.id"
-            >
-              <Icon name="more" :size="16" />更多
-            </button>
-          </div>
-        </div>
-        <div v-if="app.managed && expanded === app.id" class="app-maintenance">
-          <p>
-            托管版本 <code>{{ app.commit || "未知" }} · {{ app.driver }}</code>
-          </p>
-          <div>
-            <button
-              v-for="operation in ['update', 'backup'] as const"
-              :key="operation"
-              class="button"
-              :disabled="busy[app.id]"
-              @click="$emit('maintenance', app, operation)"
-            >
-              <Icon :name="operation === 'backup' ? 'archive' : 'upload'" :size="16" />{{
-                actionLabels[operation]
-              }}
-            </button>
-          </div>
-          <div class="risk-actions">
-            <button
-              v-if="app.kind === 'compose'"
-              class="text-button danger"
-              :disabled="busy[app.id]"
-              @click="$emit('maintenance', app, 'restore')"
-            >
-              <Icon name="restore" :size="16" />恢复备份
-            </button>
-            <button
-              class="text-button danger"
-              :disabled="busy[app.id]"
-              @click="$emit('maintenance', app, 'rollback')"
-            >
-              <Icon name="reset" :size="16" />回滚
-            </button>
-            <button
-              class="text-button danger"
-              :disabled="busy[app.id]"
-              @click="$emit('maintenance', app, 'uninstall')"
-            >
-              <Icon name="trash" :size="16" />卸载
-            </button>
+            <template v-if="app.managed">
+              <button class="text-button" :popovertarget="id + app.id" :disabled="busy[app.id]">
+                <Icon name="more" :size="16" />更多
+              </button>
+              <div
+                :id="id + app.id"
+                popover="auto"
+                class="app-maintenance"
+                role="group"
+                :aria-label="app.name + ' 维护操作'"
+                @beforetoggle="placeMenu"
+                @keydown="navigate"
+              >
+                <header>
+                  <strong>{{ app.name }}</strong>
+                  <code :title="[app.driver, app.commit].filter(Boolean).join(' · ')">
+                    {{ kindLabels[app.kind] }} · 版本 {{ app.commit?.slice(0, 10) || "未知" }}
+                  </code>
+                </header>
+                <template v-for="{ action, icon } in maintenance" :key="action">
+                  <button
+                    v-if="action !== 'restore' || app.kind === 'compose'"
+                    class="text-button"
+                    :class="{ danger: action === 'uninstall' }"
+                    :autofocus="action === 'update'"
+                    :disabled="busy[app.id]"
+                    @click="choose(app, action)"
+                  >
+                    <Icon :name="icon" :size="17" />
+                    {{ action === "restore" ? "恢复备份" : actionLabels[action] }}
+                  </button>
+                  <hr v-if="action === 'backup'" />
+                </template>
+              </div>
+            </template>
           </div>
         </div>
       </li>

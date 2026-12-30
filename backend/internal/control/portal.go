@@ -57,6 +57,34 @@ func (m *Manager) portalRoutes(mux *http.ServeMux) {
 		}
 		httpapi.JSON(w, 200, settings)
 	})
+	mux.HandleFunc("POST /admin/api/portal/images", func(w http.ResponseWriter, r *http.Request) {
+		if !m.authorized(w, r) {
+			return
+		}
+		var upload presentation.ImageUpload
+		if httpapi.Decode(w, r, 2<<20, &upload) != nil {
+			httpapi.Fail(w, 400, "图片格式无效或文件过大")
+			return
+		}
+		path, err := presentation.UploadImage(m.Store, upload)
+		if err != nil {
+			httpapi.Fail(w, 400, err.Error())
+			return
+		}
+		m.recordPortalAudit("portal.image", "portal", "succeeded")
+		httpapi.JSON(w, 201, map[string]string{"path": path})
+	})
+	mux.HandleFunc("GET /admin/api/portal/images/{name}", func(w http.ResponseWriter, r *http.Request) {
+		if !m.authorized(w, r) {
+			return
+		}
+		data, err := presentation.ReadImage(m.Store, r.PathValue("name"), true)
+		if err != nil {
+			httpapi.Fail(w, 404, "图片不存在")
+			return
+		}
+		httpapi.JSON(w, 200, map[string][]byte{"png": data})
+	})
 	mux.HandleFunc("PUT /admin/api/portal", func(w http.ResponseWriter, r *http.Request) {
 		if !m.authorized(w, r) {
 			return

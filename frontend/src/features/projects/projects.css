@@ -245,13 +245,16 @@
   cursor: auto;
 }
 .project-surface.as-list {
-  overflow: auto;
+  min-height: 0;
   touch-action: pan-y;
   cursor: auto;
 }
 .project-list {
   width: min(920px, 100% - 32px);
-  margin: 20px auto;
+  max-height: calc(100% - 32px);
+  margin: 16px auto;
+  overflow-y: auto;
+  overscroll-behavior: contain;
   background: var(--surface);
   border: 1px solid var(--line);
   border-radius: 12px;
@@ -269,6 +272,9 @@
 }
 .project-list a:hover {
   background: var(--hover);
+}
+.project-list a:focus-visible {
+  outline-offset: -3px;
 }
 .project-list h2 {
   font-size: 17px;

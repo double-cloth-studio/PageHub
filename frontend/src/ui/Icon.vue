@@ -8,6 +8,7 @@ const paths: Record<string, string> = {
   trash: "M3 6h18M9 6V3h6v3M6 6l1 15h10l1-15M10 10v7m4-7v7",
   archive: "M3 4h18v5H3zM5 9v11h14V9m-9 4h4",
   upload: "M12 16V3m-6 6 6-6 6 6M4 15v5h16v-5",
+  camera: "M3 6h4l2-3h6l2 3h4a1 1 0 0 1 1 1v12a1 1 0 0 1-1 1H3a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1Zm13 7a4 4 0 1 1-8 0 4 4 0 1 1 8 0Z",
   restore: "M12 3v13m-6-6 6 6 6-6M4 15v5h16v-5",
   speed: "M3 18a10 10 0 1 1 18 0H3zm9-4 5-6",
   trophy: "M7 3h10v6a5 5 0 1 1-10 0zM7 5H3v2a5 5 0 0 0 5 5M17 5h4v2a5 5 0 0 1-5 5M12 14v6m-5 1h10",

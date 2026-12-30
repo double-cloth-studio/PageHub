@@ -1,5 +1,5 @@
 import type { Plugin } from "vite";
-import { createDemoApi } from "./demo-api";
+import { bodyLimit, createDemoApi } from "./demo-api";
 
 // 仅供 dev:ui 联调。客户端示例不启动 HTTP 接口或订阅跨标签页的事件。
 export function uiFixtures(): Plugin {
@@ -38,7 +38,7 @@ export function uiFixtures(): Plugin {
             req.setEncoding("utf8");
             for await (const chunk of req) {
               body += chunk;
-              if (body.length > 256 * 1024) throw new Error("请求过大");
+              if (body.length > bodyLimit(url)) throw new Error("请求过大");
             }
           } catch {
             res.writeHead(400, { "Content-Type": "application/json" });
@@ -55,7 +55,7 @@ export function uiFixtures(): Plugin {
           body,
         });
         res.writeHead(response.status, Object.fromEntries(response.headers));
-        res.end(await response.text());
+        res.end(new Uint8Array(await response.arrayBuffer()));
       });
     },
   };

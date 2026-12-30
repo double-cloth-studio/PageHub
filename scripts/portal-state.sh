@@ -16,7 +16,12 @@ backup_portal() {
   mkdir -m 0700 "$target"
   "$PAGEHUB_ROOT/current/bin/pagehub-social" backup "$target/messages.db"
   for directory in portal offline; do
-    [[ ! -d "$PAGEHUB_ROOT/state/$directory" ]] || cp -a "$PAGEHUB_ROOT/state/$directory" "$target/$directory"
+    [[ -d "$PAGEHUB_ROOT/state/$directory" ]] || continue
+    if [[ "$directory" == portal && -f "$PAGEHUB_ROOT/state/portal/settings.lock" ]]; then
+      flock -s "$PAGEHUB_ROOT/state/portal/settings.lock" cp -a "$PAGEHUB_ROOT/state/portal" "$target/portal"
+    else
+      cp -a "$PAGEHUB_ROOT/state/$directory" "$target/$directory"
+    fi
   done
   portal_checksums "$target" > "$target/SHA256SUMS"
   verify_portal "$target"
@@ -30,8 +35,8 @@ verify_portal() {
   actual="$(portal_checksums "$snapshot" | LC_ALL=C sort)"
   expected="$(LC_ALL=C sort "$snapshot/SHA256SUMS")"
   [[ "$actual" == "$expected" ]] || die '门户备份文件或摘要与清单不一致'
-  python3 - "$snapshot" <<'PY'
-import json, pathlib, sqlite3, sys
+  python3 - "$snapshot" "${2:-}" <<'PY'
+import hashlib, json, pathlib, re, sqlite3, sys
 root = pathlib.Path(sys.argv[1])
 database = sqlite3.connect((root / 'messages.db').as_uri() + '?mode=ro&immutable=1', uri=True)
 try:
@@ -51,6 +56,21 @@ if settings.exists():
             or value.get('revision', 0) < 0 or not isinstance(value.get('profile', {}), dict)
             or not isinstance(value.get('projects', []), list)):
         raise SystemExit('展示配置格式无效')
+    prefix = '/_pagehub/api/portal/images/'
+    paths = [value.get('profile', {}).get('avatarPath', '')]
+    paths.extend(item.get('iconPath', '') for item in value.get('projects', []))
+    images = []
+    for path in paths:
+        if not path or not path.startswith(prefix):
+            continue
+        name = path[len(prefix):]
+        match = re.fullmatch(r'(?:avatar|project-[a-z][a-z0-9-]{1,47})-([a-f0-9]{64})\.png', name)
+        file = root / 'portal/images' / name
+        if not match or not file.is_file() or hashlib.sha256(file.read_bytes()).hexdigest() != match[1]:
+            raise SystemExit('展示图片缺失或内容不符')
+        images.append(name)
+    if sys.argv[2]:
+        pathlib.Path(sys.argv[2]).write_text(''.join(name + '\n' for name in images), encoding='ascii')
 PY
 }
 
@@ -66,7 +86,7 @@ finish_restore() {
         fi
       done
     fi
-    rm -f -- "$stage/"{messages.db,messages.db-wal,messages.db-shm,candidate}
+    rm -f -- "$stage/"{messages.db,messages.db-wal,messages.db-shm,candidate,images,image}
     rmdir -- "$stage"
   fi
   if [[ -n "$pending" ]]; then rm -f -- "$pending"; fi
@@ -101,9 +121,21 @@ case "${1:-}" in
       pending="$(mktemp "$settings.restore-XXXXXXXX")"
       install -m 0600 -o pagehub -g pagehub "$snapshot/portal/ui-settings.json" "$pending"
     fi
-    verify_portal "$snapshot"
+    verify_portal "$snapshot" "$stage/images"
     cmp -- "$snapshot/messages.db" "$stage/candidate"
     if [[ -n "$pending" ]]; then cmp -- "$snapshot/portal/ui-settings.json" "$pending"; fi
+    # 先恢复按内容命名的图片。直到配置提交成功，旧配置和图片仍可使用。
+    if [[ -s "$stage/images" ]]; then
+      images="$PAGEHUB_ROOT/state/portal/images"
+      [[ ! -L "$images" ]] || die '展示图片目录不能是链接'
+      install -d -m 0750 -o pagehub -g pagehub "$images"
+      while IFS= read -r name; do
+        install -m 0600 -o pagehub -g pagehub "$snapshot/portal/images/$name" "$stage/image"
+        digest="${name##*-}"
+        [[ "$(sha256sum "$stage/image" | cut -d ' ' -f1)" == "${digest%.png}" ]] || die '待恢复图片摘要不一致'
+        mv -fT -- "$stage/image" "$images/$name"
+      done < "$stage/images"
+    fi
     ln -- "$social/messages.db" "$stage/messages.db"
     for name in messages.db-wal messages.db-shm; do
       if [[ -f "$social/$name" ]]; then mv -T -- "$social/$name" "$stage/$name"; fi

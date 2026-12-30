@@ -35,7 +35,6 @@
   background: var(--hover);
   color: var(--fg);
   font-weight: 600;
-  box-shadow: inset 3px 0 var(--brand);
 }
 .admin-dashboard nav > button[aria-current] svg {
   color: var(--error);
@@ -62,9 +61,7 @@
 .editor-footer > div,
 .edit-controls,
 .app-info,
-.app-actions,
-.app-maintenance,
-.app-maintenance > div {
+.app-actions {
   display: flex;
   align-items: center;
   gap: 12px;
@@ -72,6 +69,12 @@
 .admin-heading {
   justify-content: space-between;
   margin-bottom: 24px;
+}
+.admin-heading .button {
+  min-width: 8em;
+}
+.admin-heading .refresh-once {
+  animation: turn 600ms ease-out;
 }
 .toolbar {
   margin-bottom: 24px;
@@ -160,25 +163,53 @@
   gap: 2px;
   flex-wrap: wrap;
 }
-.app-actions .text-button {
+.app-actions > .text-button {
   padding: 6px 8px;
   gap: 5px;
   font-size: 13px;
 }
-.app-actions [aria-expanded="true"] {
+.app-actions > button:has(+ :popover-open) {
   background: var(--hover);
 }
 .app-maintenance {
+  position: fixed;
+  inset: auto;
+  margin: 0;
+  width: min(256px, 100vw - 24px);
+  padding: 6px;
+  border: 1px solid var(--edge);
+  border-radius: var(--panel-radius);
+  color: var(--fg);
   background: var(--surface);
-  padding: 16px;
-  flex-wrap: wrap;
+  box-shadow: var(--shadow);
+  overflow-y: auto;
+  overscroll-behavior: contain;
 }
-.app-maintenance p {
-  flex: 1 0 100%;
+.app-maintenance header {
+  display: grid;
+  gap: 2px;
+  overflow-wrap: anywhere;
+  padding: 6px 10px 12px;
+  margin-bottom: 4px;
+  border-bottom: 1px solid var(--line);
 }
-.app-maintenance .risk-actions {
-  margin-left: auto;
-  gap: 4px;
+.app-maintenance header code {
+  font-size: 12px;
+}
+.app-maintenance .text-button {
+  width: 100%;
+  justify-content: start;
+  gap: 12px;
+  padding-inline: 10px;
+  outline-offset: -2px;
+}
+.app-maintenance .text-button:not(.danger) svg {
+  color: var(--muted);
+}
+.app-maintenance hr {
+  margin: 4px;
+  border: 0;
+  border-top: 1px solid var(--line);
 }
 .maintenance-intro {
   max-width: 640px;
@@ -256,43 +287,92 @@
   border: 0;
   background: var(--surface);
 }
+.manager-panel {
+  container-type: inline-size;
+  --picker-width: clamp(328px, 32%, 380px);
+}
 .manager-panel h2 {
   margin-bottom: 8px;
 }
-.profile-fields {
+.profile-fields,
+.project-attributes {
   display: grid;
-  grid-template-columns: 96px 1fr 1.4fr;
-  align-items: center;
   gap: 16px 24px;
-  margin: 20px 0 32px;
-  max-width: 960px;
+  padding: 20px 24px;
 }
-.profile-fields img,
-.profile-fields > span {
-  grid-row: span 2;
-  border-radius: 14px;
+.manager-panel .image-picker {
+  grid-row: 1/3;
 }
-.profile-fields label:last-child {
-  grid-column: 2/-1;
+.profile-fields {
+  grid-template-columns: var(--picker-width) minmax(0, 1fr);
+  margin: 16px 0 32px;
+  background: var(--sheet);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+}
+.manager-panel label > span {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  font-weight: 500;
+}
+.manager-panel label small {
+  color: var(--muted);
+  font-weight: 400;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+.manager-panel :is(input:not([type="file"]), textarea) {
+  padding: 10px 14px;
+  min-height: 44px;
+  line-height: 1.5;
+  border-color: var(--edge);
+  background: color-mix(in srgb, var(--page) 84%, var(--surface));
+  box-shadow: var(--inset);
+}
+.manager-panel :is(input, textarea):hover {
+  border-color: var(--control);
+}
+.manager-panel :is(input:not([type="file"]), textarea):focus {
+  outline: none;
+  background: var(--page);
+  border-color: var(--muted);
+  box-shadow: 0 0 0 3px #cad8e619;
 }
 .editor-list {
   margin-top: 16px;
+  position: relative;
+  overflow-anchor: none;
 }
 .editor-list li {
   position: relative;
 }
-.editor-list .dragging {
-  opacity: 0.4;
+.editor-list.sorting {
+  cursor: grabbing;
+  user-select: none;
 }
-.editor-list .before {
-  box-shadow: inset 0 2px var(--success);
+.editor-list.sorting > li {
+  pointer-events: none;
 }
-.editor-list .after {
-  box-shadow: inset 0 -2px var(--success);
+.editor-list > li.dragging {
+  z-index: 1;
+  background: var(--raised);
+  border-radius: var(--radius);
+  box-shadow:
+    inset 0 0 0 1px var(--control),
+    var(--shadow);
+  /* 当前行只跟随指针，重排的 transform 补间留给其他行。 */
+  transform: none !important;
+  transition: transform var(--panel);
+}
+.editor-list .expanded,
+.editor-list .expanded:hover {
+  background: var(--surface);
 }
 .edit-row {
   display: grid;
-  grid-template-columns: 24px auto minmax(0, 1fr) auto;
+  grid-template-columns: 36px auto minmax(0, 1fr) auto;
   align-items: center;
   gap: 12px;
   padding: 12px 8px;
@@ -300,6 +380,9 @@
 }
 .drag-handle {
   cursor: grab;
+  touch-action: none;
+  user-select: none;
+  border-radius: 6px;
   display: flex;
   align-items: center;
   justify-content: center;
@@ -312,9 +395,15 @@
   gap: 12px;
   text-align: left;
   font-size: 15px;
+  min-height: 44px;
+}
+.editor-name span {
+  min-width: 0;
+  font-weight: 600;
 }
 .editor-name code {
   display: block;
+  font-weight: 400;
 }
 .editor-name svg {
   color: var(--muted);
@@ -365,13 +454,32 @@
 .visibility-switch:hover span {
   box-shadow: 0 0 0 2px var(--hover);
 }
-.project-attributes {
+.project-details {
   display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 16px;
-  align-items: start;
-  background: var(--surface);
-  padding: 16px;
+  grid-template-rows: 1fr;
+}
+.details-enter-active,
+.details-leave-active {
+  transition:
+    grid-template-rows var(--panel),
+    opacity var(--ease);
+}
+.details-enter-from,
+.details-leave-to {
+  grid-template-rows: 0fr;
+  opacity: 0;
+}
+.details-clip {
+  min-height: 0;
+  overflow: hidden;
+}
+.project-attributes {
+  grid-template-columns: var(--picker-width) repeat(2, minmax(0, 1fr));
+  padding-top: 8px;
+  padding-bottom: 24px;
+}
+.project-description {
+  grid-column: 2/-1;
 }
 .add-projects {
   padding: 20px 0;
@@ -385,6 +493,7 @@
 .editor-footer {
   position: sticky;
   bottom: 0;
+  z-index: 1;
   background: color-mix(in srgb, var(--page) 92%, transparent);
   backdrop-filter: blur(16px);
   border-top: 1px solid var(--line);
@@ -405,6 +514,28 @@
 .unsaved {
   color: var(--warning);
 }
+@container (max-width: 820px) {
+  .project-attributes {
+    grid-template-columns: var(--picker-width) minmax(0, 1fr);
+  }
+  .project-description {
+    grid-column: 1/-1;
+  }
+}
+@container (max-width: 680px) {
+  .manager-panel .image-picker {
+    grid-row: auto;
+  }
+  .profile-fields,
+  .project-attributes {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 12px;
+    padding: 16px;
+  }
+  .profile-fields {
+    margin-bottom: 24px;
+  }
+}
 @media (max-width: 1160px) {
   .app-row,
   .app-columns {
@@ -412,7 +543,7 @@
     padding-inline: 8px;
     gap: 12px;
   }
-  .app-actions .text-button {
+  .app-actions > .text-button {
     padding: 4px;
     gap: 4px;
   }
@@ -501,39 +632,16 @@
     grid-column: 1/-1;
     gap: 0;
   }
-  .app-actions .text-button {
+  .app-actions > .text-button {
     min-width: 44px;
     padding: 4px;
   }
-  .app-actions .text-button:first-child {
+  .app-actions > .text-button:first-child {
     margin-right: auto;
   }
-  .app-maintenance {
-    padding: 12px;
-  }
-  .app-maintenance .risk-actions {
-    margin: 0;
-    width: 100%;
-    border-top: 1px solid var(--edge);
-    padding-top: 8px;
-  }
-  .profile-fields {
-    grid-template-columns: 72px 1fr;
-    gap: 12px;
-  }
-  .profile-fields img,
-  .profile-fields > span {
-    width: 64px;
-    height: 64px;
-    grid-row: auto;
-  }
-  .profile-fields label:last-child,
-  .profile-fields label:nth-last-child(2) {
-    grid-column: 1/-1;
-  }
   .edit-row {
-    grid-template-columns: 20px auto minmax(0, 1fr);
-    gap: 4px 12px;
+    grid-template-columns: 36px auto minmax(0, 1fr);
+    gap: 4px 8px;
     padding: 12px 8px 4px;
   }
   .edit-controls {
@@ -542,9 +650,6 @@
   }
   .visibility-switch {
     margin-right: auto;
-  }
-  .project-attributes {
-    grid-template-columns: 1fr;
   }
   .editor-footer {
     padding-top: 8px;
@@ -596,7 +701,6 @@
 .admin-dashboard,
 .admin-heading h1,
 .app-maintenance,
-.project-attributes,
 .audit-panel details[open] .facts,
 .maintenance-panel form {
   animation: reveal var(--panel);
@@ -605,9 +709,19 @@
   font-size: 13px;
   margin-bottom: 12px;
 }
-.app-list > li,
-.editor-list > li {
+.app-list > li {
   transition: background-color var(--ease);
+}
+.editor-list > li:not(.dragging) {
+  transition:
+    background-color var(--ease),
+    translate var(--panel),
+    box-shadow var(--panel);
+}
+.editor-list > li.rows-move:not(.dragging) {
+  transition:
+    transform 300ms cubic-bezier(0.2, 0.75, 0.25, 1),
+    translate var(--panel);
 }
 .app-list > li[aria-busy="true"] {
   background: var(--surface);
@@ -618,15 +732,12 @@
 .editor-name[aria-expanded="true"] svg {
   transform: rotate(180deg);
 }
-.profile-fields img {
-  object-fit: cover;
-  box-shadow: var(--shadow);
-}
 .drag-handle:hover {
   color: var(--fg);
+  background: var(--hover);
 }
 @media (max-width: 370px) {
-  .app-actions .text-button {
+  .app-actions > .text-button {
     flex: 1;
     flex-direction: column;
     padding-block: 6px;
@@ -659,7 +770,7 @@
   .app-info p,
   .app-path,
   .app-path code,
-  .app-actions .text-button,
+  .app-actions > .text-button,
   .app-row .status {
     font-size: 14px;
   }
