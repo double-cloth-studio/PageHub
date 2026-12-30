@@ -455,8 +455,7 @@
         "source_dir",
         "public_origin",
         "gateway",
-        "admin",
-        "tunnel"
+        "admin"
       ]
     },
     "update": {

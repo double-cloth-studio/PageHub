@@ -31,7 +31,7 @@ fi
 units=()
 enabled_units=()
 unit_files=()
-for name in pagehub pagehub-updater pagehub-manager pagehub-runner pagehub-social; do
+for name in pagehub-server pagehub-wsl pagehub pagehub-updater pagehub-manager pagehub-runner pagehub-social; do
   unit="$name.service"
   file="/etc/systemd/system/$unit"
   if [[ -e "$file" || -L "$file" ]]; then
@@ -39,7 +39,7 @@ for name in pagehub pagehub-updater pagehub-manager pagehub-runner pagehub-socia
       die "$unit 不属于当前安装目录"
     units+=("$unit")
     unit_files+=("$file")
-    if [[ "$name" != pagehub-updater ]]; then enabled_units+=("$unit"); fi
+    if [[ "$name" != pagehub-updater && "$name" != pagehub-server && "$name" != pagehub-wsl ]]; then enabled_units+=("$unit"); fi
   fi
 done
 

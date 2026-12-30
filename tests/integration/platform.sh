@@ -187,3 +187,5 @@ if bash "$scripts/portal-state.sh" backup 2>"$work/error"; then die '数据库�
 [[ ! -e "$database" ]]
 mv "$work/saved.db" "$database"
 log '门户备份、拒绝不完整快照和安全备份恢复通过'
+
+bash tests/integration/entrypoint.sh

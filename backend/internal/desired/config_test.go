@@ -217,3 +217,20 @@ func TestExplicitPortalSettingsRemainCompatible(t *testing.T) {
 		t.Fatal("接受了与公开路径冲突的基路径")
 	}
 }
+
+func TestHostIndependentIngress(t *testing.T) {
+	cfg := string(example(t))
+	for _, tt := range []struct {
+		tunnel string
+		valid  bool
+	}{
+		{"", true}, {"  tunnel: {}", false}, {"  tunnel: null", false},
+		{"  tunnel: {provider: sakurafrp, mode: external, local_target: '127.0.0.1:8080'}", true},
+		{"  tunnel: {provider: sakurafrp, mode: external, local_target: '127.0.0.1:8091'}", false},
+	} {
+		_, err := Decode([]byte(strings.Replace(cfg, "update:", tt.tunnel+"\nupdate:", 1)))
+		if (err == nil) != tt.valid {
+			t.Fatalf("%q: %v", tt.tunnel, err)
+		}
+	}
+}

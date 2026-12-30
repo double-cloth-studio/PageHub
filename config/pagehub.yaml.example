@@ -13,10 +13,12 @@ platform:
   admin:
     bind: 127.0.0.1
     port: 8091
-  tunnel:
-    provider: sakurafrp
-    mode: external                # 隧道客户端继续由其原有服务管理
-    local_target: 127.0.0.1:8080  # 端口与 gateway.port 一致
+  # 服务器与 WSL 共享此配置，入口另用 pagehub mode 选择。
+  # 兼容已有的外部隧道配置，使用平台管理的入口时省略下面三项。
+  # tunnel:
+  #   provider: sakurafrp
+  #   mode: external
+  #   local_target: 127.0.0.1:8080
 
 update:
   default_branch: main

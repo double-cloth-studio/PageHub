@@ -1,0 +1,24 @@
+[Unit]
+Description=PageHub SakuraFrp
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=exec
+DynamicUser=yes
+StateDirectory=pagehub-frpc
+StateDirectoryMode=0700
+WorkingDirectory=/var/lib/pagehub-frpc
+EnvironmentFile=/srv/pagehub/config/pagehub.env
+EnvironmentFile=/srv/pagehub/secrets/natfrp.env
+ExecStart=/usr/bin/env /usr/local/bin/frpc -n
+Restart=always
+RestartSec=5s
+UMask=0077
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+NoNewPrivileges=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+InaccessiblePaths=/srv/pagehub -/run/pagehub -/run/pagehub-public -/run/pagehub-social

@@ -2,14 +2,21 @@
 set -Eeuo pipefail
 source "$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)/scripts/lib/common.sh"
 require_root
+entry_mode=''
+select_entry() {
+  if [[ -n "$entry_mode" ]]; then bash "$PAGEHUB_ROOT/current/pagehub.sh" mode "$entry_mode"; fi
+}
 config_file=''
 apply_options=()
 while [[ $# -gt 0 ]]; do
   case "$1" in
+    --mode)
+      [[ $# -ge 2 && "$2" =~ ^(local|server|wsl)$ ]] || die '需要入口模式 local、server 或 wsl'
+      entry_mode="$2"; shift 2 ;;
     -c|--config) [[ $# -ge 2 ]] || die '需要配置文件路径'; config_file="$(realpath -- "$2")"; shift 2 ;;
     --approved-plan) [[ $# -ge 2 ]] || die '需要计划摘要'; apply_options+=(--approved-plan "$2"); shift 2 ;;
     --adopt) apply_options+=(--adopt); shift ;;
-    *) die '用法: install.sh [-c pagehub.yaml] [--approved-plan <摘要>] [--adopt]' ;;
+    *) die '用法: install.sh [--mode local|server|wsl] [-c pagehub.yaml] [--approved-plan <摘要>] [--adopt]' ;;
   esac
 done
 if [[ -z "$config_file" && ${#apply_options[@]} -gt 0 ]]; then die '--approved-plan 和 --adopt 需要 --config'; fi
@@ -61,6 +68,8 @@ if [[ -f "$PAGEHUB_ROOT/state/install-state.json" ]]; then
       systemctl restart pagehub-runner.service
     fi
   fi
+  flock -u 9
+  select_entry
   exit 0
 fi
 bash "$PAGEHUB_SOURCE/scripts/preflight.sh"
@@ -79,4 +88,5 @@ rm -f -- "$PAGEHUB_ROOT/state/uninstalled.json"
 flock -u 9
 systemctl start pagehub.service
 if [[ -n "$config_file" ]]; then runner desired apply -c "$config_file" "${apply_options[@]}"; fi
+select_entry
 log "安装完成，管理员 Token 保存在 secrets/admin.token，请通过 SSH 转发 $PAGEHUB_ADMIN_PORT 端口访问 /admin/"

@@ -10,4 +10,7 @@ failed=0
 systemctl start pagehub-runner.service pagehub-manager.service pagehub-social.service || failed=1
 runner recover "$@" || failed=1
 bash "$PAGEHUB_ROOT/current/scripts/healthcheck.sh" || failed=1
+if [[ "$failed" == 0 && -f "$PAGEHUB_ROOT/config/entrypoint" ]]; then
+  bash "$PAGEHUB_ROOT/current/scripts/entrypoint.sh" recover || failed=1
+fi
 exit "$failed"

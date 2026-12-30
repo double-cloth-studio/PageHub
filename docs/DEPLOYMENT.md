@@ -49,3 +49,11 @@ sudo pagehub rollback self
 升级前会将配置、凭据和已有回滚引用保存到 `backups/platform-*`。候选版本切换后重新安装服务单元，重启并检查入口。升级出错时尝试恢复切换前的版本、配置、凭据和路由。显式回滚也会验证目标，验收失败时尝试重新启用切换前的版本。恢复失败请保留现场并按[排障指南](TROUBLESHOOTING.md)核对。平台切换不还原应用数据，数据恢复见[备份与恢复](BACKUP_AND_RECOVERY.md)。
 
 平台卸载使用 `sudo pagehub uninstall self --dry-run` 预览，确认后执行 `sudo pagehub uninstall self`。共享入口会停服，应用容器、卷、配置、备份和版本目录保留。
+
+## 服务器与 WSL 2 入口
+
+`pagehub mode` 查询宿主机入口。默认 `local` 只保留本机网关，适用于已有反向代理。共享的 `pagehub.yaml` 可省略 `platform.tunnel`。保留该字段的旧文件仍按外部隧道校验，不会自动接管其他客户端。
+
+- 服务器配置 HTTPS 域名及 DNS，放通 80、443 和实际 HTTPS 端口，执行 `sudo pagehub mode server`。入口以已固定的 Caddy 镜像在 Linux 主机网络终止 TLS、关闭管理 API，只代理到本机网关。证书缓存位于 `state/https`。
+- WSL 2 使用启用 [systemd](https://learn.microsoft.com/zh-cn/windows/wsl/systemd) 的 Linux 发行版、发行版内独立 Docker Engine 和 Linux 文件系统。按[官方说明](https://doc.natfrp.com/frpc/usage.html)安装 SakuraFrp 的 `/usr/local/bin/frpc`。在 [SakuraFrp](https://www.natfrp.com/) 创建一条指向公开网关的 TCP 隧道，启用[自动 HTTPS](https://doc.natfrp.com/frpc/auto-https.html)，域名及外部端口须与 `public_origin` 一致。执行 `sudo pagehub tunnel set 12345`，在隐藏提示中输入访问密钥，再执行 `sudo pagehub mode wsl`。用实际隧道 ID 替换 12345。客户端使用[官方环境变量](https://doc.natfrp.com/frpc/manual)，凭据只保存在 `secrets/natfrp.env`。隧道的实际目标受远端控制台配置控制，禁止指向管理端、Docker 或其他内网服务。
+- 两种模式都要求相同 HTTPS Origin。入口切换不重启网关或应用，先检查本地网关和候选服务的进程，再停止旧入口。进程正常不能保证公网 DNS、TLS 或隧道可用。换机须先验证目标再切 DNS，避免两端同时接收写入或使用同一隧道。原机可执行 `sudo pagehub mode local` 撤下托管入口。外部启动的客户端和代理由原管理者关闭。

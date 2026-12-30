@@ -24,7 +24,7 @@ sudo pagehub doctor
 | --- | --- |
 | `platform.root`、`source_dir` | 使用绝对路径，源码缓存固定为 `<root>/sources/pagehub`。 |
 | `platform.public_origin` | 只写协议、主机和可选端口。配置含日记条目时须使用 HTTPS。Runner 据此生成 `SITE_DOMAIN`、`SITE_SCHEME` 和 `TRAVEL_PUBLIC_ORIGIN`。 |
-| `gateway`、`admin`、`tunnel.local_target` | 网关和管理端绑定 `127.0.0.1`，端口范围为 1024–65535，不能相同。外部 SakuraFrp 隧道指向网关端口。 |
+| `gateway`、`admin`、`tunnel.local_target` | 网关和管理端绑定 `127.0.0.1`，端口范围为 1024–65535，不能相同。宿主入口独立选择，旧配置的可选外部 SakuraFrp 隧道指向网关端口。 |
 | `update` | 缺省分支为 `main`。手动更新，强制备份和健康检查。`retain_releases` 默认为 3，范围为 2–100。 |
 | `apps` | 无应用时写 `apps: []`。每项显式声明布尔值 `enabled`。ID、入口路径、项目名和网络别名须唯一，入口路径不得互为前缀。 |
 | `managed-static` | 仅支持 Whalgebra，启动策略为 `always`。指定 `sparse_paths` 时仅列出 `publish.source_file`。 |

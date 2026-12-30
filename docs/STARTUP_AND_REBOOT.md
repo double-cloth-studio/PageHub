@@ -2,7 +2,7 @@
 
 ## 服务顺序
 
-安装器写入五个 systemd 单元。以下四个单元随系统启动，`pagehub-updater.service` 仅在请求平台自更新时运行。
+安装器写入七个 systemd 单元。以下四个单元随系统启动，`pagehub-updater.service` 仅在请求平台自更新时运行。
 
 | 单元 | 启动依赖与职责 |
 | --- | --- |
@@ -12,6 +12,8 @@
 | `pagehub.service` | 等待网络、Docker 和上述服务的启动任务，执行一次 `restart.sh --boot` |
 
 Social 停止时保留 `/run/pagehub-social` 目录，重启后在原目录中创建 Socket。网关只读挂载该目录，服务重启后可以重新连接。
+
+`pagehub-server.service` 和 `pagehub-wsl.service` 不单独启用，平台恢复并通过本机健康检查后按 `config/entrypoint` 选择一个。未选择时只提供本机网关。
 
 恢复脚本检查 `pagehub-ingress` 和当前版本 `runtime.env` 固定的镜像，用 `compose up -d --no-build --pull never` 恢复门户和网关，再按登记逐项处理应用。单个应用失败会累计报告，其他应用继续处理。
 

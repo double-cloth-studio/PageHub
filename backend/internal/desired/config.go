@@ -35,7 +35,7 @@ type Platform struct {
 	PublicOrigin string   `yaml:"public_origin" json:"public_origin"`
 	Gateway      Endpoint `yaml:"gateway" json:"gateway"`
 	Admin        Endpoint `yaml:"admin" json:"admin"`
-	Tunnel       Tunnel   `yaml:"tunnel" json:"tunnel"`
+	Tunnel       Tunnel   `yaml:"tunnel,omitempty" json:"tunnel,omitzero"`
 }
 
 type Endpoint struct {
@@ -135,6 +135,11 @@ func decode(data []byte, document *yaml.Node) (Config, error) {
 	}
 	if len(document.Content) != 1 || document.Content[0].Kind != yaml.MappingNode {
 		return Config{}, errors.New("配置缺少根对象")
+	}
+	if platform := field(document.Content[0], "platform"); platform != nil {
+		if tunnel := field(platform, "tunnel"); tunnel != nil && (tunnel.Kind != yaml.MappingNode || field(tunnel, "provider") == nil || field(tunnel, "mode") == nil || field(tunnel, "local_target") == nil || field(tunnel, "provider").Value == "") {
+			return Config{}, errors.New("请省略 tunnel 或填写完整外部隧道")
+		}
 	}
 	apps := field(document.Content[0], "apps")
 	if apps == nil || (apps.Kind != yaml.SequenceNode && apps.Tag != "!!null") {
@@ -237,7 +242,8 @@ func (c Config) Validate() error {
 			return errors.New("网关和管理端须绑定 127.0.0.1，端口范围为 1024..65535")
 		}
 	}
-	if p.Gateway.Port == p.Admin.Port || p.Tunnel.Mode != "external" || p.Tunnel.Provider != "sakurafrp" || p.Tunnel.LocalTarget != fmt.Sprintf("127.0.0.1:%d", p.Gateway.Port) {
+	// 入口由宿主机选择。旧配置声明外部隧道时，仍然只能指向本机公开网关。
+	if p.Gateway.Port == p.Admin.Port || (p.Tunnel != (Tunnel{}) && (p.Tunnel.Mode != "external" || p.Tunnel.Provider != "sakurafrp" || p.Tunnel.LocalTarget != fmt.Sprintf("127.0.0.1:%d", p.Gateway.Port))) {
 		return errors.New("端口冲突或外部隧道目标不匹配")
 	}
 	if c.Update.Mode != "manual" || !c.Update.VerifyHealth || !c.Update.BackupBeforeUpdate || c.Update.RetainReleases < 2 || c.Update.RetainReleases > 100 {
