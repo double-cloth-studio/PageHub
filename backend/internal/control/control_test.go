@@ -292,7 +292,8 @@ func TestAuditRunnerHistory(t *testing.T) {
 	defer server.Close()
 	m := Manager{Store: store, TokenFile: token, Runner: RunnerClient{Socket: socket}}
 	handler := m.Admin()
-	for _, query := range []string{"?limit=20&page=16", "?q=000000"} {
+	check := func(t *testing.T, query string, total int, partial bool) {
+		t.Helper()
 		req := httptest.NewRequest("GET", "http://localhost/admin/api/audit"+query, nil)
 		req.Header.Set("Authorization", "Bearer test-only-token")
 		w := httptest.NewRecorder()
@@ -302,8 +303,24 @@ func TestAuditRunnerHistory(t *testing.T) {
 			Total   int
 			Partial bool
 		}
-		if err := json.Unmarshal(w.Body.Bytes(), &page); err != nil || page.Partial || len(page.Jobs) != 1 || page.Jobs[0].ID != "000000" || query[1] == 'l' && page.Total != 301 {
+		if err := json.Unmarshal(w.Body.Bytes(), &page); err != nil || page.Partial != partial || page.Total != total ||
+			len(page.Jobs) != 1 || page.Jobs[0].ID != "000000" {
 			t.Fatalf("%s: %s", query, w.Body)
 		}
+	}
+	const last = "?limit=20&page=16"
+	check(t, last, 301, false)
+	check(t, "?q=000000", 1, false)
+	for _, dir := range []string{"operations", "manager/audit", "manager/jobs"} {
+		t.Run(dir, func(t *testing.T) {
+			path := store.Path("state", dir, "000000-broken.json")
+			defer os.Remove(path)
+			for _, record := range []string{"{", "null", `{"action":"apply","state":"running","at":"invalid"}`} {
+				if err := registry.AtomicWrite(path, []byte(record), 0600); err != nil {
+					t.Fatal(err)
+				}
+				check(t, last, 301, true)
+			}
+		})
 	}
 }

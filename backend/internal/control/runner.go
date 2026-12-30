@@ -39,12 +39,12 @@ func RunnerHandler(service lifecycle.Service) http.Handler {
 	})
 	mux.HandleFunc("GET /managed/operations", func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Query().Has("after") {
-			items, next, err := (managed.Service{Legacy: service}).OperationPage(r.Context(), r.URL.Query().Get("after"))
+			batch, err := (managed.Service{Legacy: service}).OperationPage(r.Context(), r.URL.Query().Get("after"))
 			if err != nil {
 				httpapi.Fail(w, 409, "读取运维记录失败")
 				return
 			}
-			httpapi.JSON(w, 200, map[string]any{"jobs": items, "next": next})
+			httpapi.JSON(w, 200, batch)
 			return
 		}
 		result, err := (managed.Service{Legacy: service}).Operations()

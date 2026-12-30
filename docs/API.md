@@ -35,7 +35,7 @@
 | `POST /admin/api/registrations/preview` | 接收 `{change}`，预检变更，返回目标、版本、路由、权限、警告、来源摘要与计划摘要 `sha256` |
 | `POST /admin/api/registrations/apply` | 提交同一 `change` 并提供 `confirm_id`、`password`、`approved_plan_sha256`。返回 202，任务分别记作 `register`、`replace`、`remove` |
 | `GET /admin/api/jobs/{jobId}` | 查询 32 位十六进制 ID 对应的任务 |
-| `GET /admin/api/audit` | 合并任务、门户审计与可用的 Runner 运维记录。无参数时保留最近 200 条数组。带分页参数返回 `{jobs,total,partial}`，按游标分批合并全部可用运维记录。`partial=true` 表示部分运维记录暂不可用。支持 `q` 匹配应用、操作、任务、操作人、错误、提交和收据，`action`、`state` 精确匹配 |
+| `GET /admin/api/audit` | 合并任务、门户审计与可用的 Runner 运维记录。无参数时保留最近 200 条数组。带分页参数返回 `{jobs,total,partial}`，按游标分批合并全部可用运维记录。`partial=true` 表示部分任务、门户审计或运维记录无法读取，`total` 仅统计成功读取的匹配项。支持 `q` 匹配应用、操作、任务、操作人、错误、提交和收据，`action`、`state` 精确匹配 |
 | `GET /admin/api/portal` | 完整展示配置 |
 | `POST /admin/api/portal/images` | 上传一张头像、背景图或项目图标，JSON 最大 2 MiB。成功返回 201 和 `{"path":"/_pagehub/api/portal/images/…png"}`，保留当前修订号 |
 | `GET /admin/api/portal/images/{name}` | 已保存配置中包含的图片，含隐藏项目。返回 `{"png":"…"}`，内容为 Base64 |
@@ -78,7 +78,7 @@
 
 400 表示输入无效，401 表示缺少凭据或需重新验证，403 表示来源或权限被拒，404 表示目标不存在或不可见，409 表示冲突或计划不可用，415 表示弹幕媒体类型不符，429 表示限流并附 `Retry-After`，503 表示服务暂不可用。任务已被接受后的失败记录在任务对象中。
 
-Runner 只在受限 Unix Socket 上提供 `GET /status/{id}`、`GET /managed/plan/{id}`、`GET /managed/self/{id}`、`GET /managed/operations`、`POST /execute`、`POST /archives/{format,discard}`、`POST /github/resolve`、`POST /registrations/{preview,apply}` 和运行期的 `GET /terminals/{id}`、`POST /terminals/{id}`。执行请求仅限结构化计划，运维层复核登记与审批。Manager 限制 Runner 响应为 1 MiB，并校验 UTF-8、完整 JSON、状态及执行结果。无效响应不会将任务标记为成功。详见[安全边界](SECURITY.md)。
+Runner 只在受限 Unix Socket 上提供 `GET /status/{id}`、`GET /managed/plan/{id}`、`GET /managed/self/{id}`、`GET /managed/operations`、`POST /execute`、`POST /archives/{format,discard}`、`POST /github/resolve`、`POST /registrations/{preview,apply}` 和运行期的 `GET /terminals/{id}`、`POST /terminals/{id}`。运维记录查询带 `after` 时返回 `{jobs,next,partial}`，空 `next` 表示末页。执行请求仅限结构化计划，运维层复核登记与审批。Manager 限制 Runner 响应为 1 MiB，并校验 UTF-8、完整 JSON、状态及执行结果。无效响应不会将任务标记为成功。详见[安全边界](SECURITY.md)。
 
 ## 管理页登记应用
 

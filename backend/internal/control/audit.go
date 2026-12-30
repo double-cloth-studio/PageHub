@@ -2,9 +2,10 @@ package control
 
 import (
 	"context"
+	"encoding/json"
 	"net/http"
 	"net/url"
-	"path/filepath"
+	"os"
 	"sort"
 	"strings"
 	"time"
@@ -54,39 +55,12 @@ func (m *Manager) audit(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 18*time.Second)
 	defer cancel()
-	for _, dir := range []string{"jobs", "audit"} {
-		files, _ := filepath.Glob(m.Store.Path("state", "manager", dir, "*.json"))
-		for _, file := range files {
-			if r.Context().Err() != nil {
-				return
-			}
-			if job, err := m.readJob(file); err == nil {
-				m.refreshPlatformJob(ctx, &job)
-				add(job)
-			}
-		}
+	partial := m.localAudit(ctx, add)
+	if m.runnerAudit(ctx, add) {
+		partial = true
 	}
-	partial := false
-	for after := ""; ; {
-		var result struct {
-			Jobs []Job  `json:"jobs"`
-			Next string `json:"next"`
-		}
-		if m.Runner.Call(ctx, "GET", "/managed/operations?after="+url.QueryEscape(after), nil, &result) != nil || result.Jobs == nil {
-			partial = true
-			break
-		}
-		for _, op := range result.Jobs {
-			add(op)
-		}
-		if result.Next == "" {
-			break
-		}
-		if result.Next <= after {
-			partial = true
-			break
-		}
-		after = result.Next
+	if r.Context().Err() != nil {
+		return
 	}
 	sort.Slice(jobs, newestFirst)
 	jobs = jobs[min(len(jobs), p.Offset):min(len(jobs), keep)]
@@ -95,4 +69,68 @@ func (m *Manager) audit(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	httpapi.JSON(w, 200, jobs)
+}
+
+func validAuditJob(job Job) bool {
+	return job.ID != "" && job.State != "" && job.Action != "" && !job.CreatedAt.IsZero()
+}
+
+func (m *Manager) localAudit(ctx context.Context, add func(Job)) (partial bool) {
+	for _, dir := range []string{"jobs", "audit"} {
+		files, err := os.ReadDir(m.Store.Path("state", "manager", dir))
+		if err != nil && !os.IsNotExist(err) {
+			partial = true
+		}
+		for _, entry := range files {
+			if ctx.Err() != nil {
+				return true
+			}
+			id, ok := strings.CutSuffix(entry.Name(), ".json")
+			if !ok {
+				continue
+			}
+			if !entry.Type().IsRegular() {
+				partial = true
+				continue
+			}
+			job, err := m.readJob(m.Store.Path("state", "manager", dir, entry.Name()))
+			if err != nil || job.ID != id || !validAuditJob(job) {
+				partial = true
+				continue
+			}
+			m.refreshPlatformJob(ctx, &job)
+			add(job)
+		}
+	}
+	return partial
+}
+
+// 分条解码，避免单条格式异常使同批可用收据全部丢失。
+func (m *Manager) runnerAudit(ctx context.Context, add func(Job)) (partial bool) {
+	for after := ""; ; {
+		var result struct {
+			Jobs    []json.RawMessage `json:"jobs"`
+			Next    string            `json:"next"`
+			Partial bool              `json:"partial"`
+		}
+		if m.Runner.Call(ctx, "GET", "/managed/operations?after="+url.QueryEscape(after), nil, &result) != nil || result.Jobs == nil {
+			return true
+		}
+		partial = partial || result.Partial
+		for _, data := range result.Jobs {
+			var op Job
+			if json.Unmarshal(data, &op) != nil || !validAuditJob(op) {
+				partial = true
+				continue
+			}
+			add(op)
+		}
+		if result.Next == "" {
+			return partial
+		}
+		if result.Next <= after {
+			return true
+		}
+		after = result.Next
+	}
 }

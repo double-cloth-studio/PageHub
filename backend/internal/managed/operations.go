@@ -51,7 +51,7 @@ func readOperation(dir, name string) (map[string]any, error) {
 		return nil, err
 	}
 	var record map[string]any
-	if json.Unmarshal(b, &record) != nil {
+	if json.Unmarshal(b, &record) != nil || record["action"] == nil || record["state"] == nil || record["at"] == nil {
 		return nil, nil
 	}
 	if record["state"] == "running" {
@@ -78,45 +78,55 @@ func readOperation(dir, name string) (map[string]any, error) {
 	return item, nil
 }
 
+type OperationBatch struct {
+	Jobs    []map[string]any `json:"jobs"`
+	Next    string           `json:"next"`
+	Partial bool             `json:"partial"`
+}
+
 // 游标仅用于比较目录项，从不作为文件名。每批保留充足的响应空间给 JSON 包装字段。
-func (s Service) OperationPage(ctx context.Context, after string) ([]map[string]any, string, error) {
+func (s Service) OperationPage(ctx context.Context, after string) (OperationBatch, error) {
+	batch := OperationBatch{Jobs: []map[string]any{}}
 	dir := s.Legacy.Store.Path("state", "operations")
 	entries, err := os.ReadDir(dir)
 	if os.IsNotExist(err) {
-		return []map[string]any{}, "", nil
+		return batch, nil
 	}
 	if err != nil {
-		return nil, "", err
+		return batch, err
 	}
-	items := []map[string]any{}
 	size := 0
 	for _, entry := range entries {
 		if err := ctx.Err(); err != nil {
-			return nil, "", err
+			return batch, err
 		}
 		name := entry.Name()
-		if name <= after || !entry.Type().IsRegular() || !strings.HasSuffix(name, ".json") {
+		if name <= after || !strings.HasSuffix(name, ".json") {
+			continue
+		}
+		if !entry.Type().IsRegular() {
+			batch.Partial = true
 			continue
 		}
 		item, err := readOperation(dir, name)
-		if os.IsNotExist(err) || item == nil && err == nil {
+		if err != nil || item == nil {
+			batch.Partial = true
 			continue
 		}
-		if err != nil {
-			return nil, "", err
-		}
 		b, err := json.Marshal(item)
-		if err != nil {
-			return nil, "", err
+		if err != nil || len(b) > 900<<10 {
+			batch.Partial = true
+			continue
 		}
-		if len(items) > 0 && (len(items) >= 256 || size+len(b) > 900<<10) {
-			return items, after, nil
+		if len(batch.Jobs) >= 256 || size+len(b) > 900<<10 {
+			batch.Next = after
+			return batch, nil
 		}
-		items = append(items, item)
+		batch.Jobs = append(batch.Jobs, item)
 		size += len(b) + 1
 		after = name
 	}
-	return items, "", nil
+	return batch, nil
 }
 
 func operationInterrupted(pid int, bootID string) bool {
