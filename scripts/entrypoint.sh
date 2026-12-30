@@ -57,9 +57,15 @@ case "$target" in
     install -d -m 0700 "$PAGEHUB_ROOT/state/https"
     ;;
   wsl)
-    [[ -x /usr/local/bin/frpc && -s "$secret" && ! -L "$secret" && "$(stat -c '%u:%a' "$secret")" == 0:600 ]] ||
-      die '请安装 SakuraFrp 的 /usr/local/bin/frpc，执行 pagehub tunnel set <隧道 ID>，凭据须为 root:0600'
-    /usr/local/bin/frpc -v 2>&1 | grep -qi sakura || die '请安装 SakuraFrp 官方 frpc'
+    [[ -x /usr/local/bin/frpc ]] && /usr/local/bin/frpc -V 2>&1 | grep -qi sakura ||
+      die '请安装 SakuraFrp 官方客户端 /usr/local/bin/frpc'
+    # 只允许在显式切换时录入，开机恢复不得等待终端输入。
+    if [[ "$1" == wsl && ! -e "$secret" && -t 0 ]]; then
+      read -r -p 'SakuraFrp 隧道 ID: ' tunnel
+      bash "$0" configure set "$tunnel"
+    fi
+    [[ -s "$secret" && ! -L "$secret" && "$(stat -c '%u:%a' "$secret")" == 0:600 ]] ||
+      die '请执行 pagehub tunnel set <隧道 ID>，凭据须为 root:0600'
     ;;
 esac
 
@@ -76,10 +82,22 @@ trap rollback_entry EXIT
 if [[ "$target" != local ]]; then
   unit="pagehub-$target.service"
   if ! systemctl is-active --quiet "$unit"; then
+    if [[ "$target" == server && -n "$(ss -H -ltn "sport = :$port")" ]]; then
+      die "HTTPS 端口 $port 已被占用"
+    fi
     new_started=true
     systemctl start "$unit"
     sleep 2
     systemctl is-active --quiet "$unit" || die "候选入口未就绪，请检查 pagehub logs $target"
+  fi
+  if [[ "$target" == server ]]; then
+    # 证书签发可能要等 DNS 切换，先确认本机已监听，再撤下旧入口。
+    for attempt in {1..8}; do
+      if [[ -n "$(ss -H -ltn "sport = :$port")" ]]; then break; fi
+      sleep 1
+    done
+    [[ -n "$(ss -H -ltn "sport = :$port")" ]] && systemctl is-active --quiet "$unit" ||
+      die "HTTPS 入口未监听 $port，请检查 pagehub logs server"
   fi
 fi
 for mode in wsl server; do

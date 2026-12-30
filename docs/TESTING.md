@@ -74,6 +74,8 @@ go -C backend test ./internal/importer -run '^$' -bench BenchmarkExtractSiblings
 
 ## 容器集成
 
+完整的容器用例还使用实际 Caddy 镜像检查 HTTPS 配置，验证 npm 项目两次打包、按摘要批准和网关健康请求，并从运行环境导出镜像与弹幕快照后在临时目录核验。该用例不会签发证书、访问隧道或覆盖目标主机。
+
 只在空白、独立的 Linux Docker Engine 上运行。[集成入口](../tests/integration/run.sh)需要宿主网络、Docker Socket 和共享运行目录，会创建和清理容器、网络及测试数据。禁止在业务主机或共享 Docker 环境运行。
 
 1. 按 [CI 工作流](../.github/workflows/ci.yml)构建三个 Linux 程序和门户，获取工作流锁定的日记源码，以相同 commit 构建日记镜像。

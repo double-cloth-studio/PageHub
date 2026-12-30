@@ -4,7 +4,7 @@ set -Eeuo pipefail
 source /workspace/scripts/lib/common.sh
 [[ ! -e "$PAGEHUB_ROOT/config/apps.yaml" ]] || die '测试根目录必须为空'
 docker network inspect pagehub-ingress >/dev/null 2>&1 && die '发现现有 PageHub 网络，请使用独立 Docker Engine 测试'
-for project in pagehub-gateway pagehub-portal pagehub-static-demo pagehub-image-demo pagehub-compose-demo pagehub-private-demo pagehub-preserve-demo pagehub-adopt-demo pagehub-volume-demo pagehub-bundled-demo pagehub-unhealthy-demo pagehub-test-legacy; do
+for project in pagehub-gateway pagehub-portal pagehub-node-demo pagehub-static-demo pagehub-image-demo pagehub-compose-demo pagehub-private-demo pagehub-preserve-demo pagehub-adopt-demo pagehub-volume-demo pagehub-bundled-demo pagehub-unhealthy-demo pagehub-test-legacy; do
   [[ -z "$(docker ps -aq --filter "label=com.docker.compose.project=$project")" ]] || die "发现已有工程 $project，请使用空的隔离 Docker Engine"
 done
 mkdir -p "$PAGEHUB_ROOT/"{config,state,gateway/public,apps,secrets,releases/test}
@@ -14,7 +14,7 @@ chmod +x "$PAGEHUB_ROOT/current/bin/"*
 printf '{"schema_version":1,"apps":[]}\n' > "$PAGEHUB_ROOT/config/apps.yaml"
 printf 'test-only-admin-token\n' > "$PAGEHUB_ROOT/secrets/admin.token"
 printf 'PAGEHUB_ROOT=%s\nPAGEHUB_GATEWAY_PORT=%s\nPAGEHUB_CADDY_IMAGE=%s\nPAGEHUB_PORTAL_IMAGE=%s\nPAGEHUB_OFFLINE=false\n' "$PAGEHUB_ROOT" "$PAGEHUB_GATEWAY_PORT" "$PAGEHUB_CADDY_IMAGE" "$PAGEHUB_PORTAL_IMAGE" > "$PAGEHUB_ROOT/config/pagehub.env"
-printf '{"version":"test"}\n' > "$PAGEHUB_ROOT/state/install-state.json"
+printf '{"version":"test","root":"%s"}\n' "$PAGEHUB_ROOT" > "$PAGEHUB_ROOT/state/install-state.json"
 mkdir -p /run/pagehub /run/pagehub-public /run/pagehub-social
 docker network create pagehub-ingress
 runner gateway reload
@@ -29,7 +29,7 @@ PAGEHUB_PUBLIC_ORIGIN="http://127.0.0.1:$PAGEHUB_GATEWAY_PORT" "$PAGEHUB_ROOT/cu
 social_pid=$!
 cleanup() {
   kill "$runner_pid" "$manager_pid" "$social_pid" 2>/dev/null || true
-  for id in static-demo image-demo compose-demo private-demo preserve-demo adopt-demo volume-demo bundled-demo managed-calc managed-diary; do runner remove-app "$id" 2>/dev/null || true; done
+  for id in node-demo static-demo image-demo compose-demo private-demo preserve-demo adopt-demo volume-demo bundled-demo managed-calc managed-diary; do runner remove-app "$id" 2>/dev/null || true; done
   if [[ -f /tmp/legacy-compose.json ]]; then docker compose -p pagehub-test-legacy -f /tmp/legacy-compose.json down || true; fi
   platform_compose gateway down || true
   platform_compose portal down || true
@@ -41,7 +41,34 @@ if [[ "${1:-}" == --managed-only ]]; then
   python3 /workspace/tests/integration/managed_verify.py
   exit
 fi
+# 使用真实容器校验服务器 Caddy 配置，不监听宿主机端口也不请求证书。
+docker run --rm --pull never --network none -e PAGEHUB_PUBLIC_ORIGIN=https://portal.example.org \
+  -e PAGEHUB_GATEWAY_PORT -v "$PAGEHUB_ROOT/current/infrastructure/gateway/HTTPS.Caddyfile:/etc/caddy/Caddyfile:ro" \
+  "$PAGEHUB_CADDY_IMAGE" caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile
 mkdir -p /tmp/pagehub-packages
+# 在同一份源上分开执行预检与批准，确保 ZIP 时间戳等信息不会改变审批摘要。
+cli=(bash "$PAGEHUB_ROOT/current/pagehub.sh")
+node_args=(add-node node-demo /workspace/apps/examples/npm-start --health /health)
+approval="$("${cli[@]}" "${node_args[@]}" --dry-run | python3 -c 'import json,sys; print(json.load(sys.stdin)["sha256"])')"
+"${cli[@]}" "${node_args[@]}" --approved-sha256 "$approval"
+curl -fsS "http://127.0.0.1:$PAGEHUB_GATEWAY_PORT/node-demo/health" | grep -qx ok
+
+# 从真实运行镜像和 Social 导出，恢复校验只解包到临时目录，避免覆盖测试主机。
+(
+  work="$(mktemp -d)"
+  trap 'rm -rf -- "$work"' EXIT
+  mkdir -p "$work/unpacked" "$PAGEHUB_ROOT/state/portal" "$PAGEHUB_ROOT/state/offline"
+  printf 'PAGEHUB_CADDY_IMAGE=%s\nPAGEHUB_PORTAL_IMAGE=%s\n' \
+    "$(docker image inspect "$PAGEHUB_CADDY_IMAGE" --format '{{.Id}}')" \
+    "$(docker image inspect "$PAGEHUB_PORTAL_IMAGE" --format '{{.Id}}')" > "$PAGEHUB_ROOT/current/runtime.env"
+  "${cli[@]}" export "$work/move.tar" > "$work/report"
+  checksum="$(awk '$1 == "SHA256" { print $2 }' "$work/report")"
+  [[ "$(python3 /workspace/scripts/transfer.py unpack "$work/move.tar" "$checksum" "$work/unpacked")" == "$PAGEHUB_ROOT" ]]
+  cmp "$PAGEHUB_ROOT/config/apps.yaml" "$work/unpacked/config/apps.yaml"
+  [[ -s "$work/unpacked/images.tar" && -s "$work/unpacked/messages.db" ]]
+)
+runner remove-app node-demo
+log 'HTTPS 配置、npm 项目导入与迁移快照验收通过'
 python3 - /workspace /tmp/pagehub-packages <<'PY'
 import pathlib, sys, zipfile
 source, dest = map(pathlib.Path, sys.argv[1:])

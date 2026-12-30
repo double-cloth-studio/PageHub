@@ -13,6 +13,11 @@ cat >> "$work/lib/common.sh" <<'SH'
 require_root() { :; }
 curl() { [[ "$*" == *'127.0.0.1:8080/healthz'* ]]; }
 sleep() { :; }
+ss() {
+  if [[ "$*" == *'sport = :443' && ( "${PORT_TAKEN:-}" == yes || ( -f "$PAGEHUB_ROOT/state/pagehub-server.service" && "${NO_LISTEN:-}" != yes ) ) ]]; then
+    echo 'LISTEN'
+  fi
+}
 stat() { echo 0:600; }
 install() { mkdir -p "${!#}"; }
 systemctl() {
@@ -30,7 +35,7 @@ change() { bash "$work/entrypoint.sh" "$@"; }
 mode_file="$PAGEHUB_ROOT/config/entrypoint"
 change server
 [[ "$(cat "$mode_file")" == server ]]
-if change wsl 2>/dev/null; then exit 1; fi
+if change wsl </dev/null 2>/dev/null; then exit 1; fi
 if change configure set 1,2 <<< 'fake-token' 2>/dev/null; then exit 1; fi
 change configure set 12345 <<< 'fake-token' > "$work/out"
 ! grep -q 'fake-token' "$work/out"
@@ -43,6 +48,9 @@ if change configure set 12345 <<< 'fake-token' 2>/dev/null; then exit 1; fi
 rm "$PAGEHUB_ROOT/state/pagehub-wsl.service"
 change recover
 [[ -f "$PAGEHUB_ROOT/state/pagehub-wsl.service" ]]
+if PORT_TAKEN=yes change server 2>/dev/null; then exit 1; fi
+if NO_LISTEN=yes change server 2>/dev/null; then exit 1; fi
+[[ "$(cat "$mode_file")" == wsl && -f "$PAGEHUB_ROOT/state/pagehub-wsl.service" && ! -e "$PAGEHUB_ROOT/state/pagehub-server.service" ]]
 change server
 change local
 [[ ! -e "$PAGEHUB_ROOT/state/pagehub-server.service" && ! -e "$PAGEHUB_ROOT/state/pagehub-wsl.service" ]]

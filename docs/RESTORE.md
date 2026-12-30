@@ -60,6 +60,6 @@ sudo pagehub restore portal "$snapshot"
 sudo bash install.sh --restore /root/pagehub.tar --sha256 "$TRUSTED_SHA256" --mode server
 ```
 
-目标为 WSL 时改用 `--mode wsl`，需预装官方 frpc、归档中已有隧道凭据且同一隧道已在原机停用。否则先用 `--mode local`，验收后运行 `pagehub tunnel set` 和 `pagehub mode wsl`。首次由服务器迁往 WSL，可提前在源机录入新隧道的 ID 和密钥，保持原入口不变。
+目标为 WSL 时改用 `--mode wsl`，需预装官方 frpc，且同一隧道已在原机停用。没有归档凭据时可在交互终端按提示录入隧道 ID 和密钥。也可以先用 `--mode local`，验收后运行 `pagehub tunnel set` 和 `pagehub mode wsl`。首次由服务器迁往 WSL，可提前在源机录入新隧道的 ID 和密钥，保持原入口不变。
 
 安装器检查归档、机型、登记、配置、数据库、路径和 Docker 冲突。载入镜像并验证固定 ID，只向此次创建的具名卷写入，重建系统用户、权限、入口网络、路由和服务。应用按启动策略恢复，手动应用需单独启动。主机间无法直接转移内存连接。切换 DNS 或隧道前，在维护窗口核对状态、数据、登录、弹幕、域名、证书和写入路径。失败时保留源机与原包，目标侧可能留下部分已创建的目录、卷或镜像；核实后使用新的空白环境重试，禁止强制覆盖。两端出现不同写入时应先对账再切回。

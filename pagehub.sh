@@ -25,6 +25,7 @@ case "$command" in
   start|stop|restart) runner app "$command" "$@" ;;
   admin)
     [[ $# == 1 && "$1" == set-password ]] || die '用法: pagehub.sh admin set-password'
+    platform_lock
     read -r -s -p '设置管理员密码（至少 12 字节）: ' password; printf '\n'
     read -r -s -p '再次输入密码: ' repeated; printf '\n'
     [[ "$password" == "$repeated" ]] || die '两次密码不一致'
@@ -35,7 +36,7 @@ case "$command" in
   offline)
     case "${1:-}" in
       fingerprint) "$PAGEHUB_ROOT/current/bin/pagehub-manager" offline-fingerprint "${@:2}" ;;
-      approve) "$PAGEHUB_ROOT/current/bin/pagehub-manager" approve-offline "${@:2}"; runner gateway reload ;;
+      approve) platform_lock; "$PAGEHUB_ROOT/current/bin/pagehub-manager" approve-offline "${@:2}"; runner gateway reload ;;
       *) die '用法: pagehub.sh offline [fingerprint <app-id>|approve <app-id> <记录.json>]' ;;
     esac
     ;;

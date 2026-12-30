@@ -44,8 +44,9 @@ if [[ -n "${PAGEHUB_CONFIG_FILE:-}" ]]; then
   "$stage/current/bin/pagehub-runner" desired bootstrap-env -c "$stage/desired.yaml" >/dev/null
 fi
 if [[ "$mode" == wsl ]]; then
-  [[ -s "$stage/secrets/natfrp.env" && -x /usr/local/bin/frpc ]] ||
+  [[ -x /usr/local/bin/frpc && ( -s "$stage/secrets/natfrp.env" || -t 0 ) ]] ||
     die '请先准备 SakuraFrp 客户端和凭据，或用 local 恢复后再配置入口'
+  /usr/local/bin/frpc -V 2>&1 | grep -qi sakura || die '请安装 SakuraFrp 官方客户端'
 fi
 if [[ "$mode" != local && "$PAGEHUB_PUBLIC_ORIGIN" != https://* ]]; then die '托管入口需要 HTTPS'; fi
 python3 "$PAGEHUB_SOURCE/scripts/transfer.py" check "$stage"
