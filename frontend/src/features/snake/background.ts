@@ -53,10 +53,11 @@ export function sampleBackground(image: HTMLImageElement, columns: number, rows:
   return levels;
 }
 
-// 只有首页需要压暗资料区。手动游戏没有资料遮挡，整张图使用相同的明暗映射。
-export function tileShade(profileDistance: number | null, level = neutral, strength = 1) {
-  const center = profileDistance === null ? 0 : Math.max(0, 1 - profileDistance * 1.4);
-  const detail =
-    (neutral - level) * (level > neutral ? 0.57 : 0.26) * (1 - 0.8 * center * center) * strength;
-  return Math.min(26, Math.round(12 * center + detail));
+// 首页阴影按椭圆内的距离平方柔和衰减，手动游戏保留原图。
+export function tileShade(distanceSquared: number | null, level = neutral, strength = 1) {
+  const shadow = distanceSquared === null ? 0 : Math.max(0, 1 - distanceSquared) ** 3;
+  const detail = (neutral - level) * (level > neutral ? 0.57 : 0.26) * strength;
+  // 亮部多压一点，暗部最多收窄四成色差，避免深色山体在文字后方反而变亮。
+  const reduction = level > neutral ? 0.6 : 0.4;
+  return Math.min(26, Math.round(10 * shadow + detail * (1 - reduction * shadow)));
 }

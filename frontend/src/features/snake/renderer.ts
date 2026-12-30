@@ -37,6 +37,8 @@ export function createSnakeRenderer(
   let cellHeight = 22;
   let boardWidth = 0;
   let boardHeight = 0;
+  let shadowRadiusX = 1;
+  let shadowRadiusY = 1;
 
   let lastDraw = 0;
   let frame = 0;
@@ -247,6 +249,9 @@ export function createSnakeRenderer(
 
     boardWidth = width;
     boardHeight = height;
+    // 阴影横向覆盖姓名，窄屏留出渐变余量，纵向限制在资料附近。
+    shadowRadiusX = Math.min(680, Math.max(340, width * 0.48));
+    shadowRadiusY = Math.min(320, height * 0.46);
     sample();
     density = Math.min(devicePixelRatio, 3);
     dirty.length = 0;
@@ -269,9 +274,17 @@ export function createSnakeRenderer(
   const shades = new Map<number, string>();
   let shadeProfile = engine.isAutomatic;
 
+  function shadowDistanceSquared(x: number, y: number) {
+    const dx = ((x + 0.5) * cellWidth / samples - boardWidth / 2) / shadowRadiusX;
+    const dy = ((y + 0.5) * cellHeight / samples - boardHeight / 2) / shadowRadiusY;
+    return dx * dx + dy * dy;
+  }
+
   function tileColor(x: number, y: number, dx = 1, dy = 1) {
-    const index = (y * samples + dy) * engine.columns * samples + x * samples + dx;
-    const shade = tileShade(shadeProfile ? distance(x, y) : null, levels?.[index], colors.detail);
+    const sx = x * samples + dx;
+    const sy = y * samples + dy;
+    const level = levels?.[sy * engine.columns * samples + sx];
+    const shade = tileShade(shadeProfile ? shadowDistanceSquared(sx, sy) : null, level, colors.detail);
     if (!shades.has(shade))
       shades.set(shade, gsap.utils.interpolate(colors.tile, color("page"), shade / 32));
     return shades.get(shade)!;

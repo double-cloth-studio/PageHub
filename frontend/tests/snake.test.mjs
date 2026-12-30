@@ -72,6 +72,19 @@ test("背景按亮度换算，透明区域保留原色，资料区和反色时�
   assert.ok(range(0) < range(1));
 });
 
+test("资料区阴影从中心向外逐渐淡出，暗部不泛白，边缘平滑融入原图", () => {
+  for (const level of [0, 48, 96, 180, 255]) {
+    const original = tileShade(null, level);
+    let previous = tileShade(0, level);
+    for (let step = 1; step <= 20; step++) {
+      const shade = tileShade(step / 20, level);
+      assert.ok(shade <= previous && shade >= original);
+      previous = shade;
+    }
+    assert.equal(tileShade(0.9, level), original);
+  }
+});
+
 test("手动游戏取消资料区压暗，保留图片本身的明暗和反色阶段的对比度", () => {
   for (const strength of [1, 0.1]) {
     for (const level of [0, 96, 180, 255]) {
