@@ -150,7 +150,6 @@ func (s *Service) Public() http.Handler {
 func (s *Service) history(w http.ResponseWriter, r *http.Request) {
 	s.mu.Lock()
 	permitted := s.permit("history:"+client(r), 60)
-	enabled := s.enabled
 	s.mu.Unlock()
 	if !permitted {
 		w.Header().Set("Retry-After", "60")
@@ -168,26 +167,13 @@ func (s *Service) history(w http.ResponseWriter, r *http.Request) {
 		}
 		before = cursor.UTC().Format(time.RFC3339Nano)
 	}
-	rows, err := s.db.QueryContext(r.Context(), "SELECT id,content,created_at FROM messages WHERE visible=1 AND rtrim(created_at,'Z') < rtrim(?,'Z') AND rtrim(created_at,'Z') > rtrim(?,'Z') ORDER BY rtrim(created_at,'Z') DESC LIMIT 50", before, time.Now().Add(-30*24*time.Hour).UTC().Format(time.RFC3339Nano))
+	const where = " FROM messages WHERE visible=1 AND rtrim(created_at,'Z') < rtrim(?,'Z') AND rtrim(created_at,'Z') > rtrim(?,'Z')"
+	page, err := s.readMessages(r.Context(), where, " DESC", nil, before, time.Now().Add(-30*24*time.Hour).UTC().Format(time.RFC3339Nano))
 	if err != nil {
 		httpapi.Fail(w, 503, "弹幕历史暂不可用")
 		return
 	}
-	defer rows.Close()
-	messages := []Message{}
-	for rows.Next() {
-		var m Message
-		if err = rows.Scan(&m.ID, &m.Content, &m.CreatedAt); err != nil {
-			httpapi.Fail(w, 503, "读取历史失败")
-			return
-		}
-		messages = append(messages, m)
-	}
-	if rows.Err() != nil {
-		httpapi.Fail(w, 503, "读取历史失败")
-		return
-	}
-	httpapi.JSON(w, 200, map[string]any{"messages": messages, "enabled": enabled})
+	httpapi.JSON(w, 200, page)
 }
 func (s *Service) send(w http.ResponseWriter, r *http.Request) {
 	origin := r.Header.Get("Origin")
@@ -216,16 +202,24 @@ func (s *Service) send(w http.ResponseWriter, r *http.Request) {
 		httpapi.Fail(w, 400, "弹幕长度须为 1–100 个字符")
 		return
 	}
+	message, status, reason := s.publish(w, r, body.Content)
+	if reason != "" {
+		httpapi.Fail(w, status, reason)
+		return
+	}
+	httpapi.JSON(w, status, message)
+}
+
+// 锁内只更新响应头、提交消息并按提交顺序广播，写响应时不阻塞其他请求。
+func (s *Service) publish(w http.ResponseWriter, r *http.Request, content string) (Message, int, string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if !s.enabled {
-		httpapi.Fail(w, 403, "弹幕发布已暂停")
-		return
+		return Message{}, 403, "弹幕发布已暂停"
 	}
 	if !s.permit("send:"+client(r), 5) || !s.permit("global", 120) {
 		w.Header().Set("Retry-After", "15")
-		httpapi.Fail(w, 429, "发送过于频繁，请稍后重试")
-		return
+		return Message{}, 429, "发送过于频繁，请稍后重试"
 	}
 	cookie, err := r.Cookie("pagehub_visitor")
 	visitor := ""
@@ -243,41 +237,35 @@ func (s *Service) send(w http.ResponseWriter, r *http.Request) {
 		EXISTS(SELECT 1 FROM messages WHERE sender_hash=? AND rtrim(created_at,'Z') > rtrim(?,'Z')),
 		EXISTS(SELECT 1 FROM messages WHERE content=? AND rtrim(created_at,'Z') > rtrim(?,'Z'))`,
 		sender, now.Add(-15*time.Second).Format(time.RFC3339Nano),
-		body.Content, now.Add(-time.Minute).Format(time.RFC3339Nano)).Scan(&last, &duplicate)
+		content, now.Add(-time.Minute).Format(time.RFC3339Nano)).Scan(&last, &duplicate)
 	if err != nil {
-		httpapi.Fail(w, 503, "弹幕服务暂不可用")
-		return
+		return Message{}, 503, "弹幕服务暂不可用"
 	}
 	if last {
 		w.Header().Set("Retry-After", "15")
-		httpapi.Fail(w, 429, "每 15 秒只能发送一条弹幕")
-		return
+		return Message{}, 429, "每 15 秒只能发送一条弹幕"
 	}
 	if duplicate {
 		w.Header().Set("Retry-After", "60")
-		httpapi.Fail(w, 429, "相同内容已发送，请稍后再试")
-		return
+		return Message{}, 429, "相同内容已发送，请稍后再试"
 	}
-	message := Message{ID: randomID(), Content: body.Content, CreatedAt: now.Format(time.RFC3339Nano)}
+	message := Message{ID: randomID(), Content: content, CreatedAt: now.Format(time.RFC3339Nano)}
 	tx, err := s.db.BeginTx(r.Context(), nil)
 	if err != nil {
-		httpapi.Fail(w, 503, "无法保存弹幕")
-		return
+		return Message{}, 503, "无法保存弹幕"
 	}
 	defer tx.Rollback()
 	if _, err = tx.ExecContext(r.Context(), "INSERT INTO messages(id,content,created_at,sender_hash) VALUES(?,?,?,?)", message.ID, message.Content, message.CreatedAt, sender); err == nil {
 		_, err = tx.ExecContext(r.Context(), "DELETE FROM messages WHERE rtrim(created_at,'Z') < rtrim(?,'Z') OR id IN (SELECT id FROM messages ORDER BY rtrim(created_at,'Z') DESC LIMIT -1 OFFSET 5000)", time.Now().Add(-30*24*time.Hour).UTC().Format(time.RFC3339Nano))
 	}
 	if err != nil {
-		httpapi.Fail(w, 503, "无法保存弹幕")
-		return
+		return Message{}, 503, "无法保存弹幕"
 	}
 	if err = tx.Commit(); err != nil {
-		httpapi.Fail(w, 503, "无法提交弹幕")
-		return
+		return Message{}, 503, "无法提交弹幕"
 	}
 	s.broadcast(event{Kind: "message", ID: message.ID, Data: message})
-	httpapi.JSON(w, 201, message)
+	return message, 201, ""
 }
 func (s *Service) events(w http.ResponseWriter, r *http.Request) {
 	flusher, ok := w.(http.Flusher)
@@ -345,22 +333,24 @@ func (s *Service) Admin() http.Handler {
 	mux.HandleFunc("GET /admin/api/social/messages", s.moderation)
 	mux.HandleFunc("POST /admin/api/social/messages/{id}/delete", func(w http.ResponseWriter, r *http.Request) {
 		s.mu.Lock()
-		defer s.mu.Unlock()
-		result, err := s.db.ExecContext(r.Context(), "UPDATE messages SET visible=0 WHERE id=?", r.PathValue("id"))
+		id := r.PathValue("id")
+		result, err := s.db.ExecContext(r.Context(), "UPDATE messages SET visible=0 WHERE id=?", id)
+		var count int64
+		if err == nil {
+			count, err = result.RowsAffected()
+		}
+		if err == nil && count > 0 {
+			s.broadcast(event{Kind: "delete", ID: id})
+		}
+		s.mu.Unlock()
 		if err != nil {
 			httpapi.Fail(w, 503, "删除失败")
-			return
-		}
-		count, err := result.RowsAffected()
-		if err != nil {
-			httpapi.Fail(w, 503, "无法确认删除结果")
 			return
 		}
 		if count == 0 {
 			httpapi.Fail(w, 404, "弹幕不存在")
 			return
 		}
-		s.broadcast(event{Kind: "delete", ID: r.PathValue("id")})
 		httpapi.JSON(w, 200, map[string]bool{"ok": true})
 	})
 	mux.HandleFunc("PUT /admin/api/social/settings", func(w http.ResponseWriter, r *http.Request) {
@@ -372,14 +362,17 @@ func (s *Service) Admin() http.Handler {
 			return
 		}
 		s.mu.Lock()
-		defer s.mu.Unlock()
 		var enabled bool
-		if err := s.db.QueryRowContext(r.Context(), "UPDATE settings SET enabled=? WHERE id=1 RETURNING enabled", *body.Enabled).Scan(&enabled); err != nil {
+		err := s.db.QueryRowContext(r.Context(), "UPDATE settings SET enabled=? WHERE id=1 RETURNING enabled", *body.Enabled).Scan(&enabled)
+		if err == nil {
+			s.enabled = enabled
+			s.broadcast(event{Kind: "settings", Data: body})
+		}
+		s.mu.Unlock()
+		if err != nil {
 			httpapi.Fail(w, 503, "更新失败")
 			return
 		}
-		s.enabled = enabled
-		s.broadcast(event{Kind: "settings", Data: body})
 		httpapi.JSON(w, 200, body)
 	})
 	return mux

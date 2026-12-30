@@ -219,11 +219,14 @@ func TestHistoryPaginatesWithinTheSameSecond(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	if _, err = s.db.Exec("INSERT INTO messages(id,content,created_at,sender_hash) VALUES('other', 'test', ?, 'sender')", base+".9Z"); err != nil {
+		t.Fatal(err)
+	}
 	for _, tc := range []struct {
 		before, want string
 		code         int
 	}{
-		{"", ".9Z,.1001Z,.1Z,Z", 200},
+		{"", "other,.9Z,.1001Z,.1Z,Z", 200},
 		{base + ".1001Z", ".1Z,Z", 200},
 		{base + ".000Z", "", 200},
 		{"invalid", "", 400},
@@ -278,4 +281,65 @@ func TestModerationHistory(t *testing.T) {
 	}
 	call(s.Public(), "", 404)
 	call(s.Admin(), "?page=0", 400)
+}
+
+type responseProbe struct {
+	*httptest.ResponseRecorder
+	check func()
+}
+
+func (w responseProbe) WriteHeader(status int) {
+	w.check()
+	w.ResponseRecorder.WriteHeader(status)
+}
+
+func TestResponseDoesNotHoldSocialResources(t *testing.T) {
+	s, err := Open(filepath.Join(t.TempDir(), "messages.db"), "http://pagehub")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	check := func() {
+		if !s.mu.TryLock() {
+			t.Error("写响应时仍占用广播锁")
+		} else {
+			s.mu.Unlock()
+		}
+		if s.db.Stats().InUse != 0 {
+			t.Error("写响应时仍占用数据库连接")
+		}
+	}
+	call := func(h http.Handler, method, path, body string, status int) []byte {
+		t.Helper()
+		r := httptest.NewRequest(method, path, strings.NewReader(body))
+		r.Header.Set("Origin", s.Origin)
+		r.Header.Set("Content-Type", "application/json")
+		w := responseProbe{httptest.NewRecorder(), check}
+		h.ServeHTTP(w, r)
+		if w.Code != status {
+			t.Fatalf("%s 返回 %d %s", path, w.Code, w.Body)
+		}
+		return w.Body.Bytes()
+	}
+	const messages = "/_pagehub/social/messages"
+	var message Message
+	if err := json.Unmarshal(call(s.Public(), "POST", messages, `{"content":"你好"}`, 201), &message); err != nil {
+		t.Fatal(err)
+	}
+	call(s.Admin(), "GET", "/admin/api/social/messages", "", 200)
+	call(s.Admin(), "POST", "/admin/api/social/messages/"+message.ID+"/delete", "", 200)
+	call(s.Admin(), "PUT", "/admin/api/social/settings", `{"enabled":false}`, 200)
+	call(s.Public(), "POST", messages, `{"content":"已暂停"}`, 403)
+	for _, data := range [][]byte{
+		call(s.Public(), "GET", messages, "", 200),
+		call(s.Admin(), "GET", "/admin/api/social/messages", "", 200),
+	} {
+		var page struct {
+			Enabled  *bool
+			Messages []Message
+		}
+		if json.Unmarshal(data, &page) != nil || page.Enabled == nil || *page.Enabled || page.Messages == nil || len(page.Messages) != 0 {
+			t.Fatalf("删除并暂停后应返回空列表与暂停状态 %s", data)
+		}
+	}
 }

@@ -1,6 +1,7 @@
 package social
 
 import (
+	"context"
 	"net/http"
 	"time"
 
@@ -24,39 +25,51 @@ func (s *Service) moderation(w http.ResponseWriter, r *http.Request) {
 		sort = " ASC"
 	}
 	const where = " FROM messages WHERE visible=1 AND rtrim(created_at,'Z')>rtrim(?,'Z') AND (instr(lower(content), lower(?))>0 OR instr(lower(id), lower(?))>0)"
-	s.mu.Lock()
-	enabled := s.enabled
-	s.mu.Unlock()
-	fail := func() { httpapi.Fail(w, 503, "读取弹幕失败") }
-	tx, err := s.db.BeginTx(r.Context(), nil)
+	page, err := s.readMessages(r.Context(), where, sort, &p, since, p.Query, p.Query)
 	if err != nil {
-		fail()
+		httpapi.Fail(w, 503, "读取弹幕失败")
 		return
+	}
+	httpapi.JSON(w, 200, page)
+}
+
+type messagePage struct {
+	Messages []Message `json:"messages"`
+	Enabled  bool      `json:"enabled"`
+	Total    *int      `json:"total,omitempty"`
+}
+
+// 发布开关、总数和消息来自同一快照。公开历史不统计总数，筛选值只通过参数绑定。
+func (s *Service) readMessages(ctx context.Context, where, order string, admin *httpapi.Page, args ...any) (messagePage, error) {
+	page := messagePage{Messages: []Message{}}
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return page, err
 	}
 	defer tx.Rollback()
-	var total int
-	if err = tx.QueryRowContext(r.Context(), "SELECT count(*)"+where, since, p.Query, p.Query).Scan(&total); err != nil {
-		fail()
-		return
+	if err := tx.QueryRowContext(ctx, "SELECT enabled FROM settings WHERE id=1").Scan(&page.Enabled); err != nil {
+		return page, err
 	}
-	rows, err := tx.QueryContext(r.Context(), "SELECT id,content,created_at"+where+" ORDER BY rtrim(created_at,'Z')"+sort+",id"+sort+" LIMIT ? OFFSET ?", since, p.Query, p.Query, p.Limit, p.Offset)
+	limit, offset := 50, 0
+	if admin != nil {
+		limit, offset = admin.Limit, admin.Offset
+		page.Total = new(int)
+		if err := tx.QueryRowContext(ctx, "SELECT count(*)"+where, args...).Scan(page.Total); err != nil {
+			return page, err
+		}
+	}
+	query := "SELECT id,content,created_at" + where + " ORDER BY rtrim(created_at,'Z')" + order + ",id" + order + " LIMIT ? OFFSET ?"
+	rows, err := tx.QueryContext(ctx, query, append(args, limit, offset)...)
 	if err != nil {
-		fail()
-		return
+		return page, err
 	}
 	defer rows.Close()
-	messages := []Message{}
 	for rows.Next() {
 		var m Message
 		if err := rows.Scan(&m.ID, &m.Content, &m.CreatedAt); err != nil {
-			fail()
-			return
+			return page, err
 		}
-		messages = append(messages, m)
+		page.Messages = append(page.Messages, m)
 	}
-	if rows.Err() != nil {
-		fail()
-		return
-	}
-	httpapi.JSON(w, 200, map[string]any{"messages": messages, "total": total, "enabled": enabled})
+	return page, rows.Err()
 }
