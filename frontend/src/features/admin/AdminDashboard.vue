@@ -231,6 +231,7 @@ async function logout() {
 
 watch(section, async (next) => {
   refreshCount.value = 0;
+  if (!batching.value && !Object.keys(busy.value).length) notice.value = "";
   if (next === "展示配置") visitedEditor.value = true;
   if (showAudit.value) {
     auditQuery.value = "page=1&limit=" + pageSize;

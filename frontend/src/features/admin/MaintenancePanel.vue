@@ -127,7 +127,8 @@ onBeforeUnmount(() => {
       </template>
     </dl>
     <p v-if="action === 'update-self'">将更新平台并重启管理服务，当前会话可能断开。</p>
-    <p v-if="action === 'update'">
+    <p v-if="change?.action === 'noop'" role="status">当前版本已与目标版本一致。</p>
+    <p v-else-if="action === 'update'">
       将切换当前应用版本。服务可能短暂中断，请确认已核对更新计划和可用备份。
     </p>
     <p v-if="action === 'backup' && app.kind === 'compose'">
@@ -146,7 +147,7 @@ onBeforeUnmount(() => {
       <p>{{ error }}</p>
       <button class="button" @click="loadPlan"><Icon name="reset" :size="16" />重试读取计划</button>
     </div>
-    <form autocomplete="off" @submit.prevent="submit">
+    <form v-if="change?.action !== 'noop'" autocomplete="off" @submit.prevent="submit">
       <label v-if="action === 'restore'"
         >已验证备份目录<input v-model="backup" required autocomplete="off"
       /></label>
