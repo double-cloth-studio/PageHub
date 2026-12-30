@@ -8,11 +8,35 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/double-cloth-studio/PageHub/backend/internal/adapters"
 	"github.com/double-cloth-studio/PageHub/backend/internal/lifecycle"
 	"github.com/double-cloth-studio/PageHub/backend/internal/registry"
 )
+
+func TestSelfResultChecksReceiptAfterProbe(t *testing.T) {
+	s := Service{Legacy: lifecycle.Service{Store: registry.Store{Root: t.TempDir()}}}
+	request := SelfRequest{ID: "123", RequestedAt: time.Now().Add(-time.Minute)}
+	if err := registry.WriteJSON(s.Legacy.Store.Path("state", "self-request.json"), request, 0600); err != nil {
+		t.Fatal(err)
+	}
+	commands := t.TempDir()
+	t.Setenv("PATH", commands)
+	t.Setenv("RESULT", s.Legacy.Store.Path("state", "self-result.json"))
+	for _, state := range []string{"error", "succeeded"} {
+		script := "#!/bin/sh\necho inactive\n"
+		if state == "succeeded" {
+			script += `echo '{"id":"123","state":"succeeded"}' > "$RESULT"`
+		}
+		if err := os.WriteFile(filepath.Join(commands, "systemctl"), []byte(script), 0700); err != nil {
+			t.Fatal(err)
+		}
+		if result, err := s.SelfResult(t.Context(), request.ID); err != nil || result["state"] != state {
+			t.Fatalf("期望 %s，得到 %v %v", state, result, err)
+		}
+	}
+}
 
 func TestIndependentUpdaterReceipts(t *testing.T) {
 	s := Service{Legacy: lifecycle.Service{Store: registry.Store{Root: t.TempDir()}}}

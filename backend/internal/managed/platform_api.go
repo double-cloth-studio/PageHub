@@ -110,20 +110,31 @@ func (s Service) SelfResult(ctx context.Context, id string) (map[string]string, 
 	result, err := s.selfReceipt(id)
 	if os.IsNotExist(err) {
 		var request SelfRequest
-		b, err := os.ReadFile(s.Legacy.Store.Path("state", "self-request.json"))
-		if err != nil {
-			return nil, err
+		b, readErr := os.ReadFile(s.Legacy.Store.Path("state", "self-request.json"))
+		if readErr != nil {
+			return nil, readErr
 		}
 		if json.Unmarshal(b, &request) != nil || request.ID != id {
 			return nil, errors.New("独立更新请求不存在")
 		}
-		if time.Since(request.RequestedAt) > 5*time.Second {
-			out, err := exec.CommandContext(ctx, "systemctl", "show", "--property=ActiveState", "--value", "pagehub-updater.service").Output()
-			if err != nil || strings.TrimSpace(string(out)) == "failed" || strings.TrimSpace(string(out)) == "inactive" {
-				return map[string]string{"state": "error", "error": "独立更新服务异常退出，请检查 updater 日志"}, nil
-			}
+		if time.Since(request.RequestedAt) <= 5*time.Second {
+			return map[string]string{"state": "running"}, nil
 		}
-		return map[string]string{"state": "running"}, nil
+		out, probeErr := exec.CommandContext(ctx, "systemctl", "show", "--property=ActiveState", "--value", "pagehub-updater.service").Output()
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
+		if probeErr != nil {
+			return nil, errors.New("无法查询独立更新服务状态，请稍后重试")
+		}
+		if state := strings.TrimSpace(string(out)); state != "failed" && state != "inactive" {
+			return map[string]string{"state": "running"}, nil
+		}
+		// updater 可能在查询服务状态期间写入收据并正常退出。
+		result, err = s.selfReceipt(id)
+		if os.IsNotExist(err) {
+			return map[string]string{"state": "error", "error": "独立更新服务异常退出，请检查 updater 日志"}, nil
+		}
 	}
 	if err != nil {
 		return nil, err

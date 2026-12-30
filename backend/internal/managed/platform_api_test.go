@@ -2,6 +2,7 @@ package managed
 
 import (
 	"context"
+	"errors"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -11,6 +12,23 @@ import (
 	"github.com/double-cloth-studio/PageHub/backend/internal/lifecycle"
 	"github.com/double-cloth-studio/PageHub/backend/internal/registry"
 )
+
+func TestSelfResultProbeFailureIsNotTerminal(t *testing.T) {
+	s := Service{Legacy: lifecycle.Service{Store: registry.Store{Root: t.TempDir()}}}
+	request := SelfRequest{ID: "123", RequestedAt: time.Now().Add(-time.Minute)}
+	if err := registry.WriteJSON(s.Legacy.Store.Path("state", "self-request.json"), request, 0600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", t.TempDir())
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	if result, err := s.SelfResult(ctx, request.ID); !errors.Is(err, context.Canceled) || result != nil {
+		t.Errorf("查询取消不应产生更新终态 %v %v", result, err)
+	}
+	if result, err := s.SelfResult(t.Context(), request.ID); err == nil || result != nil {
+		t.Errorf("服务状态不可读不应产生更新终态 %v %v", result, err)
+	}
+}
 
 func preparedRequest(t *testing.T, s Service, c desired.Config) SelfRequest {
 	t.Helper()
