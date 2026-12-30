@@ -5,6 +5,14 @@ const travelTime = 32 * stepTime;
 const highlightTime = 240;
 export const reactionDuration = travelTime + highlightTime;
 export const placementDuration = 420;
+export const rippleDuration = 440;
+
+// 鼠标经过的格子先亮，周围格子延迟亮起并保持较低的亮度。
+export function rippleOpacity(age: number, direct: boolean) {
+  if (age <= 0 || age >= rippleDuration) return 0;
+  const t = age / rippleDuration;
+  return (direct ? 0.2 : 0.08) * Math.min(1, t * 11) * (1 - t) ** 2;
+}
 
 // 每节延迟固定，强度随传播距离衰减，长蛇也不会整条同时闪亮。
 export function wave(age: number, offset: number) {

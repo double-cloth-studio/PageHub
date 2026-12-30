@@ -5,7 +5,7 @@ import { loadModule } from "./load-module.mjs";
 const { SnakeEngine, hamiltonian, automaticSpeed } = await loadModule(
   "../src/features/snake/engine.ts",
 );
-const { wave } = await loadModule("../src/features/snake/effects.ts");
+const { rippleDuration, rippleOpacity, wave } = await loadModule("../src/features/snake/effects.ts");
 const { limitProjectPan, projectLayout } = await loadModule(
   "../src/features/projects/project-layout.ts",
 );
@@ -245,6 +245,16 @@ test("手动点击与键盘共用转向限制，暂停和终局忽略点击", ()
     assert.equal(engine.direction, "down");
     assert.deepEqual(engine.food, food);
   }
+});
+test("鼠标轨迹比邻格更亮，短暂亮起后逐渐消退", () => {
+  for (const direct of [true, false]) {
+    assert.equal(rippleOpacity(-10, direct), 0);
+    assert.equal(rippleOpacity(0, direct), 0);
+    assert.ok(rippleOpacity(40, direct) > rippleOpacity(160, direct));
+    assert.ok(rippleOpacity(160, direct) > rippleOpacity(300, direct));
+    assert.equal(rippleOpacity(rippleDuration, direct), 0);
+  }
+  assert.ok(rippleOpacity(40, true) > rippleOpacity(40, false));
 });
 test("进食与摸蛇的反馈随距离衰减，长蛇尾端不再闪烁", () => {
   assert.equal(wave(120, 0), 1);

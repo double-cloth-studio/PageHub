@@ -7,6 +7,8 @@ import {
   fillTile,
   placementDuration,
   reactionDuration,
+  rippleDuration,
+  rippleOpacity,
   wave,
 } from "./effects";
 
@@ -33,7 +35,7 @@ export function createSnakeRenderer(
   let frame = 0;
   let colorPhase = 0;
   const liftedCells = new Set<number>();
-  const trail = new Map<number, { x: number; y: number; start: number }>();
+  const trail = new Map<number, Cell & { start: number; direct: boolean }>();
   let lastHover = -1;
   type Reaction = { type: "bite" | "pet"; point: Cell; index: number; start: number };
   let reactions: Reaction[] = [];
@@ -77,7 +79,7 @@ export function createSnakeRenderer(
     if (index === lastHover) return;
     lastHover = index;
     const now = performance.now();
-    // 相邻格晚半拍亮起。同一格只记录最近一次经过，限制快速划动时的绘制量。
+    // 快速划动时，邻格的延迟光效不能覆盖刚经过的轨迹。
     for (const [dx, dy] of [
       [0, 0],
       [-1, 0],
@@ -87,8 +89,10 @@ export function createSnakeRenderer(
     ] as const) {
       const key = (y + dy) * engine.columns + x + dx;
       if (x + dx < 0 || x + dx >= engine.columns || y + dy < 0 || y + dy >= engine.rows) continue;
+      const direct = dx === 0 && dy === 0;
+      if (!direct && trail.get(key)?.direct) continue;
       trail.delete(key);
-      trail.set(key, { x: x + dx, y: y + dy, start: now + (dx || dy ? 65 : 0) });
+      trail.set(key, { x: x + dx, y: y + dy, start: now + (direct ? 0 : 50), direct });
       if (trail.size > 60) trail.delete(trail.keys().next().value!);
     }
     requestEffect();
@@ -200,14 +204,14 @@ export function createSnakeRenderer(
     if (auto && trail.size) {
       ctx.fillStyle = color("nose");
       for (const [key, cell] of trail) {
-        const t = (now - cell.start) / 400;
-        if (t >= 1) {
+        const age = now - cell.start;
+        if (age >= rippleDuration) {
           trail.delete(key);
           continue;
         }
-        if (t < 0) continue;
+        if (age < 0) continue;
         const rect = mark(cell);
-        ctx.globalAlpha = (key === lastHover ? 0.16 : 0.06) * Math.min(1, t * 8) * (1 - t) ** 2;
+        ctx.globalAlpha = rippleOpacity(age, cell.direct);
         ctx.fillRect(rect.x, rect.y, rect.width, rect.height);
       }
     }
