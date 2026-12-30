@@ -10,7 +10,8 @@ const historyLimit = 50;
 function newestFirst(a: Message, b: Message) {
   const left = a.created_at.slice(0, -1);
   const right = b.created_at.slice(0, -1);
-  return left === right ? 0 : left > right ? -1 : 1;
+  if (left !== right) return left > right ? -1 : 1;
+  return a.id === b.id ? 0 : a.id > b.id ? -1 : 1;
 }
 
 export function mergeHistory(history: Message[], updates: ReadonlyMap<string, Message | null>) {

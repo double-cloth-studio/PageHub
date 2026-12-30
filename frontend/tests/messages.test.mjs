@@ -30,3 +30,11 @@ test("历史和实时弹幕共用最近 50 条的限制", () => {
   const last = message("last", ".9");
   assert.deepEqual(insertMessage(initial, last), [last, ...initial.slice(0, 49)]);
 });
+
+test("同一时刻的弹幕按 ID 倒序排列，重连和迟到的推送不改变顺序", () => {
+  const a = message("a"), b = message("b"), c = message("c");
+  const expected = [c, b, a];
+  assert.deepEqual(mergeHistory([a, c], new Map([["b", b]])), expected);
+  assert.deepEqual(insertMessage([c, a], b), expected);
+  assert.deepEqual(mergeHistory(expected, new Map([["c", c]])), expected);
+});

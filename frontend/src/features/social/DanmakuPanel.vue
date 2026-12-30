@@ -90,8 +90,34 @@ function discard(id: string) {
   pending?.set(id, null);
   messages.value = messages.value.filter((item) => item.id !== id);
 }
-let clock: ReturnType<typeof setInterval>;
+let clock: ReturnType<typeof setInterval> | undefined;
+let cooldownUntil = 0;
 let replay = 0;
+function startCooldown(seconds: number) {
+  cooldownUntil = Date.now() + seconds * 1000;
+  syncClock();
+}
+function remainingCooldown() {
+  return Math.max(0, Math.ceil((cooldownUntil - Date.now()) / 1000));
+}
+function syncClock() {
+  clearInterval(clock);
+  // 后台计时器可能被浏览器挂起，返回前台时按截止时间恢复倒计时。
+  cooldown.value = remainingCooldown();
+  const play = flying.value && !props.token;
+  if (document.hidden || (!play && !cooldown.value)) return;
+  clock = setInterval(() => {
+    if (cooldown.value) {
+      cooldown.value = remainingCooldown();
+      if (!cooldown.value && !play) clearInterval(clock);
+    }
+    if (!play) return;
+    replay++;
+    if (replay % 18 === 3 && recent.value.length)
+      emit("message", recent.value[Math.floor(replay / 18) % recent.value.length]!);
+  }, 1000);
+}
+watch(flying, syncClock);
 let reconnect: ReturnType<typeof setTimeout>;
 let retry = 0;
 function receive(message: Message) {
@@ -171,10 +197,10 @@ async function send() {
     if (props.open && !props.token && flying.value) sentId = message.id;
     if (props.token) emit("notify", "弹幕已发送");
     if (content.value === sent) content.value = "";
-    cooldown.value = 15;
+    startCooldown(15);
   } catch (cause) {
     if (signal.aborted) return;
-    if (cause instanceof ApiError && cause.status === 429) cooldown.value = cause.retryAfter || 15;
+    if (cause instanceof ApiError && cause.status === 429) startCooldown(cause.retryAfter || 15);
     const detail = cause instanceof Error ? cause.message : "发送失败";
     if (props.token) emit("notify", detail, "error");
     else error.value = detail;
@@ -292,20 +318,11 @@ onMounted(() => {
     initialLoad = setTimeout(load, 1500);
     connect();
   }
-  clock = setInterval(() => {
-    if (cooldown.value > 0) cooldown.value--;
-    replay++;
-    if (
-      flying.value &&
-      !props.token &&
-      replay % 18 === 3 &&
-      messages.value.length &&
-      !document.hidden
-    )
-      emit("message", recent.value[Math.floor(replay / 18) % recent.value.length]!);
-  }, 1000);
+  document.addEventListener("visibilitychange", syncClock);
+  syncClock();
 });
 onBeforeUnmount(() => {
+  document.removeEventListener("visibilitychange", syncClock);
   controller.abort();
   historyRequest?.abort();
   clearTimeout(initialLoad);
