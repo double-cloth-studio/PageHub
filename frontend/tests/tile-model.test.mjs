@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { loadModule } from "./load-module.mjs";
 
-const { depth, eye, tileGeometry, tilePose } = await loadModule("../src/features/projects/tile-model.ts");
+const { depth, boardDepth, eye, ray, tileGeometry, tilePose } = await loadModule("../src/features/projects/tile-model.ts");
 
 test("卡片网格所有三角形封闭连接，法线长度一致且有真实厚度", () => {
   const { vertices, indices } = tileGeometry();
@@ -24,6 +24,25 @@ test("卡片网格所有三角形封闭连接，法线长度一致且有真实�
     }
   }
   assert.ok([...edges.values()].every((count) => count === 2));
+});
+
+test("悬停时背面始终在棋盘上方，投影跟随光源和离地高度", () => {
+  for (const x of [-1, 0, 1]) for (const y of [-1, 0, 1]) {
+    const lift = .021 + .007 * (Math.abs(x) + Math.abs(y));
+    const { rotation: r, cast, contact } = tilePose(x, y, lift, 260);
+    for (const [z, shadow] of [[0, cast], [-depth, contact]]) {
+      const [dx, dy, a, b, c, d] = shadow.match(/-?[\d.]+(?:e-?\d+)?/g).map(Number);
+      for (const u of [-.5, .5]) for (const v of [-.5, .5]) {
+        const h = boardDepth + lift + r[2] * u + r[5] * v + r[8] * z;
+        assert.ok(h > 0 && h < .21);
+        const corner = [u * a + v * c + dx / 100, u * b + v * d + dy / 100];
+        for (const i of [0, 1]) {
+          const p = r[i] * u + r[i+3] * v + r[i+6] * z + ray[i] * h;
+          assert.ok(Math.abs(corner[i] - (p + eye[i] * boardDepth) / (1 + boardDepth / eye[2])) < 1e-6);
+        }
+      }
+    }
+  }
 });
 
 test("缩放与悬停时，文字层和模型正面的透视坐标一致", () => {

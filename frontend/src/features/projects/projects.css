@@ -466,7 +466,32 @@
   content: "";
   background: var(--tile-model) center / 100% 100% no-repeat;
 }
-.project-slot:has(.lit) { z-index: 1; }
+/* 投影统一落在文字、模型和相邻卡片的后方。两个轮廓随模型更新，柔边只由合成层移动。 */
+[data-modeled] .project-slot:not(:has([style*="background-color"]))::before,
+[data-modeled] .project-slot:not(:has([style*="background-color"]))::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  border-radius: 5.6%;
+  pointer-events: none;
+  background: #000;
+  transform: var(--cast);
+  box-shadow: 0 0 calc(var(--tile) * .065) calc(var(--tile) * .02) #000;
+  opacity: .42;
+}
+[data-modeled] .project-slot:not(:has([style*="background-color"]))::after {
+  transform: var(--contact);
+  box-shadow: 0 0 calc(var(--tile) * .026) calc(var(--tile) * .01) #000;
+  opacity: .6;
+  transition: opacity var(--ease);
+}
+[data-modeled] .project-slot:has(.lit)::after { opacity: .3; }
+.project-tile.lit { z-index: 1; }
+.projects-active .snake-world { filter: blur(1.15px); }
+@media (max-width: 680px) {
+  .projects-active .snake-world { filter: blur(.7px); }
+}
 .project-tile:active { transform: translate(1px, 2px); }
 .project-tile[style*="background-color"] { box-shadow: none; }
 .project-tile .status {
