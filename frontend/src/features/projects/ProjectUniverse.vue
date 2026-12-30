@@ -11,6 +11,7 @@ import "./projects.css";
 import Icon from "../../ui/Icon.vue";
 import ProjectIcon from "../../ui/ProjectIcon.vue";
 import { glide, limitProjectPan, projectLayout, type ProjectSource } from "./project-layout";
+import { createDragMotion } from "./drag-motion";
 import { searchProjects } from "./project-search";
 
 const props = defineProps<{
@@ -56,6 +57,39 @@ let startTransform = { x: 0, y: 0, k: 1 };
 let opening = true;
 let leaving = false;
 const motion = matchMedia("(prefers-reduced-motion: reduce)");
+let pull: ReturnType<typeof createDragMotion> | undefined;
+let slots: HTMLElement[] = [];
+let frame = 0;
+let lastFrame = 0;
+let grip: { x: number; y: number } | undefined;
+
+function stopPull() {
+  cancelAnimationFrame(frame);
+  frame = lastFrame = 0;
+  surface.value?.classList.remove("panning");
+  for (const slot of slots) slot.style.removeProperty("translate");
+  slots = [];
+  pull = grip = undefined;
+}
+
+function animatePull(time: number) {
+  frame = 0;
+  if (!pull) return;
+  const x = camera.x / camera.k, y = camera.y / camera.k;
+  const moving = pull.step(lastFrame ? (time - lastFrame) / 1000 : 1 / 60, x, y);
+  lastFrame = time;
+  draw();
+  // 镜头负责整体平移和缩放，单卡只写相对偏移，不干扰展开和搜索重排。
+  pull.cards.forEach((card, i) => {
+    slots[i]!.style.translate = moving ? `${card.x - x}px ${card.y - y}px` : "";
+  });
+  if (moving) frame = requestAnimationFrame(animatePull);
+  else {
+    surface.value?.classList.remove("panning");
+    lastFrame = 0;
+  }
+}
+
 const behavior = zoom<HTMLElement, unknown>()
   .scaleExtent([0.6, 2.2])
   .clickDistance(8)
@@ -69,22 +103,29 @@ const behavior = zoom<HTMLElement, unknown>()
   )
   .constrain(({ x, y, k }) => constrained(x, y, k))
   .on("start", (event: D3ZoomEvent<HTMLElement, unknown>) => {
-    if (!event.sourceEvent) return;
+    const source = event.sourceEvent;
+    if (!source) return;
     cameraTween?.kill();
-    samples = event.sourceEvent.type === "mousedown"
-      ? [{ x: camera.x, y: camera.y, time: event.sourceEvent.timeStamp }]
-      : [];
+    const pan = source.type === "mousedown" || source.touches?.length === 1;
+    samples = pan ? [{ x: camera.x, y: camera.y, time: source.timeStamp }] : [];
     dragged = false;
-    start = {
-      x: event.sourceEvent?.clientX ?? 0,
-      y: event.sourceEvent?.clientY ?? 0,
-    };
+    const pointer = source.touches?.[0] ?? source;
+    start = { x: pointer.clientX, y: pointer.clientY };
     startTransform = { ...camera };
+    if (!motion.matches && pan) {
+      const bounds = surface.value!.getBoundingClientRect();
+      grip = {
+        x: (start.x - bounds.left - camera.x) / camera.k - width.value / 2,
+        y: (start.y - bounds.top - camera.y) / camera.k - layout.value.centerY,
+      };
+    }
   })
   .on("zoom", (event: D3ZoomEvent<HTMLElement, unknown>) => {
     const position = event.transform;
-    if (samples.length && event.sourceEvent?.type === "mousemove") {
-      samples.push({ x: position.x, y: position.y, time: event.sourceEvent.timeStamp });
+    const source = event.sourceEvent;
+    if (source?.touches?.length > 1) samples = [];
+    if (samples.length && (source?.type === "mousemove" || source?.type === "touchmove")) {
+      samples.push({ x: position.x, y: position.y, time: source.timeStamp });
       if (samples.length > 24) samples.shift();
     }
     if (
@@ -93,19 +134,35 @@ const behavior = zoom<HTMLElement, unknown>()
     )
       dragged = true;
     if (
-      event.sourceEvent?.clientX != null &&
-      Math.hypot(event.sourceEvent.clientX - start.x, event.sourceEvent.clientY - start.y) > 8
+      source?.clientX != null &&
+      Math.hypot(source.clientX - start.x, source.clientY - start.y) > 8
     )
       dragged = true;
+    if (position.k !== camera.k || source?.type === "wheel" || source?.touches?.length > 1 || motion.matches) {
+      stopPull();
+    } else if (grip && source) {
+      if (!pull) {
+        slots = tiles();
+        pull = createDragMotion(layout.value.points, layout.value.size, camera.x / camera.k, camera.y / camera.k);
+      }
+      pull.grab(grip);
+      grip = undefined;
+    }
     Object.assign(camera, { x: position.x, y: position.y, k: position.k });
-    draw();
+    if (!pull) draw();
+    else if (!frame) {
+      surface.value?.classList.add("panning");
+      frame = requestAnimationFrame(animatePull);
+    }
   })
   .on("end", (event: D3ZoomEvent<HTMLElement, unknown>) => {
-    if (event.sourceEvent?.type !== "mouseup") return;
-    const drift = glide(samples, event.sourceEvent.timeStamp);
+    grip = undefined;
+    const source = event.sourceEvent;
+    if (source?.type !== "mouseup" && source?.type !== "touchend") return;
+    const drift = glide(samples, source.timeStamp);
     samples = [];
     if (!drift || !dragged || leaving || list.value || motion.matches || camera.k !== startTransform.k) return;
-    move(camera.x + drift.x, camera.y + drift.y, camera.k, drift.duration);
+    move(camera.x + drift.x, camera.y + drift.y, camera.k, drift.duration, true);
   });
 function draw() {
   scale.value = camera.k;
@@ -115,8 +172,9 @@ function constrained(x: number, y: number, k: number) {
   const position = limitProjectPan(x, y, k, width.value, height.value, layout.value);
   return zoomIdentity.translate(position.x, position.y).scale(k);
 }
-function move(x: number, y: number, k = camera.k, duration = 0.32) {
+function move(x: number, y: number, k = camera.k, duration = 0.32, coasting = false) {
   cameraTween?.kill();
+  if (!coasting) stopPull();
   // 补间使用独立对象，避免边界修正反过来修改补间目标。
   const to = { ...camera };
   cameraTween = gsap.to(to, {
@@ -162,6 +220,7 @@ function finishOpening() {
   }
 }
 function finishMotion() {
+  stopPull();
   animation?.progress(1);
   cameraTween?.progress(1);
 }
@@ -223,6 +282,7 @@ function enter() {
 }
 async function leave() {
   leaving = true;
+  stopPull();
   animation?.kill();
   cameraTween?.kill();
   if (motion.matches || !plane.value) return;
@@ -373,6 +433,7 @@ onMounted(async () => {
   if (surface.value && !leaving) void mountTileModel(el);
 });
 onBeforeUnmount(() => {
+  stopPull();
   observer?.disconnect();
   window.removeEventListener("keydown", keyboard, true);
   motion.removeEventListener("change", finishMotion);

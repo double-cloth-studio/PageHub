@@ -467,10 +467,10 @@
   transition: opacity var(--ease);
 }
 @media (hover: hover) and (pointer: fine) and (prefers-reduced-motion: no-preference) {
-  .project-surface:not(:active) .project-tile:hover:not([style*="background-color"]) .tile-face {
+  .project-surface:not(:active, .panning) .project-tile:hover:not([style*="background-color"]) .tile-face {
     transform: translateY(calc(-4px / var(--scale)));
   }
-  [data-modeled]:not(:active) .project-slot:has(.project-tile:hover)::after {
+  [data-modeled]:not(:active, .panning) .project-slot:has(.project-tile:hover)::after {
     opacity: .3;
   }
 }
