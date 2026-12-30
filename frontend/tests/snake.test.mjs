@@ -299,13 +299,13 @@ test("近处目标沿安全方向直行再转弯，选路不随随机值改变",
 });
 
 // 按实际步进记录每段直线，包含接续缓存路线和进食的最后一步。
-function followFood(engine) {
+function followFood(engine, extraSteps = 0) {
   const { food, score } = engine;
   const head = engine.cells[0];
   const distance = Math.abs(head.x - food.x) + Math.abs(head.y - food.y);
   const path = [];
   const runs = [];
-  while (engine.score === score && path.length < distance + Math.min(16, Math.floor(distance / 2))) {
+  while (engine.score === score && path.length < distance + extraSteps) {
     engine.tick();
     assert.equal(engine.mode, "auto");
     path.push(engine.cells[0]);
@@ -317,30 +317,44 @@ function followFood(engine) {
   return { path, runs };
 }
 
-test("开阔的同排目标按进食轮次走出对称折返、方波和拱形，直线段间距均匀", () => {
+test("同排或同列能安全进食时始终直达，穿过文字和刚转弯也不绕行", () => {
+  for (const score of [0, 1, 2, 3, 7]) {
+    for (const [x, y, dx, dy, direction] of [
+      [7, 17, 1, 0, "right"], [49, 17, -1, 0, "left"],
+      [29, 32, 0, -1, "up"], [29, 3, 0, 1, "down"],
+    ]) {
+      const engine = new SnakeEngine(58, 36, () => 0.5);
+      engine.cells = dy
+        ? [{ x, y }, { x, y: y - dy }, { x, y: y - 2 * dy }]
+        : [{ x, y }, { x, y: y + 1 }, { x: x - 1, y: y + 1 }];
+      engine.direction = dy ? direction : "up";
+      engine.score = score;
+      engine.food = { x: x + 28 * dx, y: y + 28 * dy };
+      assert.deepEqual(followFood(engine).runs, [{ direction, length: 28 }]);
+    }
+  }
+});
+
+test("开阔的斜向路线按轮次走出规律折线和阶梯，不为造型增加步数", () => {
   const shapes = [];
-  for (const score of [0, 1, 2]) {
+  for (const score of [0, 2, 7]) {
     const tracks = [0, 0.9].map((roll) => {
       const engine = new SnakeEngine(58, 36, () => roll);
       engine.cells = Array.from({ length: 7 }, (_, i) => ({ x: 7 - i, y: 8 }));
       engine.direction = "right";
       engine.score = score;
-      engine.food = { x: 39, y: 8 };
+      engine.food = { x: 39, y: 20 };
       return followFood(engine);
     });
     assert.deepEqual(tracks[0], tracks[1]);
     const { path, runs } = tracks[0];
-    assert.ok(path.length > 32);
+    assert.equal(path.length, 44);
     assert.ok(runs.every(({ length }) => length >= 2));
     const spans = runs.filter((run) => run.direction === "right").map((run) => run.length);
     assert.ok(Math.max(...spans) - Math.min(...spans) <= 1);
-    shapes.push(runs.filter((run) => run.direction !== "right").map((run) => run.direction));
+    shapes.push(runs.filter((run) => run.direction === "down").map((run) => run.length));
   }
-  assert.deepEqual(shapes, [
-    ["down", "up", "down"],
-    ["down", "up", "down", "up"],
-    ["up", "up", "down", "down"],
-  ]);
+  assert.deepEqual(shapes, [[4, 8], [3, 3, 3, 3], [8, 4]]);
 });
 
 test("竖屏斜向进食时沿均匀阶梯前进，中间的文字区仍然可达", () => {
@@ -356,26 +370,45 @@ test("竖屏斜向进食时沿均匀阶梯前进，中间的文字区仍然可�
   });
 });
 
-test("同一折返可通过提前腾空的尾格，抵达时仍有蛇身则向另一侧转弯", () => {
-  for (const tailX of [16, 30]) {
+test("直线上抵达时刚好腾空的尾格可以通过，蛇身仍挡路时才绕行", () => {
+  for (const tailX of [22, 30]) {
     const engine = new SnakeEngine(58, 36, () => 0.5);
     engine.cells = [
       { x: 7, y: 8 }, { x: 6, y: 8 },
       ...[8, 9, 10, 11].map((y) => ({ x: 5, y })),
-      ...Array.from({ length: tailX - 4 }, (_, i) => ({ x: 5 + i, y: 12 })),
+      ...Array.from({ length: 11 }, (_, i) => ({ x: 5 + i, y: 12 })),
+      ...[11, 10, 9].map((y) => ({ x: 15, y })),
+      ...Array.from({ length: tailX - 14 }, (_, i) => ({ x: 15 + i, y: 8 })),
     ];
     engine.direction = "right";
     engine.food = { x: 39, y: 8 };
-    const { path } = followFood(engine);
-    assert.equal(path.some(({ x, y }) => x === 15 && y === 12), tailX === 16);
+    const { path } = followFood(engine, 2);
+    assert.equal(path.length, tailX === 22 ? 32 : 34);
+    assert.equal(path.some(({ x, y }) => x === 15 && y === 8), tailX === 22);
   }
+});
+
+test("绕行途中与食物对齐，蛇尾来得及让路时立即改走直线", () => {
+  const engine = new SnakeEngine(16, 10, () => 0.5);
+  engine.cells = [
+    { x: 3, y: 3 }, { x: 3, y: 4 },
+    ...[3, 4, 5, 6, 7].map((x) => ({ x, y: 5 })),
+    { x: 7, y: 4 }, { x: 7, y: 3 },
+    ...[7, 8, 9].map((x) => ({ x, y: 2 })),
+  ];
+  engine.direction = "up";
+  engine.food = { x: 12, y: 2 };
+  assert.deepEqual(followFood(engine).runs, [
+    { direction: "up", length: 1 },
+    { direction: "right", length: 9 },
+  ]);
 });
 
 test("刚转弯时优先续走，造型途中重新投喂相邻格仍立即响应", () => {
   const engine = new SnakeEngine(58, 36, () => 0);
   engine.cells = [{ x: 7, y: 8 }, { x: 7, y: 9 }, { x: 6, y: 9 }];
   engine.direction = "up";
-  engine.food = { x: 39, y: 8 };
+  engine.food = { x: 39, y: 2 };
   engine.tick();
   assert.deepEqual(engine.cells[0], { x: 7, y: 7 });
   const target = { x: 8, y: 7 };
@@ -385,12 +418,12 @@ test("刚转弯时优先续走，造型途中重新投喂相邻格仍立即响�
   assert.equal(engine.score, 1);
 });
 
-test("同一方波只在部分行程优先避开文字，路程和转弯次数不变", () => {
+test("同一阶梯只在部分行程优先避开文字，路程和转弯次数不变", () => {
   const [clear, crossing] = [3, 7].map((score) => {
     const engine = new SnakeEngine(58, 36, () => 0.5);
-    engine.cells = [{ x: 5, y: 22 }, { x: 4, y: 22 }, { x: 3, y: 22 }];
+    engine.cells = [{ x: 5, y: 24 }, { x: 4, y: 24 }, { x: 3, y: 24 }];
     engine.direction = "right";
-    engine.food = { x: 35, y: 22 };
+    engine.food = { x: 56, y: 15 };
     engine.score = score;
     return followFood(engine);
   });
