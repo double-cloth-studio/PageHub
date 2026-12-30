@@ -10,6 +10,7 @@ defineProps<{ apps: AppEntry[]; busy: Record<string, boolean>; batching: boolean
 const selected = defineModel<Set<string>>("selected", { required: true });
 const emit = defineEmits<{
   action: [app: AppEntry, action: Action];
+  edit: [app: AppEntry, mode: "replace" | "remove"];
   maintenance: [app: AppEntry, action: MaintenanceAction];
 }>();
 const id = useId();
@@ -66,11 +67,19 @@ function navigate(event: KeyboardEvent) {
         : (index + (event.key === "ArrowDown" ? 1 : -1) + buttons.length) % buttons.length;
   buttons[next]?.focus();
 }
-function choose(app: AppEntry, action: MaintenanceAction) {
+function allowed(app: AppEntry) {
+  return operations.filter((op) => {
+    if (!app.actions?.includes(op)) return false;
+    if (op === "start") return !["healthy", "starting"].includes(app.state);
+    return app.state !== "stopped";
+  });
+}
+function choose(app: AppEntry, action: MaintenanceAction | "remove") {
   const trigger = opened?.previousElementSibling as HTMLElement | undefined;
   dismiss();
   trigger?.focus({ preventScroll: true });
-  emit("maintenance", app, action);
+  if (action === "remove") emit("edit", app, "remove");
+  else emit("maintenance", app, action);
 }
 onMounted(() => {
   window.addEventListener("resize", dismiss);
@@ -103,11 +112,11 @@ onBeforeUnmount(() => {
             <ProjectIcon :src="app.iconPath" :name="app.name" :id="app.id" />
             <div>
               <h2>
-                <a :href="app.publicUrl || app.path" target="_blank" rel="noopener">{{
-                  app.name
-                }}</a>
+                <a :href="app.publicUrl || app.path" target="_blank" rel="noopener" :title="'访问 ' + app.name">
+                  <span>{{ app.name }}</span><Icon name="northeast" :size="14" />
+                </a>
               </h2>
-              <p v-if="app.description">{{ app.description }}</p>
+              <p :title="app.description || app.id">{{ app.description || app.id }}</p>
             </div>
           </div>
           <div class="app-path">
@@ -116,16 +125,8 @@ onBeforeUnmount(() => {
           </div>
           <AppStatus :state="app.state" />
           <div class="app-actions">
-            <a
-              class="text-button"
-              :href="app.publicUrl || app.path"
-              target="_blank"
-              rel="noopener"
-              :aria-label="`访问 ${app.name}`"
-              ><Icon name="external" :size="15" />访问</a
-            >
             <button
-              v-for="action in operations.filter((op) => app.actions?.includes(op))"
+              v-for="action in allowed(app)"
               :key="action"
               :disabled="batching || busy[app.id]"
               class="text-button"
@@ -136,11 +137,14 @@ onBeforeUnmount(() => {
                 :size="16"
               />{{ actionLabels[action] }}
             </button>
-            <template v-if="app.managed">
-              <button class="text-button" :popovertarget="id + app.id" :disabled="batching || busy[app.id]">
+            <button class="text-button edit-app" :disabled="batching || busy[app.id]"
+              @click="emit('edit', app, 'replace')">
+              <Icon name="edit" :size="16" />编辑
+            </button>
+            <button class="text-button" :popovertarget="id + app.id" :disabled="batching || busy[app.id]">
                 <Icon name="more" :size="16" />更多
               </button>
-              <div
+            <div
                 :id="id + app.id"
                 popover="auto"
                 class="app-maintenance"
@@ -151,11 +155,14 @@ onBeforeUnmount(() => {
               >
                 <header>
                   <strong>{{ app.name }}</strong>
-                  <code :title="[app.driver, app.commit].filter(Boolean).join(' · ')">
-                    {{ applicationTypes[appType(app)] }} · 版本 {{ app.commit?.slice(0, 10) || "未知" }}
-                  </code>
+                  <code>{{ app.id }}</code>
+                  <code v-if="app.commit" :title="app.commit">版本 {{ app.commit.slice(0, 10) }}</code>
                 </header>
-                <template v-for="{ action, icon } in maintenance" :key="action">
+                <a class="text-button" :href="app.publicUrl || app.path" target="_blank" rel="noopener"
+                  @click="dismiss()"><Icon name="external" :size="17" />访问应用</a>
+                <button v-if="!app.managed" class="text-button danger" :disabled="batching || busy[app.id]"
+                  @click="choose(app, 'remove')"><Icon name="trash" :size="17" />移除应用</button>
+                <template v-for="{ action, icon } in app.managed ? maintenance : []" :key="action">
                   <button
                     v-if="action !== 'restore' || app.kind === 'compose'"
                     class="text-button"
@@ -169,8 +176,7 @@ onBeforeUnmount(() => {
                   </button>
                   <hr v-if="action === 'backup'" />
                 </template>
-              </div>
-            </template>
+            </div>
           </div>
         </div>
       </li>

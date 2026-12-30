@@ -12,12 +12,26 @@ const selected = computed(() => props.options.findIndex((item) => item.value ===
 const id = useId();
 const field = ref<HTMLElement>();
 const active = ref(-1);
+const menu = ref<HTMLElement>();
+function positionMenu() {
+  if (!open.value || !menu.value || !field.value) return;
+  const box = field.value.getBoundingClientRect();
+  const list = menu.value;
+  const below = window.innerHeight - box.bottom - 18;
+  const above = box.top - 18;
+  const upward = below < Math.min(340, list.scrollHeight) && above > below;
+  list.style.top = upward ? "auto" : "calc(100% + 6px)";
+  list.style.bottom = upward ? "calc(100% + 6px)" : "auto";
+  list.style.maxHeight = Math.max(44, Math.min(440, upward ? above : below)) + "px";
+  list.style.right = Math.min(0, box.right - list.offsetWidth - 12) + "px";
+}
 const open = computed(() => active.value >= 0);
 function highlight(index: number) {
   active.value = (index + props.options.length) % props.options.length;
-  nextTick(() =>
-    document.getElementById(id + "-" + active.value)?.scrollIntoView({ block: "nearest" }),
-  );
+  nextTick(() => {
+    positionMenu();
+    document.getElementById(id + "-" + active.value)?.scrollIntoView({ block: "nearest" });
+  });
 }
 function choose(index: number) {
   value.value = props.options[index]!.value;
@@ -54,8 +68,14 @@ function keyboard(event: KeyboardEvent) {
 function outside(event: PointerEvent) {
   if (!field.value?.contains(event.target as Node)) active.value = -1;
 }
-onMounted(() => document.addEventListener("pointerdown", outside));
-onBeforeUnmount(() => document.removeEventListener("pointerdown", outside));
+onMounted(() => {
+  document.addEventListener("pointerdown", outside);
+  window.addEventListener("resize", positionMenu);
+});
+onBeforeUnmount(() => {
+  document.removeEventListener("pointerdown", outside);
+  window.removeEventListener("resize", positionMenu);
+});
 </script>
 <template>
   <div ref="field" class="select-field">
@@ -73,10 +93,10 @@ onBeforeUnmount(() => document.removeEventListener("pointerdown", outside));
       @click="open ? (active = -1) : highlight(selected)"
     >
       <Icon :name="icon || options[selected]?.icon || 'grid'" :size="17" />
-      {{ options[selected]?.title }}
+      <span>{{ options[selected]?.title }}</span>
       <Icon name="down" :size="16" />
     </button>
-    <ul v-show="open" :id="id" role="listbox" :aria-label="label" @mousedown.prevent>
+    <ul ref="menu" v-show="open" :id="id" role="listbox" :aria-label="label" @mousedown.prevent>
       <li
         v-for="(item, index) in options"
         :id="id + '-' + index"
@@ -114,6 +134,10 @@ li {
   background: var(--surface);
   border: 1px solid var(--control);
   box-shadow: var(--inset);
+}
+.select-trigger span {
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 .select-trigger:is(:hover, [aria-expanded="true"]) {
   border-color: var(--muted);

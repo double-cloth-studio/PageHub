@@ -21,6 +21,8 @@ import AuditList from "./AuditList.vue";
 import DanmakuPanel from "../social/DanmakuPanel.vue";
 import "./admin.css";
 import Applications from "./Applications.vue";
+import RegistrationPanel from "./RegistrationPanel.vue";
+import type { RegistrationMode } from "./registration";
 import PlatformMaintenance from "./PlatformMaintenance.vue";
 import MaintenancePanel from "./MaintenancePanel.vue";
 import ProjectManager from "./ProjectManager.vue";
@@ -65,6 +67,11 @@ function filterAudit(params: string) {
 }
 const showAudit = computed(() => section.value === "任务与审计");
 const maintenance = ref<{ app: AppEntry; action: MaintenanceAction; plan?: DeploymentPlan }>();
+const registration = ref<{ mode: RegistrationMode; app?: AppEntry }>();
+function registered(plan: Pick<AppEntry, "name" | "id">, job: Job) {
+  registration.value = undefined;
+  void action(plan, job.action, undefined, job);
+}
 const batching = ref(false);
 async function batch(apps: AppEntry[], op: Operation) {
   if (batching.value) return;
@@ -104,7 +111,12 @@ async function batch(apps: AppEntry[], op: Operation) {
         if (!signal.aborted) delete busy.value[app.id];
       }
     }
-    notice.value = `批量${label}完成 · 成功 ${completed}，失败 ${failures.length}，跳过 ${apps.length - targets.length}`;
+    const skipped = apps.length - targets.length;
+    notice.value = [
+      `批量${label}完成 · 成功 ${completed} 项`,
+      failures.length ? `失败 ${failures.length} 项` : "",
+      skipped ? `跳过 ${skipped} 项` : "",
+    ].filter(Boolean).join("，");
     error.value = failures.join("、");
     await props.refresh(true);
     if (showAudit.value) void refreshAudit();
@@ -112,10 +124,13 @@ async function batch(apps: AppEntry[], op: Operation) {
     batching.value = false;
   }
 }
-async function action(app: AppEntry, operation: Action, approval?: unknown) {
+async function action(
+  app: Pick<AppEntry, "name" | "id"> & Partial<AppEntry>,
+  operation: Action, approval?: unknown, submitted?: Job,
+) {
   if (busy.value[app.id] || signal.aborted) return;
   if (
-    !approval &&
+    !submitted && !approval &&
     operation !== "start" &&
     !(await confirmation.value?.ask(
       `${actionLabels[operation]} ${app.name}？`,
@@ -131,7 +146,7 @@ async function action(app: AppEntry, operation: Action, approval?: unknown) {
   notice.value = `${app.name} · 正在提交${actionLabels[operation]}任务…`;
   if (operation === "update-self") section.value = "任务与审计";
   try {
-    job = await runAction(app.id, operation, props.token, approval, signal);
+    job = submitted ?? await runAction(app.id, operation, props.token, approval, signal);
     if (signal.aborted) return;
     notice.value = `${app.name} · 任务已排队`;
     if (showAudit.value) void refreshAudit();
@@ -144,6 +159,16 @@ async function action(app: AppEntry, operation: Action, approval?: unknown) {
     if (signal.aborted) return;
     await props.refresh(true);
     if (signal.aborted) return;
+    if ((submitted || operation === "uninstall") && !editor.value?.dirty) {
+      try {
+        const updated = await request<Presentation>("/admin/api/portal", props.token, "GET", signal);
+        if (!editor.value?.dirty && !signal.aborted) settings.value = updated;
+      } catch (cause) {
+        if (signal.aborted) return;
+        if (sessionExpired(cause)) return emit("expired");
+        error.value = "应用任务已完成，展示配置读取失败，请重新加载";
+      }
+    }
     const receipt = job.result?.backup ? ` · 已验证备份 ${job.result.backup}` : "";
     notice.value = `${app.name} · ${actionLabels[operation]}任务已完成${receipt}`;
   } catch (cause) {
@@ -315,7 +340,8 @@ onBeforeUnmount(() => {
           <span v-if="isExample" class="demo-mobile">演示 · 刷新还原</span>
           <button
             v-if="section === '应用管理' || showAudit"
-            class="button"
+            class="button admin-refresh"
+            :aria-label="showAudit ? '刷新记录' : '刷新状态'"
             :disabled="showAudit ? auditLoading : loading"
             @click="manualRefresh"
           >
@@ -325,9 +351,13 @@ onBeforeUnmount(() => {
               :size="16"
               :class="{ 'refresh-once': refreshCount }"
             />
-            {{
+            <span>{{
               showAudit ? (auditLoading ? "读取中…" : "刷新记录") : loading ? "刷新中…" : "刷新状态"
-            }}
+            }}</span>
+          </button>
+          <button v-if="section === '应用管理'" class="button primary" :disabled="batching"
+            @click="registration = { mode: 'create' }">
+            <Icon name="plus" :size="17" />新增应用
           </button>
         </header>
         <div class="feedback">
@@ -352,6 +382,7 @@ onBeforeUnmount(() => {
             v-if="section === '应用管理'"
             :apps="apps" :busy="busy" :loading="loading" :failed="!!catalogError" :batching="batching"
             @action="action" @maintenance="beginMaintenance" @batch="batch"
+            @edit="(app, mode) => registration = { app, mode }"
           />
           <ProjectManager
             v-if="visitedEditor"
@@ -381,6 +412,8 @@ onBeforeUnmount(() => {
       </div>
     </main>
     <ConfirmDialog ref="confirmation" />
+    <RegistrationPanel v-if="registration" :mode="registration.mode" :app="registration.app"
+      :token="token" @close="registration = undefined" @expired="emit('expired')" @submitted="registered" />
     <MaintenancePanel
       v-if="maintenance"
       :key="maintenance.app.id + maintenance.action"

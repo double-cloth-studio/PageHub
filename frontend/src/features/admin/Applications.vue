@@ -20,6 +20,7 @@ const props = defineProps<{
 }>();
 const emit = defineEmits<{
   action: [app: AppEntry, action: Action];
+  edit: [app: AppEntry, mode: "replace" | "remove"];
   maintenance: [app: AppEntry, action: MaintenanceAction];
   batch: [apps: AppEntry[], operation: Operation];
 }>();
@@ -69,6 +70,7 @@ function clear() {
   </div>
   <AppCatalog v-if="rows.length" v-model:selected="selected" :apps="rows" :busy="busy"
     :batching="batching" @action="(app, op) => emit('action', app, op)"
+    @edit="(app, mode) => emit('edit', app, mode)"
     @maintenance="(app, op) => emit('maintenance', app, op)" />
   <p v-else-if="loading" class="empty-copy" role="status"><Icon name="clock" />正在加载应用…</p>
   <p v-else-if="!failed" class="empty-copy">

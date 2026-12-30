@@ -36,6 +36,9 @@ const draft = ref<Presentation>(structuredClone(toRaw(props.settings)));
 const error = ref("");
 const conflict = ref(false);
 const saving = ref(false);
+watch(() => props.settings, (next, previous) => {
+  if (draftKey(draft.value) === draftKey(previous)) draft.value = structuredClone(toRaw(next));
+});
 const savedKey = computed(() => draftKey(props.settings));
 const dirty = computed(() => draftKey(draft.value) !== savedKey.value);
 const { dragged, order, start } = useProjectSort(commitOrder);
@@ -253,7 +256,7 @@ async function canLeave() {
       )))
   );
 }
-defineExpose({ canLeave });
+defineExpose({ canLeave, dirty });
 function keywords(project: DisplayProject, event: Event) {
   const text = (event.target as HTMLInputElement).value;
   keywordInput.value = { id: project.id, text };
@@ -369,7 +372,9 @@ onBeforeUnmount(() => {
               @click="expanded = expanded === project.id ? '' : project.id"
             >
               <span
-                >{{ projectName(project) }}<code>{{ project.appId }}</code></span
+                >{{ projectName(project) }}<code>{{ project.appId }}</code>
+                <small v-if="!byId.has(project.appId)" class="danger">已移除，请清理展示项</small>
+                <small v-else-if="!byId.get(project.appId)?.displayReady" class="danger">暂不可展示</small></span
               >
               <Icon name="down" :size="17" />
             </button>

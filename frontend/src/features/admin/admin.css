@@ -235,7 +235,7 @@
 .app-columns {
   display: grid;
   grid-template-columns: minmax(0, 1.6fr) minmax(155px, 1fr) minmax(96px, 0.6fr) minmax(
-      325px,
+      288px,
       1.5fr
     );
   gap: 16px;
@@ -269,6 +269,18 @@
   font-size: 16px;
   margin-bottom: 4px;
 }
+.app-info h2 a {
+  display: inline-flex;
+  max-width: 100%;
+  align-items: center;
+  gap: 6px;
+}
+.app-info h2 a svg { color: var(--muted); }
+.app-info h2 span, .app-info p {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
 .app-info h2 a:hover {
   text-decoration: underline;
 }
@@ -282,8 +294,11 @@
 .app-path {
   font-size: 13px;
 }
+.app-columns span:last-child { text-align: right; padding-right: 10px; }
+.app-path { overflow-wrap: anywhere; }
 .app-actions {
-  gap: 2px;
+  justify-content: flex-end;
+  gap: 4px;
   flex-wrap: wrap;
 }
 .app-actions > .text-button {
@@ -760,9 +775,16 @@
     min-width: 44px;
     padding: 4px;
   }
-  .app-actions > .text-button:first-child {
-    margin-right: auto;
+  .app-actions {
+    border-top: 1px solid var(--line);
+    justify-content: space-between;
+    padding-top: 3px;
+    gap: 2px;
   }
+  .app-actions > .edit-app { margin-left: auto; }
+  .app-actions > .text-button { padding-inline: 8px; }
+  .admin-refresh span { display: none; }
+  .admin-refresh { width: 44px; height: 44px; }
   .edit-row {
     grid-template-columns: 24px 32px auto minmax(0, 1fr);
     gap: 4px 8px;
