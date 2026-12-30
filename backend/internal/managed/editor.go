@@ -83,6 +83,8 @@ func (s Service) PreviewApp(ctx context.Context, edit AppEdit) (AppCandidate, er
 
 func (c AppCandidate) Base() string { return c.base }
 
-func (s Service) ApplyApp(ctx context.Context, candidate AppCandidate, approved string) error {
+func (s Service) ApplyApp(ctx context.Context, candidate AppCandidate, approved, initialPassword string) error {
+	// 仅用于本次调用，初始化口令不进入候选配置、审批摘要或任务快照。
+	s.initialPassword = initialPassword
 	return s.apply(ctx, candidate.Plan, approved, "", &candidate)
 }

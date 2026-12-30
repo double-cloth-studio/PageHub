@@ -360,7 +360,7 @@ func TestAdminManagedCandidate(t *testing.T) {
 	if err = s.SaveConfig(current); err != nil {
 		t.Fatal(err)
 	}
-	if err = s.ApplyApp(t.Context(), candidate, candidate.Plan.SHA256); err == nil || !strings.Contains(err.Error(), "配置已变更") {
+	if err = s.ApplyApp(t.Context(), candidate, candidate.Plan.SHA256, ""); err == nil || !strings.Contains(err.Error(), "配置已变更") {
 		t.Fatalf("未拒绝过期计划 %v", err)
 	}
 }

@@ -15,6 +15,8 @@
 
 兼容 Token 位于安装目录的 `secrets/admin.token`，替换后新请求立即使用新值。前端在内存中使用 Token 或 CSRF 值，会话 ID 由浏览器以 HttpOnly Cookie 发送。托管维护操作另需管理员密码和目标 ID。请勿在 URL、日志、命令历史、截图或版本库中保留凭据。配置、快照、Compose 审批内容与备份可能含敏感值，按需授权并单独保管。
 
+新增托管日记时，只有最终提交接受独立的日记访问口令。Manager 重新校验管理密码后，仅将日记初始化口令通过 Runner Socket 传给受审容器的标准输入，使用日记原生排他创建接口。口令不写入部署配置、任务快照、命令参数或审计。已有数据卷的口令不会被替换。
+
 应用包导入时核对来源、完整归档 SHA-256、Dockerfile 和挂载权限。计划摘要只授权已核对的目标版本。对会覆盖数据的操作先做[备份](BACKUP_AND_RECOVERY.md)及[恢复演练](RESTORE.md)。生产环境保持 `PAGEHUB_DEV_IMAGES=false`。`state/offline` 由 root 管理，目录组继承使 Manager 可读取 CLI 写入的审核记录。`state/social` 只供 Social 用户和授权的本机管理员访问。
 
 通过 `pagehub export` 生成的[迁移包](BACKUP_AND_RECOVERY.md#整机迁移包)同时含明文秘密、应用代码及 root 可执行程序。只通过受保护的通道传输，独立核对源机输出的摘要并限制归档访问。恢复后保管好源机或撤销其访问权限，避免两台主机使用同一套凭据同时提供写入。

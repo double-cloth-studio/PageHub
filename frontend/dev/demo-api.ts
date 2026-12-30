@@ -290,6 +290,7 @@ export function createDemoApi({
     if (url === "/admin/api/session/logout" && method === "POST")
       return Response.json({ ok: true });
 
+    if (method === "POST" && url === "/admin/api/archives/discard") return Response.json({ ok: true });
     if (method === "POST" && ["/admin/api/registrations/preview", "/admin/api/registrations/apply"].includes(url)) {
       const c = payload.change as Registration;
       if (!c || !/^[a-z][a-z0-9-]{1,47}$/.test(c.id) || ["self", "pagehub"].includes(c.id)
@@ -316,8 +317,16 @@ export function createDemoApi({
       const bytes = new TextEncoder().encode(JSON.stringify([c, current, visibility]));
       const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", bytes));
       const sha256 = Array.from(digest, (n) => n.toString(16).padStart(2, "0")).join("");
+      const reviewFields = c.type === "external-compose" && c.project && !remove ? ["web.ports", "web.volumes"] : [];
+      if (reviewFields.length) actions.splice(0, actions.length, ...(c.actions || []));
+      if (payload.diaryPassword !== undefined && (url.endsWith("/preview") || c.mode !== "create" ||
+          c.type !== "managed-compose" || !/^[0-9]{6}$/.test(String(payload.diaryPassword))))
+        return failure(400, "日记初始化口令无效");
       if (url.endsWith("/preview"))
-        return Response.json({ id: c.id, name, path, actions, startup, visibility, sha256, version: "示例版本" });
+        return Response.json({ id: c.id, name, path, actions, startup, visibility, sha256, version: c.version || "示例版本",
+          reviewFields, configSha256: reviewFields.length ? sha256 : undefined });
+      if (JSON.stringify(payload.reviewed ?? []) !== JSON.stringify(reviewFields))
+        return failure(409, "请逐项确认既有工程权限");
       if (payload.confirm_id !== c.id || !payload.password || payload.approved_plan_sha256 !== sha256)
         return failure(409, "请重新核对应用 ID、密码和计划");
       if (remove) unregister(current!);

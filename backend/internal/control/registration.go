@@ -6,8 +6,11 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"maps"
 	"net/http"
 	"os"
+	"regexp"
+	"slices"
 	"strings"
 	"time"
 
@@ -21,48 +24,67 @@ import (
 )
 
 type registration struct {
-	ID          string `json:"id"`
-	Mode        string `json:"mode"`
-	Type        string `json:"type"`
-	Name        string `json:"name,omitempty"`
-	Description string `json:"description,omitempty"`
-	Path        string `json:"path,omitempty"`
-	Health      string `json:"health,omitempty"`
-	Port        int    `json:"port,omitempty"`
-	Upstream    string `json:"upstream,omitempty"`
-	Image       string `json:"image,omitempty"`
-	Archive     string `json:"archive,omitempty"`
-	Script      string `json:"script,omitempty"`
-	Startup     string `json:"startup,omitempty"`
-	Branch      string `json:"branch,omitempty"`
-	Visibility  string `json:"visibility,omitempty"`
-	RouteMode   string `json:"routeMode,omitempty"`
-	Files       bool   `json:"files,omitempty"`
-	Version     string `json:"version,omitempty"`
-	StaticDir   string `json:"staticDir,omitempty"`
-	Fallback    string `json:"fallback,omitempty"`
-	ComposeFile string `json:"composeFile,omitempty"`
-	WebService  string `json:"webService,omitempty"`
+	ID          string   `json:"id"`
+	Mode        string   `json:"mode"`
+	Type        string   `json:"type"`
+	Name        string   `json:"name,omitempty"`
+	Description string   `json:"description,omitempty"`
+	Path        string   `json:"path,omitempty"`
+	Health      string   `json:"health,omitempty"`
+	Port        int      `json:"port,omitempty"`
+	Upstream    string   `json:"upstream,omitempty"`
+	Image       string   `json:"image,omitempty"`
+	Archive     string   `json:"archive,omitempty"`
+	Script      string   `json:"script,omitempty"`
+	Startup     string   `json:"startup,omitempty"`
+	Branch      string   `json:"branch,omitempty"`
+	Visibility  string   `json:"visibility,omitempty"`
+	RouteMode   string   `json:"routeMode,omitempty"`
+	Files       bool     `json:"files,omitempty"`
+	Version     string   `json:"version,omitempty"`
+	StaticDir   string   `json:"staticDir,omitempty"`
+	Fallback    string   `json:"fallback,omitempty"`
+	ComposeFile string   `json:"composeFile,omitempty"`
+	WebService  string   `json:"webService,omitempty"`
+	Project     string   `json:"project,omitempty"`
+	Directory   string   `json:"directory,omitempty"`
+	Actions     []string `json:"actions,omitempty"`
 }
 
 type registrationRequest struct {
-	Change   registration `json:"change"`
-	Approved string       `json:"approved_plan_sha256,omitempty"`
+	Change        registration `json:"change"`
+	Reviewed      []string     `json:"reviewed,omitempty"`
+	DiaryPassword string       `json:"diaryPassword,omitempty"`
+	Approved      string       `json:"approved_plan_sha256,omitempty"`
+}
+
+var diaryDigits = regexp.MustCompile(`^[0-9]{6}$`)
+
+func (r registrationRequest) validApproval() bool {
+	if r.Approved == "" {
+		return r.DiaryPassword == "" && len(r.Reviewed) == 0
+	}
+	if len(r.Reviewed) > 0 && (r.Change.Type != "external-compose" || r.Change.Mode == "remove") {
+		return false
+	}
+	return r.DiaryPassword == "" || r.Change.Mode == "create" && r.Change.Type == "managed-compose" && diaryDigits.MatchString(r.DiaryPassword)
 }
 
 // 不向页面返回部署清单、宿主机路径和预检命令输出。
 type registrationPreview struct {
-	ID         string   `json:"id"`
-	Name       string   `json:"name"`
-	Path       string   `json:"path"`
-	Startup    string   `json:"startup"`
-	Visibility string   `json:"visibility"`
-	Version    string   `json:"version,omitempty"`
-	Actions    []string `json:"actions"`
-	Warnings   []string `json:"warnings,omitempty"`
-	SHA256     string   `json:"sha256"`
-	Source     string   `json:"source,omitempty"`
-	Problem    string   `json:"problem,omitempty"`
+	ID           string   `json:"id"`
+	Name         string   `json:"name"`
+	Path         string   `json:"path"`
+	Startup      string   `json:"startup"`
+	Visibility   string   `json:"visibility"`
+	Version      string   `json:"version,omitempty"`
+	Actions      []string `json:"actions"`
+	Warnings     []string `json:"warnings,omitempty"`
+	SHA256       string   `json:"sha256"`
+	Source       string   `json:"source,omitempty"`
+	Problem      string   `json:"problem,omitempty"`
+	ConfigSHA256 string   `json:"configSha256,omitempty"`
+	ReviewFields []string `json:"reviewFields,omitempty"`
 }
 
 func (c registration) action() string {
@@ -112,7 +134,7 @@ func (m *Manager) registrationRoutes(mux *http.ServeMux) {
 			return
 		}
 		var req registrationRequest
-		if httpapi.Decode(w, r, 16384, &req) != nil || req.Change.action() == "" || req.Approved != "" {
+		if httpapi.Decode(w, r, 16384, &req) != nil || req.Change.action() == "" || req.Approved != "" || !req.validApproval() {
 			httpapi.Fail(w, 400, "请检查应用 ID、类型和操作")
 			return
 		}
@@ -147,6 +169,10 @@ func (m *Manager) registrationRoutes(mux *http.ServeMux) {
 			httpapi.Fail(w, 400, "需要核对变更计划并确认目标应用")
 			return
 		}
+		if !approval.validApproval() {
+			httpapi.Fail(w, 400, "请检查审批字段及日记的六位数字访问口令")
+			return
+		}
 		if _, err := hex.DecodeString(approval.Approved); err != nil {
 			httpapi.Fail(w, 400, "计划摘要无效")
 			return
@@ -176,7 +202,7 @@ func runnerRegistrationRoutes(mux *http.ServeMux, service lifecycle.Service) {
 		mux.HandleFunc("POST /registrations/"+step, func(w http.ResponseWriter, r *http.Request) {
 			var req registrationRequest
 			apply := step == "apply"
-			if httpapi.Decode(w, r, 16384, &req) != nil || req.Change.action() == "" || apply != (req.Approved != "") {
+			if httpapi.Decode(w, r, 16384, &req) != nil || req.Change.action() == "" || apply != (req.Approved != "") || !req.validApproval() {
 				httpapi.Fail(w, 400, "登记操作无效")
 				return
 			}
@@ -250,7 +276,7 @@ func (s *archiveStore) run(ctx context.Context, service lifecycle.Service, req r
 		plan.ID, plan.Name, plan.Path, plan.Startup, plan.Visibility = c.ID, c.Name, c.Path, c.Startup, "public"
 		plan.Source, base = candidate.Plan.SHA256, candidate.Base()
 		plan.Actions = []string{"start", "stop", "restart"}
-		apply = func() error { return svc.ApplyApp(ctx, candidate, candidate.Plan.SHA256) }
+		apply = func() error { return svc.ApplyApp(ctx, candidate, candidate.Plan.SHA256, req.DiaryPassword) }
 	case c.Mode == "remove":
 		m := old.Manifest
 		plan = summary(m, old.Digest)
@@ -261,7 +287,12 @@ func (s *archiveStore) run(ctx context.Context, service lifecycle.Service, req r
 			return plan, errors.New("无法准备暂存目录")
 		}
 		defer os.RemoveAll(dir)
-		path, e := s.prepare(ctx, c, dir, old.Manifest)
+		var path string
+		if c.Type == "external-compose" && c.Archive == "" {
+			path, e = externalPackage(ctx, service.Adapter, c, dir, old.Manifest)
+		} else {
+			path, e = s.prepare(ctx, c, dir, old.Manifest)
+		}
 		if e != nil {
 			return plan, e
 		}
@@ -283,6 +314,10 @@ func (s *archiveStore) run(ctx context.Context, service lifecycle.Service, req r
 			}
 		}
 		plan = summary(preview.Manifest, preview.SHA256)
+		if c.Type == "external-compose" && c.Archive == "" {
+			plan.ConfigSHA256 = preview.Manifest.Source.ConfigSHA256
+			plan.ReviewFields = slices.Sorted(maps.Keys(preview.Manifest.Source.Approvals))
+		}
 		for _, check := range preview.Preflight {
 			if check.State == "warning" {
 				plan.Warnings = append(plan.Warnings, check.Name)
@@ -298,6 +333,9 @@ func (s *archiveStore) run(ctx context.Context, service lifecycle.Service, req r
 	}{c, fingerprint, base, plan})
 	if req.Approved == "" {
 		return plan, nil
+	}
+	if !slices.Equal(req.Reviewed, plan.ReviewFields) {
+		return plan, errors.New("请逐项确认既有工程权限并重新预览")
 	}
 	if req.Approved != plan.SHA256 {
 		return plan, errors.New("应用登记、来源或预检结果已变化，请重新预览")

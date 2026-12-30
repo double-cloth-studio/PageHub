@@ -32,6 +32,8 @@ backup:
 sudo pagehub compose-review /srv/existing compose.yaml existing
 ```
 
+也可在应用管理中选择「既有 Compose」，输入已部署的主机目录、工程名、文件和上游。预览会列出需确认的字段与配置摘要，逐项对照自己管理的工程，确认后再提交。页面不展示实际挂载路径、环境变量或授权字段值。若无法独立核对，请勿批准。修改工程会使原计划失效。
+
 该命令将 `docker compose config --format json` 的结果经 Go `encoding/json.Marshal` 规范化，输出 SHA-256 和按 `服务名.字段名` 索引的审批候选值。结果可能含敏感环境信息，妥善保管并只复制所需授权。所有挂载、标准白名单外的字段及非标准 `security_opt` 都需要逐项匹配解析后的实际值。以服务 `web` 为例，按需核对 `web.volumes`、`web.ports` 和 `web.security_opt`。配置或环境变动后需要重新审批。
 
 先用原部署工具创建容器。PageHub 在受控启停前重新检查配置摘要和授权，`restart` 先停再启已有容器，不新建容器。查询状态时先检查全部原工程容器，停止、健康失败或启动中分别显示 `stopped`、`unhealthy`、`starting`。全部容器运行且健康检查未报错后才执行网关 HTTP 探测。Docker 查询失败时显示 `unknown`。

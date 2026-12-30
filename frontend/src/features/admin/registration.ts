@@ -16,6 +16,9 @@ export interface Registration {
   fallback?: string;
   composeFile?: string;
   webService?: string;
+  project?: string;
+  directory?: string;
+  actions?: ("start" | "stop" | "restart")[];
   script?: string;
   image?: string;
   port?: number;
@@ -37,12 +40,16 @@ export interface Preview {
   sha256: string;
   source?: string;
   warnings?: string[];
+  reviewFields?: string[];
+  configSha256?: string;
 }
 export interface Approval {
   change: Registration;
   confirm_id: string;
   approved_plan_sha256: string;
   password: string;
+  reviewed?: string[];
+  diaryPassword?: string;
 }
 export const registrationAction: Record<RegistrationMode, RegistrationAction> = {
   create: "register", replace: "replace", remove: "remove",

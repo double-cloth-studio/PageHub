@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/double-cloth-studio/PageHub/backend/internal/adapters"
 	"github.com/double-cloth-studio/PageHub/backend/internal/importer"
 	"github.com/double-cloth-studio/PageHub/backend/internal/manifests"
 )
@@ -152,6 +153,41 @@ func sourcePackage(ctx context.Context, c registration, src, out string, old man
 		return "", errors.New("生成的安装包超过 64 MiB")
 	}
 	return out, nil
+}
+
+// 固定原始工程身份，表单只允许登记已有工程，不能通过编辑把权限转给另一个工程。
+func externalPackage(ctx context.Context, adapter adapters.Builtin, c registration, dir string, old manifests.Manifest) (string, error) {
+	m := old
+	if c.Mode == "create" {
+		m = manifests.Manifest{SchemaVersion: 1, ID: c.ID, Kind: c.Type, Startup: "manual", Version: "1.0.0", RouteMode: "strip_prefix", Health: manifests.Health{IntervalSeconds: 15, TimeoutSeconds: 5}}
+		m.Source = manifests.Source{Project: c.Project, ComposeDirectory: c.Directory, ComposeFile: c.ComposeFile}
+		m.Backup.Mode = "external"
+	} else if c.Project != "" || c.Directory != "" || c.ComposeFile != "" {
+		return "", errors.New("编辑时不能切换原有工程")
+	}
+	m.Name, m.Description, m.Path, m.Visibility = c.Name, c.Description, c.Path, c.Visibility
+	m.Lifecycle.Allow = append([]string{}, c.Actions...)
+	if c.Health != "" {
+		m.Health.Path = c.Health
+	}
+	if c.Version != "" {
+		m.Version = c.Version
+	}
+	if c.Upstream != "" {
+		m.Source.Upstream = c.Upstream
+	}
+	if c.RouteMode != "" {
+		m.RouteMode = c.RouteMode
+	}
+	if !manifests.ValidHTTPOrigin(m.Source.Upstream) {
+		return "", errors.New("请填写不含路径或凭据的 HTTP(S) 上游地址")
+	}
+	source, err := adapter.ReviewExternal(ctx, m.Source)
+	if err != nil {
+		return "", errors.New("无法读取既有工程，请核对主机上的工程目录、Compose 文件及原工程名")
+	}
+	m.Source = source
+	return inlinePackage(filepath.Join(dir, "app.zip"), m)
 }
 
 func copySourceFile(src, dst string) error {

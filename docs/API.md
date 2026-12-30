@@ -85,5 +85,6 @@ Runner 只在受限 Unix Socket 上提供 `GET /status/{id}`、`GET /managed/pla
 - `static`、`compose` 也可以传 `files: true`、`archive`、`name`、`path`、`startup`、`visibility`、`routeMode` 和可选的 `version`、`description`，由 Runner 生成清单。静态站点上传 HTML 或站点归档，`staticDir` 留空取根目录，须含 index.html，`fallback` 是发布目录内的相对文件。Compose 可上传单份 YAML 或工程归档，填写包内相对路径 `composeFile`、`webService`、`port` 和 `health`。生成的安装包继续走完整导入审批。
 - `node` 使用源码归档，加上 `name`、`path`、`port`、`health` 和 `script`（默认 `start`）。上传时加 `?node=1` 可获取归档中可选的 `scripts` 名称列表。按 pack-node 生成公开的 Compose 包。更新自有容器时，先在服务器的 `state/maintenance/<id>.json` 准备符合 CLI 要求的有效维护收据，备份目录不得由网页指定。
 - `external` 和 `image` 还可直接提供 `name`、`description`、`path`、`health`、`startup`、`visibility`、`routeMode`，分别填写 `upstream` 或固定摘要的 `image` 和 `port`。编辑表单中省略上游、镜像、端口、健康路径和转发方式将保留原设置。需要自定义生命周期、备份等清单字段时请使用完整应用包。
-- `managed-static` 和 `managed-compose` 使用已审核的 Git 预设，填写 `name`、`description`、`path`、`startup` 和可选 `branch`。首次部署仍需完成平台初始化和日记密码卷准备。已有工程的接管仍需由 CLI 审核。托管移除走原有的 uninstall 确认流程。
+- `external-compose` 可直接提供主机上的 `directory`、`composeFile`、`project` 和 `upstream`。可选 `actions` 指定允许的启停操作，默认不授予。编辑沿用原有工程身份。Runner 按既有白名单提取须审批的准确值，预览仅返回字段名 `reviewFields` 和完整配置摘要 `configSha256`。逐项核对后将相同顺序的字段名放入提交顶层 `reviewed`。配置改变需重新审批。
+- `managed-static` 和 `managed-compose` 使用已审核的 Git 预设，填写 `name`、`description`、`path`、`startup` 和可选 `branch`。平台须已初始化。首次创建日记时在 apply 顶层传入六位数字 `diaryPassword`，仅通过受限 Socket 和容器标准输入交给日记原生初始化接口。已有口令卷可省略，原口令不会被覆盖。预览拒收口令，任务不记录该字段。已有工程的接管仍需由 CLI 审核。托管移除走原有的 uninstall 确认流程。
 - 非托管 remove 只需三个必填字段。移除应用路由和登记，保留数据卷和外部部署。门户展示仍须通过准入审核。

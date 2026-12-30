@@ -124,6 +124,19 @@ test("静态示例在标签页内完成管理、展示和弹幕操作，刷新�
     assert.ok(!(await loadCatalog(auth, signal)).entries.some((a) => a.id === id));
   }
 
+  const existing = { id: "old-app", mode: "create", type: "external-compose", name: "旧工程", path: "/old-app/",
+    project: "previous", directory: "/srv/previous", actions: ["start"] };
+  const review = await preview(existing);
+  assert.deepEqual(review.actions, ["start"]);
+  assert.deepEqual(review.reviewFields, ["web.ports", "web.volumes"]);
+  assert.ok(!JSON.stringify(review).includes(existing.directory));
+  const approve = { change: existing, confirm_id: existing.id, password: "demo", approved_plan_sha256: review.sha256 };
+  await assert.rejects(runAction(existing.id, "register", auth, approve), { status: 409 });
+  await runAction(existing.id, "register", auth, { ...approve, reviewed: review.reviewFields });
+  await assert.rejects(request("/admin/api/registrations/preview", auth, "POST", signal, {
+    change: { ...existing, id: "web-diary", type: "managed-compose", path: "/web-diary/" }, diaryPassword: "123456",
+  }), { status: 400 });
+
   const { createDemoApi } = await vite.ssrLoadModule("/dev/demo-api.ts");
   const fresh = createDemoApi({ example: true });
   const read = async (path) => (await fresh(path)).json();

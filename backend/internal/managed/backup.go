@@ -9,6 +9,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"strings"
 	"time"
 
 	"github.com/double-cloth-studio/PageHub/backend/internal/manifests"
@@ -30,20 +31,37 @@ func (s Service) initialize(ctx context.Context, a registry.Record) error {
 	if err == nil {
 		return nil
 	}
+	if s.initialPassword != "" {
+		// 标准输入直接交给受审日记镜像的排他初始化接口，即使探测失败也不能替换既有口令。
+		const initScript = `const { initializeAuthConfig } = require("/opt/travel-diary/js/auth.js");
+      const password = require("node:fs").readFileSync(0,"utf8");
+      initializeAuthConfig("/var/lib/travel-diary",password).catch(()=>process.exit(1));`
+		cmd := exec.CommandContext(ctx, "docker", composeArgs(a, "run", "--rm", "--no-deps", "--pull", "never", "-T", "app", "node", "-e", initScript)...)
+		cmd.Stdin = strings.NewReader(s.initialPassword)
+		diaryEnv(cmd)
+		if cmd.Run() != nil {
+			return errors.New("日记访问口令初始化失败，请核对受审版本和数据卷")
+		}
+		return nil
+	}
 	// 原生工具从终端读取密码，密码不经过参数、配置和日志。
 	cmd := exec.CommandContext(ctx, "docker", composeArgs(a, "run", "--rm", "--no-deps", "--pull", "never", "app", "node", "/opt/travel-diary/scripts/set-auth-password.js", "--dir", "/var/lib/travel-diary")...)
 	cmd.Stdin = os.Stdin
 	cmd.Stdout = os.Stdout
 	cmd.Stderr = os.Stderr
+	diaryEnv(cmd)
+	if err = cmd.Run(); err != nil {
+		return errors.New("日记管理员密码初始化失败，请使用交互终端重新执行 apply")
+	}
+	return nil
+}
+
+func diaryEnv(cmd *exec.Cmd) {
 	for _, key := range []string{"PATH", "HOME", "DOCKER_HOST", "DOCKER_CONTEXT", "DOCKER_CONFIG", "SYSTEMROOT"} {
 		if value, ok := os.LookupEnv(key); ok {
 			cmd.Env = append(cmd.Env, key+"="+value)
 		}
 	}
-	if err = cmd.Run(); err != nil {
-		return errors.New("日记管理员密码初始化失败，请使用交互终端重新执行 apply")
-	}
-	return nil
 }
 
 type BackupReceipt struct {
