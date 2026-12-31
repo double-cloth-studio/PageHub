@@ -461,12 +461,12 @@
   pointer-events: none;
   transition: transform var(--ease), box-shadow var(--ease);
 }
-.project-surface:not([data-modeled]) .project-tile:not([style*="background-color"]) .tile-face {
+.project-surface:not([data-modeled]) .project-slot:not(.forming) .project-tile .tile-face {
   background: var(--raised);
   border-color: var(--edge);
   box-shadow: 0 5px 12px #0005;
 }
-[data-modeled] .project-tile:not([style*="background-color"]) .tile-face::before {
+[data-modeled] .project-slot:not(.forming) .project-tile .tile-face::before {
   content: "";
   background: var(--tile-model) center / 100% 100% no-repeat;
   position: absolute;
@@ -479,8 +479,8 @@
   z-index: -1;
 }
 /* 两层投影留在棋盘上，抬起时减淡接触阴影。 */
-[data-modeled] .project-slot:not(:has([style*="background-color"]))::before,
-[data-modeled] .project-slot:not(:has([style*="background-color"]))::after {
+[data-modeled] .project-slot:not(.forming)::before,
+[data-modeled] .project-slot:not(.forming)::after {
   content: "";
   position: absolute;
   inset: 0;
@@ -492,14 +492,14 @@
   box-shadow: 0 0 calc(var(--tile) * .065) calc(var(--tile) * .02) #000;
   opacity: .42;
 }
-[data-modeled] .project-slot:not(:has([style*="background-color"]))::after {
+[data-modeled] .project-slot:not(.forming)::after {
   transform: var(--contact);
   box-shadow: 0 0 calc(var(--tile) * .026) calc(var(--tile) * .01) #000;
   opacity: .6;
   transition: opacity var(--ease);
 }
 @media (hover: hover) and (pointer: fine) {
-  .project-surface:not(:active, .panning) .project-tile:hover:not([style*="background-color"]) .tile-face {
+  .project-surface:not(:active, .panning) .project-slot:not(.forming) .project-tile:hover .tile-face {
     transform: translateY(calc(-4px / var(--scale)));
   }
   [data-modeled]:not(:active, .panning) .project-slot:has(.project-tile:hover)::after {

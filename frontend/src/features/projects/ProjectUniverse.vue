@@ -401,6 +401,8 @@ function enter() {
       { ...from, ease: "power3.inOut", duration: 0.62, clearProps: "transform,opacity" },
       0.16 + delay,
     );
+    // 拖动会逐帧改写 transform，用动画状态控制卡面和投影，避免逐帧匹配后代的内联样式。
+    slot.classList.add("forming");
     timeline.fromTo(
       card,
       { backgroundColor: source?.color, borderColor: source?.color, borderRadius: 0 },
@@ -415,6 +417,7 @@ function enter() {
         borderRadius: 10,
         duration: 0.46,
         clearProps: "backgroundColor,borderColor,borderRadius",
+        onComplete: () => slot.classList.remove("forming"),
       },
       0.16 + delay,
     );
@@ -457,6 +460,7 @@ async function leave() {
       timeline.to(
         slot.firstElementChild,
         {
+          onStart: () => slot.classList.add("forming"),
           backgroundColor: source.color,
           borderColor: source.color,
           borderRadius: 0,
