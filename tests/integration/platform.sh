@@ -62,7 +62,15 @@ scripts="$work/unpacked/scripts"
 cat >> "$scripts/lib/common.sh" <<'SH'
 require_root() { :; }
 platform_lock() { :; }
-systemctl() { printf '%s\n' "$*" >> "$PAGEHUB_ROOT/state/units"; }
+systemctl() {
+  printf '%s\n' "$*" >> "$PAGEHUB_ROOT/state/units"
+  if [[ "$1" == show || "$1" == is-active ]]; then
+    local state=active
+    if [[ "${!#}" == pagehub-manager ]]; then state="${MANAGER_STATE:-active}"; fi
+    if [[ "$state" == unavailable ]]; then return 1; fi
+    if [[ "$1" == show ]]; then printf '%s\n' "$state"; else [[ "$state" == active ]]; fi
+  fi
+}
 install() {
   if [[ "$1" == -d ]]; then mkdir -p -- "${!#}"; else cp -- "${@: -2}"; fi
 }
@@ -214,9 +222,24 @@ rm "$work/no-image/portal/images/$avatar"
 grep -v "$avatar" "$backup/SHA256SUMS" > "$work/no-image/SHA256SUMS"
 if bash "$scripts/portal-state.sh" restore "$work/no-image" 2>"$work/error"; then die '快照缺少已引用的头像应拒绝恢复'; fi
 [[ ! -s "$PAGEHUB_ROOT/state/units" ]] || die '图片缺失不应停服'
+for suffix in wal shm journal; do
+  cp -a "$backup" "$work/sidecar-$suffix"
+  (
+    cd "$work/sidecar-$suffix"
+    touch "messages.db-$suffix"
+    sha256sum "./messages.db-$suffix" >> SHA256SUMS
+  )
+  if bash "$scripts/portal-state.sh" restore "$work/sidecar-$suffix" 2>"$work/error"; then die '不应忽略快照中的 SQLite 辅助文件'; fi
+  [[ ! -s "$PAGEHUB_ROOT/state/units" ]] || die '快照不是独立数据库时不应停服'
+done
+for state in unavailable activating deactivating; do
+  if MANAGER_STATE="$state" bash "$scripts/portal-state.sh" restore "$backup" 2>"$work/error"; then die '无法确认原服务状态时不应恢复'; fi
+  if grep -q '^stop ' "$PAGEHUB_ROOT/state/units"; then die '服务状态未确认就停服'; fi
+done
 echo '{"schemaVersion":1,"revision":2}' > "$settings"
 rm "$image_dir/$avatar" "$image_dir/$background"
-bash "$scripts/portal-state.sh" restore "$backup"
+MANAGER_STATE=inactive bash "$scripts/portal-state.sh" restore "$backup"
+[[ "$(tail -1 "$PAGEHUB_ROOT/state/units")" == 'start pagehub-social' ]] || die '恢复后只应启动原先运行的服务'
 grep -q '"revision":1' "$settings"
 cmp "$work/avatar" "$image_dir/$avatar"
 cmp "$work/background" "$image_dir/$background"
@@ -228,12 +251,13 @@ import sqlite3, sys
 with sqlite3.connect(sys.argv[1]) as db:
     db.execute("INSERT INTO messages VALUES('retained', '保留', 0, '', 1)")
 PY
-before="$(sha256sum "$database" "$settings")"
+for suffix in wal shm journal; do printf '%s' "$suffix" > "$database-$suffix"; done
+before="$(sha256sum "$database" "$settings" "$database"-*)"
 : > "$PAGEHUB_ROOT/state/units"
 if FAIL_PORTAL_CONFIG=true bash "$scripts/portal-state.sh" restore "$backup" 2>"$work/error"; then
   die '配置提交失败应使门户恢复失败'
 fi
-[[ "$(sha256sum "$database" "$settings")" == "$before" ]] || die '配置提交失败后数据库与展示配置未同时回退'
+[[ "$(sha256sum "$database" "$settings" "$database"-*)" == "$before" ]] || die '配置提交失败后数据库与展示配置未同时回退'
 grep -q '^start pagehub-social pagehub-manager$' "$PAGEHUB_ROOT/state/units"
 [[ -z "$(find "$PAGEHUB_ROOT/state" -name '*.restore*' -print -quit)" ]] || die '门户恢复遗留临时副本'
 cp -a "$backup" "$work/invalid"

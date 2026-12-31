@@ -10,6 +10,11 @@ from pathlib import Path
 def database_check(path):
     if not path.is_file():
         raise ValueError("弹幕快照缺失")
+    # 恢复只切换主文件。不能把依赖日志的副本当作完整的独立快照。
+    for suffix in ("-wal", "-shm", "-journal"):
+        sidecar = path.with_name(path.name + suffix)
+        if sidecar.exists() or sidecar.is_symlink():
+            raise ValueError("弹幕快照包含 SQLite 辅助文件，请重新备份")
     db = sqlite3.connect(path.resolve().as_uri() + "?mode=ro&immutable=1", uri=True)
     try:
         db.execute("PRAGMA trusted_schema=OFF")

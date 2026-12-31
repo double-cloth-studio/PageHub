@@ -44,13 +44,13 @@ finish_restore() {
   if [[ -n "$stage" ]]; then
     if [[ "$committed" != true ]]; then
       # 最后一次重命名失败时，只有完整放回数据库及其日志后才允许服务重启。
-      for name in messages.db messages.db-wal messages.db-shm; do
+      for name in messages.db "${journals[@]}"; do
         if [[ -f "$stage/$name" && ! "$stage/$name" -ef "$social/$name" ]]; then
           mv -fT -- "$stage/$name" "$social/$name" || die "数据库回退失败，保持停服，请检查 $stage 和 $safety"
         fi
       done
     fi
-    rm -f -- "$stage/"{messages.db,messages.db-wal,messages.db-shm,candidate,images,image}
+    rm -f -- "$stage/"{messages.db,candidate,images,image} "${journals[@]/#/$stage/}"
     rmdir -- "$stage"
   fi
   if [[ -n "$pending" ]]; then rm -f -- "$pending"; fi
@@ -69,8 +69,14 @@ case "${1:-}" in
     verify_portal "$snapshot"
     active=()
     for unit in pagehub-social pagehub-manager; do
-      if systemctl is-active --quiet "$unit"; then active+=("$unit"); fi
+      state="$(systemctl show --property=ActiveState --value "$unit")" || die "无法查询 $unit 的状态，取消恢复"
+      case "$state" in
+        active) active+=("$unit") ;;
+        inactive|failed) ;;
+        *) die "$unit 状态不稳定，取消恢复" ;;
+      esac
     done
+    journals=(messages.db-wal messages.db-shm messages.db-journal)
     social="$PAGEHUB_ROOT/state/social"
     settings="$PAGEHUB_ROOT/state/portal/ui-settings.json"
     stage='' pending='' committed=false
@@ -101,7 +107,7 @@ case "${1:-}" in
       done < "$stage/images"
     fi
     ln -- "$social/messages.db" "$stage/messages.db"
-    for name in messages.db-wal messages.db-shm; do
+    for name in "${journals[@]}"; do
       if [[ -f "$social/$name" ]]; then mv -T -- "$social/$name" "$stage/$name"; fi
     done
     mv -fT -- "$stage/candidate" "$social/messages.db"
