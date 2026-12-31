@@ -2,8 +2,26 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { loadModule } from "./load-module.mjs";
 
-const { request, ApiError, refreshStatuses, waitForJob } =
+const { request, requestPresentation, ApiError, refreshStatuses, waitForJob } =
   await loadModule("../src/api/client.ts");
+
+test("展示配置响应在进入门户和工作台前校验，保留未设置图集的有效资料", async (t) => {
+  const signal = new AbortController().signal;
+  const data = { schemaVersion: 1, revision: 2, projects: [],
+    profile: { name: "门户", signature: "", avatarPath: "/assets/icon.png", githubUrl: "https://github.com" } };
+  const fetch = t.mock.method(globalThis, "fetch", async () => Response.json(data));
+  assert.deepEqual(await requestPresentation("", signal), data);
+  await requestPresentation("csrf", signal);
+  await requestPresentation("csrf", signal, data);
+  assert.deepEqual(fetch.mock.calls.map(({ arguments: [url, init] }) => [url, init.method]), [
+    ["/_pagehub/api/portal", "GET"], ["/admin/api/portal", "GET"], ["/admin/api/portal", "PUT"],
+  ]);
+  for (const invalid of [null, { ...data, profile: {} }, { ...data, projects: [null] },
+    { ...data, profile: { ...data.profile, backgroundPaths: [1] } }]) {
+    fetch.mock.mockImplementation(async () => Response.json(invalid));
+    await assert.rejects(requestPresentation("csrf", signal), /展示配置格式无效/);
+  }
+});
 
 test("管理请求只发送 CSRF 请求头，错误保留状态与限流等待时间", async (t) => {
   const sent = [];

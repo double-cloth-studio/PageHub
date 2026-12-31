@@ -3,8 +3,27 @@ import assert from "node:assert/strict";
 import { loadModule } from "./load-module.mjs";
 
 const { serviceSummary } = await loadModule("../src/features/app-catalog/summary.ts");
+const { portalEntries } = await loadModule("../src/models/presentation.ts");
 const { glide, limitProjectPan, projectLayout } = await loadModule("../src/features/projects/project-layout.ts");
 const { SnakeEngine } = await loadModule("../src/features/snake/engine.ts");
+
+test("公开探测只使用已准入且展示的项目，按展示顺序覆盖资料并保留原目录", () => {
+  const apps = [
+    { id: "one", name: "一", offlineReady: true },
+    { id: "two", name: "二", displayReady: true },
+    { id: "three", displayReady: false, offlineReady: true },
+    { id: "four", displayReady: true },
+  ];
+  const projects = apps.map(({ id }, i) => ({
+    appId: id, displayEnabled: id !== "four", displayOrder: 3 - i, titleOverride: i === 0 ? "第一项" : "",
+  }));
+  assert.deepEqual(portalEntries(apps, { revision: 0, projects: [] }).map((a) => a.id), ["one", "two", "four"]);
+  const visible = portalEntries(apps, { revision: 1, projects });
+  assert.deepEqual(visible.map((a) => a.name), ["二", "第一项"]);
+  assert.equal(projects[0].appId, "one");
+  assert.equal(apps[0].name, "一");
+  assert.deepEqual(portalEntries(apps, { revision: 1, projects: [] }), []);
+});
 
 test("松手沿最新拖动方向减速，静止和旧样本不会产生惯性", () => {
   const samples = [{ x: 0, y: 0, time: 0 }, { x: 90, y: -30, time: 60 }];

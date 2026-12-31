@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch } from "vue";
-import { request, sessionExpired } from "../../api/client";
+import { request, requestPresentation, sessionExpired } from "../../api/client";
 import type { AppEntry } from "../../models/app";
 import { imagePrefix, maxProjects, type ImageUpload, type Presentation } from "../../models/presentation";
 import { uploadImage } from "./project-images";
@@ -210,7 +210,7 @@ async function save() {
       }
     }
     if (changed) {
-      const current = await request<Presentation>("/admin/api/portal",props.token,"GET",signal);
+      const current = await requestPresentation(props.token, signal);
       if (current.revision !== next.revision) {
         emit("saved",current);
         throw new Error("展示配置版本已变化，已刷新差异，请重新核对");
@@ -226,7 +226,7 @@ async function save() {
       }
       for (const p of draft.projects) if (p.iconPath && !local.has(p.iconPath))
         p.iconPath = await restoreImage(p.iconPath,{ appId:p.appId });
-      const result = await request<Presentation>("/admin/api/portal",props.token,"PUT",signal,draft);
+      const result = await requestPresentation(props.token, signal, draft);
       emit("saved",result);
       saved = true;
     }

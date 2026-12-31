@@ -1,3 +1,5 @@
+import type { AppEntry } from "./app";
+
 // 配置中的路径始终相对站点根目录，渲染时才换算为 Pages 所在的子目录。
 export function assetUrl(path: string) {
   return path.startsWith("/assets/") ? import.meta.env.BASE_URL + path.slice(1) : path;
@@ -47,6 +49,28 @@ export interface Presentation {
   };
   projects: DisplayProject[];
 }
+
+// 在探测前合并展示配置，状态变化无需重复排序或复制整个清单。
+export function portalEntries(entries: AppEntry[], settings: Presentation): AppEntry[] {
+  const ready = entries.filter((app) => app.displayReady ?? app.offlineReady);
+  if (!settings.revision) return ready;
+  const byId = new Map(ready.map((app) => [app.id, app]));
+  const visible: AppEntry[] = [];
+  for (const project of [...settings.projects].sort((a, b) => a.displayOrder - b.displayOrder)) {
+    if (!project.displayEnabled) continue;
+    const app = byId.get(project.appId);
+    if (!app) continue;
+    visible.push({
+      ...app,
+      name: project.titleOverride || app.name,
+      description: project.descriptionOverride || app.description,
+      iconPath: project.iconPath || app.iconPath,
+      keywords: project.keywords,
+    });
+  }
+  return visible;
+}
+
 export const defaultPresentation: Presentation = {
   schemaVersion: 1,
   revision: 0,

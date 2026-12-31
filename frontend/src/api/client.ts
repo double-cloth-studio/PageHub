@@ -1,4 +1,5 @@
 import type { Action, AppEntry, AppState, Job } from "../models/app";
+import type { Presentation } from "../models/presentation";
 
 export const isExample = import.meta.env?.MODE === "example";
 
@@ -60,6 +61,24 @@ export async function request<T>(
     );
   }
   return data as T;
+}
+
+export async function requestPresentation(token: string, signal: AbortSignal, draft?: Presentation) {
+  const data = await request<Presentation>(
+    token || draft ? "/admin/api/portal" : "/_pagehub/api/portal",
+    token, draft ? "PUT" : "GET", signal, draft,
+  );
+  const profile = data?.profile;
+  const strings = (value: unknown) => Array.isArray(value) && value.every((item) => typeof item === "string");
+  if (data?.schemaVersion !== 1 || !Number.isInteger(data.revision) || data.revision < 0 ||
+    !profile || !strings([profile.name, profile.signature, profile.avatarPath, profile.githubUrl]) ||
+    (profile.backgroundPaths != null && !strings(profile.backgroundPaths)) ||
+    !Array.isArray(data.projects) || data.projects.some((p) =>
+      !p || !strings([p.id, p.appId, p.titleOverride ?? "", p.descriptionOverride ?? "", p.iconPath ?? ""]) ||
+      !Number.isInteger(p.displayOrder) || typeof p.displayEnabled !== "boolean" ||
+      (p.keywords != null && !strings(p.keywords))))
+    throw new ApiError("展示配置格式无效，请重新加载", 0);
+  return data;
 }
 
 export async function loadCatalog(token: string, signal: AbortSignal) {

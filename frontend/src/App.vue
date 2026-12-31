@@ -18,13 +18,13 @@ import ProjectUniverse from "./features/projects/ProjectUniverse.vue";
 import type { ProjectSource } from "./features/projects/project-layout";
 import { flightLimit, nextFlightTop, type Message } from "./features/social/messages";
 import Icon from "./ui/Icon.vue";
-import { assetUrl, defaultPresentation, type Presentation } from "./models/presentation";
+import { assetUrl, defaultPresentation, portalEntries, type Presentation } from "./models/presentation";
 import PasswordField from "./ui/PasswordField.vue";
 import Modal from "./ui/Modal.vue";
 import Brand from "./ui/Brand.vue";
 import "./ui/portal.css";
 import type { Direction } from "./features/snake/engine";
-import { isExample, loadCatalog, refreshStatuses, request, sessionExpired } from "./api/client";
+import { isExample, loadCatalog, refreshStatuses, request, requestPresentation, sessionExpired } from "./api/client";
 import type { AppEntry } from "./models/app";
 
 type DashboardModule = typeof import("./features/admin/AdminDashboard.vue");
@@ -84,28 +84,6 @@ const inProjects = computed(
     mode.value === "TRANSITION_TO_PROJECTS" ||
     mode.value === "TRANSITION_FROM_PROJECTS",
 );
-const visibleApps = computed(() => {
-  if (!settings.value.revision)
-    return apps.value.filter((app) => app.displayReady ?? app.offlineReady);
-  const byId = new Map(apps.value.map((app) => [app.id, app]));
-  return [...settings.value.projects]
-    .sort((a, b) => a.displayOrder - b.displayOrder)
-    .filter((project) => project.displayEnabled)
-    .flatMap((project) => {
-      const app = byId.get(project.appId);
-      return (app?.displayReady ?? app?.offlineReady)
-        ? [
-            {
-              ...app,
-              name: project.titleOverride || app.name,
-              description: project.descriptionOverride || app.description,
-              iconPath: project.iconPath || app.iconPath,
-              keywords: project.keywords,
-            },
-          ]
-        : [];
-    });
-});
 let transition: gsap.core.Timeline | undefined;
 let clicks: number[] = [];
 let returning = false;
@@ -119,7 +97,7 @@ const adminMode = computed(() =>
 const unlocked = ref(false);
 const entryTitle = computed(() => unlocked.value ? "项目管理，免密进入" : "项目管理，需要密码");
 let lockTimer: ReturnType<typeof setTimeout> | undefined;
-let lockCheck = 0;
+let lockRequest: AbortController | undefined;
 let sessionChannel: BroadcastChannel | undefined;
 const loading = ref(false);
 const notice = ref("");
@@ -144,6 +122,7 @@ const paused = ref(false);
 const flying = ref(true);
 
 let probes: AbortController | undefined;
+let profileLoaded = false;
 async function refresh(force = false) {
   if (disposed || (adminMode.value && !token.value) || (loading.value && !force)) return;
   probes?.abort();
@@ -151,12 +130,16 @@ async function refresh(force = false) {
   const { signal } = probes;
   loading.value = true;
   try {
-    const catalog = await loadCatalog(token.value, signal);
+    const [catalog] = await Promise.all([
+      loadCatalog(token.value, signal),
+      !token.value && !profileLoaded ? loadPresentation(signal) : undefined,
+    ]);
     if (signal.aborted) return;
     catalogError.value = "";
     snapshot.value = catalog.snapshot;
     const previous = new Map(apps.value.map((entry) => [entry.id, entry.state]));
-    apps.value = catalog.entries.map((entry) => ({
+    const entries = token.value ? catalog.entries : portalEntries(catalog.entries, settings.value);
+    apps.value = entries.map((entry) => ({
       ...entry,
       state: catalog.snapshot ? "unknown" : (previous.get(entry.id) ?? "unknown"),
     }));
@@ -182,15 +165,17 @@ async function refresh(force = false) {
 // 首页只查询剩余有效期。切换标签页时重新核对，过期后立即闭锁。
 async function checkLock() {
   if (adminMode.value || disposed) return;
-  const check = ++lockCheck;
+  lockRequest?.abort();
+  lockRequest = new AbortController();
+  const { signal } = lockRequest;
   let remaining = 0;
   try {
-    const state = await request<{ expiresInMs: number }>("/admin/api/session", "", "GET", lifetime.signal);
+    const state = await request<{ expiresInMs: number }>("/admin/api/session", "", "GET", signal);
     remaining = state.expiresInMs;
   } catch {
     // 管理服务不可用时仍允许访问门户。
   }
-  if (disposed || check !== lockCheck) return;
+  if (signal.aborted) return;
   clearTimeout(lockTimer);
   unlocked.value = remaining > 0;
   if (unlocked.value) lockTimer = setTimeout(() => (unlocked.value = false), remaining);
@@ -198,6 +183,7 @@ async function checkLock() {
 
 function openExampleAdmin() {
   if (loginBusy.value) return;
+  lockRequest?.abort();
   probes?.abort();
   panel.value = "";
   mode.value = "ADMIN_AUTH_ENTRY";
@@ -239,7 +225,7 @@ async function login(restore = false) {
     auth = session.csrf;
     passwordInput.value = "";
     void prepareDashboard();
-    const profile = await request<Presentation>("/admin/api/portal", auth, "GET", lifetime.signal);
+    const profile = await requestPresentation(auth, lifetime.signal);
     const dashboard = await prepareDashboard();
     if (disposed || (isExample && !authOpen.value)) return;
     if (!dashboard) throw new Error("工作台加载失败，请刷新页面后重试");
@@ -291,6 +277,7 @@ async function logout(message = "", keepExampleSession = false) {
   passwordInput.value = "";
   apps.value = [];
   settings.value = structuredClone(defaultPresentation);
+  profileLoaded = false;
   lastUpdated.value = "";
   error.value = "";
   passwordError.value = "";
@@ -303,7 +290,6 @@ async function logout(message = "", keepExampleSession = false) {
   mode.value = isExample && !message ? "HOME_AUTO" : "ADMIN_AUTH_ENTRY";
   if (isExample && !message) {
     history.replaceState(null, "", location.pathname);
-    void loadPresentation();
     void refresh(true);
     if (keepExampleSession || !previous) {
       void checkLock();
@@ -324,16 +310,14 @@ async function logout(message = "", keepExampleSession = false) {
   }
 }
 
-async function loadPresentation() {
+async function loadPresentation(signal: AbortSignal) {
   try {
-    settings.value = await request<Presentation>(
-      "/_pagehub/api/portal",
-      "",
-      "GET",
-      lifetime.signal,
-    );
+    const data = await requestPresentation("", signal);
+    if (signal.aborted) return;
+    settings.value = data;
+    profileLoaded = true;
   } catch {
-    /* 保留编译内资料，目录接口独立可用。 */
+    // 保留内置资料，下次刷新再读取。
   }
 }
 function fallbackAvatar(event: Event) {
@@ -377,7 +361,7 @@ async function home(fromHistory = false) {
     mode.value = "HOME_AUTO";
     world.value?.automatic();
     await nextTick();
-    hero.value?.querySelector<HTMLElement>(".launch-button")?.focus({ preventScroll: true });
+    hero.value?.querySelector<HTMLElement>(".keyboard-hint")?.focus({ preventScroll: true });
     return;
   }
   if (inProjects.value && !fromHistory && history.state?.pagehub === "projects") {
@@ -590,7 +574,6 @@ onMounted(() => {
     openExampleAdmin();
   } else if (!adminMode.value) {
     void checkLock();
-    void loadPresentation();
     void refresh();
   }
   timer = setInterval(() => {
@@ -611,6 +594,7 @@ onBeforeUnmount(() => {
   clearFlights();
   disposed = true;
   lifetime.abort();
+  lockRequest?.abort();
   probes?.abort();
   clearInterval(timer);
 });
@@ -708,7 +692,7 @@ onBeforeUnmount(() => {
       <ProjectUniverse
         v-if="inProjects"
         ref="universe"
-        :apps="visibleApps"
+        :apps="apps"
         :sources="sources"
         :loading="loading"
         :failed="!!catalogError"
@@ -731,7 +715,7 @@ onBeforeUnmount(() => {
       <PortalDock
         v-model:panel="panel"
         v-model:flying="flying"
-        :apps="visibleApps"
+        :apps="apps"
         :hidden="isGame"
         :github="settings.profile.githubUrl"
         :last-updated="lastUpdated"

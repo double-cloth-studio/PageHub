@@ -580,8 +580,12 @@ onMounted(async () => {
   if (!root.value || leaving) return;
   root.value.focus({ preventScroll: true });
   enter();
-  const { mountTileModel } = await import("./tile-renderer");
-  if (surface.value && !leaving) void mountTileModel(el);
+  try {
+    const { mountTileModel } = await import("./tile-renderer");
+    if (surface.value && !leaving) await mountTileModel(el);
+  } catch {
+    // 底图模块或 GPU 不可用时，保留可操作的普通卡片。
+  }
 });
 onBeforeUnmount(() => {
   stopPull();

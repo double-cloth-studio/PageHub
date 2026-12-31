@@ -50,7 +50,10 @@ function createRenderer(canvas: HTMLCanvasElement) {
   const gl = canvas.getContext("webgl2", options) ?? canvas.getContext("webgl", options);
   if (!gl) return;
   const program = gl.createProgram();
-  if (!program) return;
+  if (!program) {
+    gl.getExtension("WEBGL_lose_context")?.loseContext();
+    return;
+  }
   function attach(type: number, source: string) {
     const shader = gl!.createShader(type);
     if (!shader) return;
@@ -64,6 +67,7 @@ function createRenderer(canvas: HTMLCanvasElement) {
   gl.linkProgram(program);
   if (!gl.getProgramParameter(program, gl.LINK_STATUS)) {
     gl.deleteProgram(program);
+    gl.getExtension("WEBGL_lose_context")?.loseContext();
     return;
   }
   gl.useProgram(program);
@@ -93,7 +97,7 @@ function createRenderer(canvas: HTMLCanvasElement) {
   };
 }
 
-let poster = "";
+let poster: Promise<string> | undefined;
 function savePoster(canvas: HTMLCanvasElement) {
   return new Promise<string>((resolve) => {
     canvas.toBlob((blob) => {
@@ -120,7 +124,8 @@ async function readPoster(canvas: HTMLCanvasElement, gl: WebGLRenderingContext) 
   gl.flush();
   try {
     if (!fence) return "";
-    while (!gl.isContextLost()) {
+    const deadline = performance.now() + 5000;
+    while (!gl.isContextLost() && performance.now() < deadline) {
       await new Promise(requestAnimationFrame);
       const state = gl.clientWaitSync(fence, 0, 0);
       if (state === gl.WAIT_FAILED) return "";
@@ -147,21 +152,29 @@ async function readPoster(canvas: HTMLCanvasElement, gl: WebGLRenderingContext) 
   }
 }
 
-// 所有卡片共用一张底图，捕获后即可释放 WebGL 上下文。悬停由 CSS 整体平移。
-export async function mountTileModel(surface: HTMLElement) {
-  if (!poster) {
-    const canvas = document.createElement("canvas");
-    canvas.width = canvas.height = 768;
-    const renderer = createRenderer(canvas);
-    if (!renderer) return;
-    try {
-      poster = await renderer.capture();
-    } finally {
-      renderer.dispose();
-    }
+async function capturePoster() {
+  const canvas = document.createElement("canvas");
+  canvas.width = canvas.height = 768;
+  const renderer = createRenderer(canvas);
+  if (!renderer) return "";
+  try {
+    return await renderer.capture();
+  } finally {
+    renderer.dispose();
   }
-  if (!poster || !surface.isConnected) return;
-  surface.style.setProperty("--tile-model", `url("${poster}")`);
+}
+
+// 快速进出项目空间时复用正在生成的底图，失败后允许下一次进入重试。
+export async function mountTileModel(surface: HTMLElement) {
+  const pending = poster ??= capturePoster();
+  let image = "";
+  try {
+    image = await pending;
+  } finally {
+    if (!image && pending === poster) poster = undefined;
+  }
+  if (!image || !surface.isConnected) return;
+  surface.style.setProperty("--tile-model", `url("${image}")`);
   surface.style.setProperty("--model-size", extent * 100 + "%");
   surface.style.setProperty("--cast", tileShadow(0));
   surface.style.setProperty("--contact", tileShadow(-depth));

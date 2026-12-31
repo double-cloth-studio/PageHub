@@ -10,7 +10,7 @@ import {
   type DisplayProject,
   type Presentation,
 } from "../../models/presentation";
-import { ApiError, isExample, request, sessionExpired } from "../../api/client";
+import { ApiError, isExample, request, requestPresentation, sessionExpired } from "../../api/client";
 import SearchField from "../../ui/SearchField.vue";
 import SelectMenu from "../../ui/SelectMenu.vue";
 import SelectionBar from "./SelectionBar.vue";
@@ -243,13 +243,7 @@ async function save() {
     project.displayOrder = index;
   });
   try {
-    const result = await request<Presentation>(
-      "/admin/api/portal",
-      props.token,
-      "PUT",
-      signal,
-      draft.value,
-    );
+    const result = await requestPresentation(props.token, signal, draft.value);
     if (signal.aborted) return;
     selected.value.clear();
     imageErrors.value.clear();
@@ -274,7 +268,7 @@ async function reload() {
     return;
   saving.value = true;
   try {
-    const latest = await request<Presentation>("/admin/api/portal", props.token, "GET", signal);
+    const latest = await requestPresentation(props.token, signal);
     if (signal.aborted) return;
     draft.value = structuredClone(latest);
     imageErrors.value.clear();

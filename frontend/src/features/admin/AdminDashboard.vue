@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, ref, watch } from "vue";
-import { isExample, request, runAction, sessionExpired, waitForJob } from "../../api/client";
+import { isExample, request, requestPresentation, runAction, sessionExpired, waitForJob } from "../../api/client";
 import {
   actionLabels,
   type Action,
@@ -171,7 +171,7 @@ async function action(
     if (signal.aborted) return;
     if ((submitted || operation === "uninstall") && !editor.value?.dirty) {
       try {
-        const updated = await request<Presentation>("/admin/api/portal", props.token, "GET", signal);
+        const updated = await requestPresentation(props.token, signal);
         if (!editor.value?.dirty && !signal.aborted) settings.value = updated;
       } catch (cause) {
         if (signal.aborted) return;
