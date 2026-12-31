@@ -18,7 +18,7 @@ npm start
 
 首次运行会按 `frontend/package-lock.json` 安装前端依赖。打开终端显示的地址，默认是 [127.0.0.1:15175](http://127.0.0.1:15175/)。可用 `npm start -- --port 9002` 指定端口。`npm run example` 也能启动同一示例。
 
-点击「查看项目」，尝试搜索“日记”。回到首页点击「项目管理」，输入 `0000` 体验密码错误，换成其他非空密码即可登录。启动「随手记」，再到「任务与审计」查看结果。示例有 10 个模拟项目，刷新会还原项目数据。浏览器只记住演示登录的到期时间，点「退出登录」可提前清除。请勿输入真实密码。体验无需 Go 或 Docker。部署自己的 Node.js 服务请看[接入项目](#接入项目)。
+点击「查看项目」，尝试搜索“看板”。回到首页点击「项目管理」，输入 `0000` 体验密码错误，换成其他非空密码即可登录。启动「随手记」，再到「任务与审计」查看结果。示例有 10 个模拟项目，刷新会还原项目数据。浏览器只记住演示登录的到期时间，点「退出登录」可提前清除。请勿输入真实密码。体验无需 Go 或 Docker。部署自己的 Node.js 服务请看[接入项目](#接入项目)。
 
 ## 部署准备
 
@@ -41,11 +41,11 @@ cd PageHub
 cp config/pagehub.yaml.example pagehub.yaml
 ```
 
-编辑 [pagehub.yaml 示例](config/pagehub.yaml.example)，安装前核对以下三项。
+参照[配置示例](config/pagehub.yaml.example)编辑复制出的 `pagehub.yaml`，安装前核对以下三项。
 
 1. `platform.public_origin` 填浏览器最终使用的公开地址，例如 `https://hub.example.org` 或 `https://hub.example.org:63445`。填写协议、主机名或公网 IP 和实际外部端口，末尾不加斜杠。要热切换或换机时，提前规划两端都能使用的同一 HTTPS 地址，包括端口。
 2. 默认安装目录为 `/srv/pagehub`。网关和管理端分别绑定 `127.0.0.1:8080` 与 `127.0.0.1:8091`。两个端口要不同且未占用。平台管理的入口可以省略 `platform.tunnel`，密钥不要写入 YAML。
-3. 示例默认启用 Travel Diary 和 Whalgebra。只装门户时将整个 `apps` 列表替换成 `apps: []`。保留示例应用时，先审核仓库、分支、访问路径、Compose 工程名和数据卷。初次创建日记卷需要在终端设置日记密码。
+3. 默认只安装门户，配置为 `apps: []`。使用 Git 托管时，参照[托管配置示例](config/managed-apps.yaml.example)填写已审核的仓库与应用，核对分支、访问路径、Compose 工程名和数据卷。
 
 ## 服务器部署
 
@@ -88,7 +88,7 @@ sudo bash install.sh --config ./pagehub.yaml --mode tunnel --cert sakura
    systemd=true
    ```
 
-2. 在该发行版内完成[部署准备](#部署准备)和 [Linux 内网穿透](#linux-内网穿透)的全部步骤。旧命令 `sudo bash install.sh --config ./pagehub.yaml --mode wsl` 仍可用，和 `--mode tunnel` 共用同一个客户端。Windows 端无需再开一条隧道。
+2. 在该发行版内完成[部署准备](#部署准备)和 [Linux 内网穿透](#linux-内网穿透)的全部步骤。`--mode wsl` 是 `--mode tunnel` 的别名，两者共用同一个客户端。Windows 端无需再开一条隧道。
 3. Windows 睡眠、关机或发行版停止都会使隧道中断，恢复服务需要先启动该发行版。如需切到直连，先按 [WSL 网络说明](https://learn.microsoft.com/zh-cn/windows/wsl/networking)确认公网请求能到达发行版的 HTTP 和 HTTPS 端口。
 
 ## 登录管理端
@@ -117,7 +117,7 @@ sudo pagehub admin set-password
 | 录入或更换单条隧道的密钥 | `sudo pagehub tunnel set 12345`，换成实际隧道 ID，更换前先切到 `server` 或 `local` |
 | 保留直连，同时启动穿透供验收 | `sudo pagehub mode prepare tunnel` |
 | 保留穿透，同时启动直连供验收 | `sudo pagehub mode prepare server` |
-| 只保留 SakuraFrp 穿透 | `sudo pagehub mode tunnel`，旧命令 `sudo pagehub mode wsl` 也可用 |
+| 只保留 SakuraFrp 穿透 | `sudo pagehub mode tunnel`，也可使用 `sudo pagehub mode wsl` |
 | 只保留 Caddy 直连 | `sudo pagehub mode server` |
 | 停用托管公网入口 | `sudo pagehub mode local` |
 
@@ -148,7 +148,7 @@ read -r -p '目标模式 (server/tunnel/local): ' TARGET_MODE
 sudo bash install.sh --restore /root/pagehub.tar --sha256 "$TRUSTED_SHA256" --mode "$TARGET_MODE"
 ```
 
-穿透目标机先安装官方 frpc，同一隧道不能同时在两台机器使用。省略 `--mode` 时仅恢复到 `local`，便于先在本机核对数据。安装器校验归档、登记、数据库、镜像和同名资源，只向本次新建的卷写入。用 `sudo pagehub status`、`sudo pagehub doctor` 和 `sudo bash /srv/pagehub/current/restart.sh --check` 验收。核对登录、弹幕和应用数据后再交接 DNS 或隧道，保持单端写入。跨机恢复有停机窗口，旧连接不会转移。故障处理见[整机恢复](docs/RESTORE.md#空白主机整机恢复)。
+穿透目标机先安装官方 frpc，同一隧道不能同时在两台机器使用。省略 `--mode` 时仅恢复到 `local`，便于先在本机核对数据。安装器校验归档、登记、数据库、镜像和同名资源，只向目标机为恢复新建的卷写入。用 `sudo pagehub status`、`sudo pagehub doctor` 和 `sudo bash /srv/pagehub/current/restart.sh --check` 验收。核对登录、弹幕和应用数据后再交接 DNS 或隧道，保持单端写入。跨机恢复有停机窗口，旧连接不会转移。故障处理见[整机恢复](docs/RESTORE.md#空白主机整机恢复)。
 
 ## 接入项目
 
@@ -166,12 +166,12 @@ sudo bash install.sh --restore /root/pagehub.tar --sha256 "$TRUSTED_SHA256" --mo
 | Node.js · npm | 上传根目录有 `package.json` 的源码归档，从读取到的脚本中选启动命令，确认端口 |
 | 外部服务 | 填写网关容器可达的 HTTP(S) 上游地址，选择路径转发方式 |
 | 既有 Compose | 填写主机工程目录、原工程名、Compose 文件和上游地址，选择允许的操作并逐项核对权限 |
-| Git 托管静态站点 | 使用已审核的 Whalgebra 仓库，可指定分支 |
-| Git 托管 Compose | 使用已审核的 Travel Diary 仓库。需要 HTTPS，首次使用空卷时按终端提示设置六位日记访问口令 |
+| Git 托管静态站点 | 从主机已审核的 Git 仓库发布单个静态文件，可指定分支 |
+| Git 托管 Compose | 使用主机已审核的单服务工程，需要 HTTPS 和一个具名数据卷 |
 
 任务开始后，部署终端显示启动程序的实际输出。按提示逐次输入，空行直接回车。收起后可在「任务与审计」展开对应任务，点击「打开终端」重新连接。常驻单镜像、Compose Web 服务和 Node.js 的公开应用在通过健康检查后自动结束，私有容器初始化完毕后请点「完成交互」。启动交互最多等候五分钟。请确认程序可信且不会记录回答。仅支持标准输入输出，要求独占 TTY 的程序需要适配。
 
-前 3 类和两类外部服务也可以直接上传根目录含 `app.yaml` 的完整安装包，应用 ID 和配置从包内读取。预览后核对变更，输入目标 ID 和管理员密码提交，进度可在「任务与审计」查看。Git 托管需要已初始化的平台，外部服务须已存在。容器更新的备份和维护收据要求仍然适用。详见[管理页登记应用](docs/API.md#管理页登记应用)。
+前 3 类和两类外部服务也可以直接上传根目录含 `app.yaml` 的完整安装包，应用 ID 和配置从包内读取。预览后核对变更，输入目标 ID 和管理员密码提交，进度可在「任务与审计」查看。Git 托管需要在[主机配置](docs/UNIFIED_DEPLOYMENT.md#配置约束)中预先声明对应的应用 ID 和来源，外部服务须已存在。容器更新的备份和维护收据要求仍然适用。详见[管理页登记应用](docs/API.md#管理页登记应用)。
 
 ### 从 GitHub 获取和更新应用
 
@@ -181,7 +181,7 @@ sudo bash install.sh --restore /root/pagehub.tar --sha256 "$TRUSTED_SHA256" --mo
 - **Release 附件**可跟随最新正式版或指定标签。用 `web-*.zip` 等模式匹配唯一附件。支持 ZIP、TAR.GZ、TGZ 及相应的单文件 HTML、YAML。含 `app.yaml` 的完整安装包可以直接读取。
 - **单镜像**可跟踪 `ghcr.io/owner/image:stable` 等公开标签。也可从仓库或 Release 读取声明了固定镜像的 PageHub 安装包。不会直接加载未经审核的 Docker 镜像转储。
 
-已登记 GitHub 来源的应用在部署方式下显示「一键更新」。点击后从原来源获取候选版本，核对提交或摘要并确认审批，内容相同会直接提示。来源和版本与应用一起登记，上传的应用须在编辑页改用 GitHub 来源才能跟踪上游。非卷应用可在审批页确认已验证的外部备份和维护窗口。卷应用仍需核对备份归档与恢复演练，详见[维护收据要求](docs/BACKUP_AND_RECOVERY.md#应用包的维护收据)。两种 Git 托管预设使用 [Git 托管更新流程](#git-托管与平台更新)。
+已登记 GitHub 来源的应用在部署方式下显示「一键更新」。点击后从原来源获取候选版本，核对提交或摘要并确认审批，内容相同会直接提示。来源和版本与应用一起登记，上传的应用须在编辑页改用 GitHub 来源才能跟踪上游。非卷应用可在审批页确认已验证的外部备份和维护窗口。卷应用仍需核对备份归档与恢复演练，详见[维护收据要求](docs/BACKUP_AND_RECOVERY.md#应用包的维护收据)。Git 托管应用使用 [Git 托管更新流程](#git-托管与平台更新)。
 
 ### 设置首页资料
 
@@ -203,7 +203,7 @@ sudo bash install.sh --restore /root/pagehub.tar --sha256 "$TRUSTED_SHA256" --mo
 
 导入支持拖入 JSON 或直接粘贴。预览差异后确认，默认按应用 ID 合并展示项目。只有明确选择替换整份展示列表，才会移除文件中未列出的展示项。未登记、未通过展示准入的项目会跳过。应用模板需逐项核对，补充归档或主机信息并重新审批，不会因导入文件而执行代码。
 
-GitHub 模板保留公开来源和分支、标签或附件规则，导入时重新获取和核对版本。文件可包含自定义头像、背景图集、图标和私有应用的基本资料，请妥善保管。导入未包含背景字段的旧版文件时，保留当前图集。文件不含管理凭据、部署问答、主机目录、安装包、Compose 正文、环境变量、数据卷、弹幕内容或任务历史。完整迁机请看[整机迁移包](docs/BACKUP_AND_RECOVERY.md#整机迁移包)。另见[配置示例](config/settings.example.json)和[文件格式](config/schema/settings.schema.json)。
+GitHub 模板保留公开来源和分支、标签或附件规则，导入时重新获取和核对版本。文件可包含自定义头像、背景图集、图标和私有应用的基本资料，请妥善保管。导入未包含背景字段的文件时，保留当前图集。文件不含管理凭据、部署问答、主机目录、安装包、Compose 正文、环境变量、数据卷、弹幕内容或任务历史。完整迁机请看[整机迁移包](docs/BACKUP_AND_RECOVERY.md#整机迁移包)。另见[配置示例](config/settings.example.json)和[文件格式](config/schema/settings.schema.json)。
 
 ### 直接部署 Node.js（npm）项目
 
@@ -284,11 +284,11 @@ PageHub 会打包源码并生成受限 Compose 配置。审核后在 Node.js 22 
 | 接管符合条件的已有托管工程 | `sudo pagehub plan --adopt`，复核后 `sudo pagehub apply --adopt` |
 | 使用已审核计划 | `sudo pagehub apply --approved-plan "$PLAN_SHA256"`。`update` 和带 `--config` 的 `install.sh` 也支持 `--approved-plan` 与 `--adopt` |
 | 检查平台及全部托管项目 | `sudo pagehub update --check` |
-| 检查并更新单个 Git 项目 | `sudo pagehub update travel-diary --check`，核对后 `sudo pagehub update travel-diary` |
+| 检查并更新单个 Git 项目 | `sudo pagehub update my-app --check`，核对后 `sudo pagehub update my-app` |
 | 检查并仅更新平台 | `sudo pagehub update self --check`，核对后 `sudo pagehub update self` |
 | 更新全部托管项目和平台 | `sudo pagehub update --all`，先预构建平台，逐项更新应用，最后切换平台 |
 | 使用本地已审核的解压版本升级平台 | `sudo pagehub platform-update /srv/uploads/pagehub-new` |
-| 回退托管项目 | `sudo pagehub rollback travel-diary` |
+| 回退托管项目 | `sudo pagehub rollback my-app` |
 | 回退平台 | `sudo pagehub rollback self` 或 `sudo pagehub platform-rollback` |
 
 平台升级前自动保存配置、凭据和回滚引用。平台回滚会立即切换到上一版本，不支持 `--dry-run`。请核对 `state/previous-release` 和备份。应用数据需要独立恢复。审批及接管条件见[统一部署](docs/UNIFIED_DEPLOYMENT.md)。
@@ -309,13 +309,13 @@ PageHub 会打包源码并生成受限 Compose 配置。审核后在 Node.js 22 
 | 回退单镜像或 Compose 包 | `sudo pagehub rollback my-app --maintenance-receipt /srv/approved/rollback.json` |
 | 更新或回退静态包 | `sudo pagehub update static-demo /srv/uploads/static-v2.zip`、`sudo pagehub rollback static-demo` |
 
-恢复会改写数据。普通容器卷恢复前先停写并 `sudo pagehub stop my-app`，完成后按需 `sudo pagehub start my-app`。托管日记使用原生备份与恢复，按提示输入 `RESTORE`。外部应用由原服务备份，`backup.mode=none` 不生成独立应用备份。
+恢复会改写数据。普通容器卷恢复前先停写并 `sudo pagehub stop my-app`，完成后按需 `sudo pagehub start my-app`。Git 托管 Compose 恢复时会备份当前卷，按提示输入应用 ID 和 `RESTORE`。外部应用由原服务备份，`backup.mode=none` 不生成独立应用备份。
 
 更新或回退容器应用包前准备[维护收据](docs/BACKUP_AND_RECOVERY.md#应用包的维护收据)，绑定当前应用 ID、登记摘要、已验证备份和有效期。卷应用需要实际的 `receipt.json` 及验证记录。新一次回退要为当前版本重新准备收据。仅回退代码不会撤销数据结构变更。
 
 ### 离线部署与审核
 
-从可信发布渠道取得相同架构的离线包和对应摘要，在只含本次附件的目录内核对。目标机需预装运行依赖。离线包可安装平台，Git 仓库更新、首次拉取 npm 依赖以及外网隧道仍需相应网络。
+从可信发布渠道取得相同架构的离线包和对应摘要，在只含对应版本和架构附件的目录内核对。目标机需预装运行依赖。离线包可安装平台，Git 仓库更新、首次拉取 npm 依赖以及外网隧道仍需相应网络。
 
 ```bash
 sha256sum -c pagehub-*-offline-*.tar.gz.sha256
@@ -342,8 +342,8 @@ sudo pagehub doctor
 | 目的 | 命令 |
 | --- | --- |
 | 移除应用包或外部登记 | `sudo pagehub remove-app my-app`，撤销路由与登记，外部服务保留原部署 |
-| 卸载 Git 托管项目并保留数据卷 | `sudo pagehub uninstall travel-diary` |
-| 卸载时永久删除托管数据卷 | `sudo pagehub uninstall travel-diary --purge-data --backup "$BACKUP_DIR"` |
+| 卸载 Git 托管项目并保留数据卷 | `sudo pagehub uninstall my-app` |
+| 卸载时永久删除托管数据卷 | `sudo pagehub uninstall my-app --purge-data --backup "$BACKUP_DIR"` |
 | 预览平台卸载范围 | `sudo pagehub uninstall self --dry-run` |
 | 卸载平台 | `sudo pagehub uninstall self` 或源码目录的 `sudo bash uninstall.sh` |
 
@@ -358,4 +358,4 @@ sudo pagehub doctor
 
 ## 许可证
 
-PageHub 采用 [MIT 许可证](LICENSE)。随项目分发的[字体](frontend/public/assets/fonts/)、[首页背景照片](frontend/public/assets/landscape-LICENSE.txt)和[项目图标](frontend/public/assets/projects/LICENSE.txt)保留各自的许可与版权声明。
+PageHub 采用 [MIT 许可证](LICENSE)。随项目分发的[字体](frontend/public/assets/fonts/)和[首页背景照片](frontend/public/assets/landscape-LICENSE.txt)保留各自的许可与版权声明。
