@@ -910,6 +910,15 @@
     justify-content: center;
     padding: 0;
   }
+  .admin-dashboard > aside.feedback {
+    z-index: 4;
+    top: auto;
+    bottom: calc(16px + env(safe-area-inset-bottom));
+  }
+  .admin-dashboard:is(.editing-projects, :has(.floating)) > aside.feedback {
+    top: calc(72px + env(safe-area-inset-top));
+    bottom: auto;
+  }
   .workspace { border-left: 0; }
   .admin-heading { min-height: 64px; }
   .toolbar .select-field { flex: 1 1 120px; }

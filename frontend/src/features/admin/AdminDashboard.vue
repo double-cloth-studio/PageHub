@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, ref, watch } from "vue";
-import { isExample, request, requestPresentation, runAction, sessionExpired, waitForJob } from "../../api/client";
+import { isExample, requestAudit, requestPresentation, runAction, sessionExpired, waitForJob } from "../../api/client";
 import {
   actionLabels,
   type Action,
@@ -140,16 +140,14 @@ async function action(
   operation: Action, approval?: unknown, submitted?: Job,
 ) {
   if (busy.value[app.id] || signal.aborted) return;
-  if (
-    !submitted && !approval &&
-    operation !== "start" &&
-    !(await confirmation.value?.ask(
+  if (!submitted && !approval && operation !== "start") {
+    const confirmed = await confirmation.value?.ask(
       `${actionLabels[operation]} ${app.name}？`,
       "当前连接可能中断。",
       "确认" + actionLabels[operation],
-    ))
-  )
-    return;
+    );
+    if (!confirmed || busy.value[app.id] || signal.aborted) return;
+  }
   busy.value[app.id] = true;
   let job: Job | undefined;
   const key = "app-" + app.id;
@@ -283,9 +281,7 @@ async function refreshAudit() {
   auditLoading.value = true;
   auditFailed.value = false;
   try {
-    const result = await request<{ jobs: Job[]; total: number; partial: boolean }>(
-      "/admin/api/audit?" + auditQuery.value, props.token, "GET", auditSignal,
-    );
+    const result = await requestAudit(auditQuery.value, props.token, auditSignal);
     if (!auditSignal.aborted) {
       feedback.value?.dismiss("audit");
       auditPartial.value = result.partial;

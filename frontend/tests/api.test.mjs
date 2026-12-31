@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { loadModule } from "./load-module.mjs";
 
-const { request, requestPresentation, ApiError, refreshStatuses, waitForJob } =
+const { request, requestPresentation, ApiError, refreshStatuses, requestAudit, runAction, waitForJob } =
   await loadModule("../src/api/client.ts");
 
 test("展示配置响应在进入门户和工作台前校验，保留未设置图集的有效资料", async (t) => {
@@ -79,6 +79,46 @@ test("退出会话后，旧队列即使收到响应也不能回写或启动下�
   assert.equal(fetch.mock.callCount(), 4);
   assert.ok(fetch.mock.calls.every(({ arguments: [, init] }) => init.signal.aborted));
   assert.ok(entries.every((entry) => entry.state === "unknown"));
+});
+
+test("管理任务回执必须对应目标应用和操作，并提供可查询的任务号及状态", async (t) => {
+  const job = { id: "a".repeat(32), app_id: "demo", action: "register", state: "queued" };
+  const fetch = t.mock.method(globalThis, "fetch", async () => Response.json(job, { status: 202 }));
+  assert.deepEqual(await runAction("demo", "register", "token", {}), job);
+  assert.equal(fetch.mock.calls[0].arguments[0], "/admin/api/registrations/apply");
+  for (const invalid of [null, {}, { ...job, id: "../bad" }, { ...job, app_id: "other" },
+    { ...job, action: "replace" }, { ...job, state: "done" }]) {
+    fetch.mock.mockImplementation(async () => Response.json(invalid));
+    await assert.rejects(runAction("demo", "register", "token", {}), /任务响应与提交记录不一致/);
+  }
+});
+
+test("任务轮询拒绝错配或未知状态，不通知进度", async (t) => {
+  const job = { id: "1".repeat(32), app_id: "demo", action: "stop", state: "running" };
+  const signal = new AbortController().signal;
+  t.mock.method(globalThis, "setTimeout", (fn) => setImmediate(fn));
+  const fetch = t.mock.method(globalThis, "fetch", async () => Response.json({ ...job, state: "succeeded" }));
+  const updates = [];
+  const wait = () => waitForJob(job, "token", signal, (value) => updates.push(value.state));
+  assert.equal((await wait()).state, "succeeded");
+  for (const invalid of [null, { ...job, id: "2".repeat(32) }, { ...job, state: "done" }]) {
+    fetch.mock.mockImplementation(async () => Response.json(invalid));
+    await assert.rejects(wait(), /任务响应与提交记录不一致/);
+  }
+  assert.deepEqual(updates, ["succeeded"]);
+});
+
+test("审计兼容非任务记录，拒绝缺页、无效总数和损坏行", async (t) => {
+  const row = { id: "event", app_id: "social", action: "social.manage", state: "succeeded" };
+  const data = { total: 1, partial: true, jobs: [row] };
+  const fetch = t.mock.method(globalThis, "fetch", async () => Response.json(data));
+  const read = () => requestAudit("page=1", "token", new AbortController().signal);
+  assert.deepEqual(await read(), data);
+  for (const invalid of [null, {}, { ...data, jobs: [null] }, { ...data, jobs: [{}] },
+    { ...data, total: -1 }, { ...data, partial: "true" }]) {
+    fetch.mock.mockImplementation(async () => Response.json(invalid));
+    await assert.rejects(read(), /审计记录格式无效/);
+  }
 });
 
 test("注销中断任务等待，错误状态不能被当作完成", async (t) => {

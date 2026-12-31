@@ -112,14 +112,34 @@ async function loadStatus(
   return result?.id === id && probeStates.has(result.state) ? result.state : "unknown";
 }
 
-export function runAction(
+export async function requestAudit(query: string, token: string, signal: AbortSignal) {
+  const data = await request<{ jobs: Job[]; total: number; partial: boolean }>(
+    "/admin/api/audit?" + query, token, "GET", signal,
+  );
+  // 审计还包含 Runner 收据和管理事件，记录号不受任务号格式限制。
+  if (!Array.isArray(data?.jobs) || !Number.isSafeInteger(data.total) || data.total < data.jobs.length ||
+    typeof data.partial !== "boolean" || data.jobs.some((job) => !job || typeof job.app_id !== "string" ||
+      [job.id, job.action, job.state].some((value) => typeof value !== "string" || !value)))
+    throw new ApiError("审计记录格式无效，请重新加载", 0);
+  return data;
+}
+
+function checkJob(job: Job, appId: string, action: Action, jobId?: string) {
+  if (typeof job?.id !== "string" || !/^[a-f0-9]{32}$/.test(job.id) ||
+    (jobId !== undefined && job.id !== jobId) || job.app_id !== appId || job.action !== action ||
+    !["queued", "running", "succeeded", "error"].includes(job.state))
+    throw new ApiError("任务响应与提交记录不一致，请查看任务与审计", 0);
+  return job;
+}
+
+export async function runAction(
   id: string,
   action: Action,
   token: string,
   approval?: unknown,
   signal?: AbortSignal,
 ): Promise<Job> {
-  return request(
+  const job = await request<Job>(
     ["register", "replace", "remove"].includes(action)
       ? "/admin/api/registrations/apply"
       : `/admin/api/apps/${encodeURIComponent(id)}/${action}`,
@@ -128,6 +148,7 @@ export function runAction(
     signal,
     approval,
   );
+  return checkJob(job, id, action);
 }
 
 // 每次刷新拥有自己的工作队列，旧队列取消后不得回写新会话。
@@ -189,9 +210,7 @@ export async function waitForJob(
     await delay(interval, signal);
     const next = await request<Job>(`/admin/api/jobs/${encodeURIComponent(job.id)}`, token, "GET", signal);
     signal.throwIfAborted();
-    if (next.id !== job.id || next.action !== job.action || next.app_id !== job.app_id)
-      throw new Error("任务响应与提交记录不一致，请查看任务与审计");
-    job = next;
+    job = checkJob(next, job.app_id, job.action, job.id);
     onProgress(job);
     if (!short) interval = Math.min(5000, interval + 500);
   }
