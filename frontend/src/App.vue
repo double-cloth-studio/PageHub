@@ -16,7 +16,7 @@ import GameHud from "./features/snake/GameHud.vue";
 import SnakeWorld from "./features/snake/SnakeWorld.vue";
 import ProjectUniverse from "./features/projects/ProjectUniverse.vue";
 import type { ProjectSource } from "./features/projects/project-layout";
-import type { Message } from "./features/social/messages";
+import { flightLimit, nextFlightTop, type Message } from "./features/social/messages";
 import Icon from "./ui/Icon.vue";
 import { assetUrl, defaultPresentation, type Presentation } from "./models/presentation";
 import PasswordField from "./ui/PasswordField.vue";
@@ -535,25 +535,22 @@ function fly(message: Message) {
     panel.value ||
     document.hidden ||
     !layer ||
+    layer.childElementCount >= flightLimit ||
     !hero.value
   )
     return;
-  // 每条轨道仅容纳一条消息。按实际资料边缘留出上下空白，不足时仅保留历史。
-  const rect = hero.value.getBoundingClientRect();
-  const top = document.querySelector(".site-header")!.getBoundingClientRect().bottom;
-  const bottom = document.querySelector(".bottom-dock")!.getBoundingClientRect().top;
-  const lanes = [top + 8, bottom - 40].filter(
-    (y, index) =>
-      (index ? y > rect.bottom + 8 : y + 40 < rect.top) &&
-      !layer.querySelector(`[data-track="${index}"]`),
-  );
-  const y = lanes[0];
-  if (!y || layer.querySelectorAll("span").length >= 2) return;
   const line = document.createElement("span");
-  line.dataset.track = y === top + 8 ? "0" : "1";
   line.textContent = message.content;
-  line.style.top = `${y}px`;
+  const occupied = Array.from(layer.querySelectorAll("span"), (item) => item.offsetTop);
   layer.appendChild(line);
+  const y = nextFlightTop(
+    layer.clientHeight, line.offsetHeight,
+    document.querySelector(".site-header")!.getBoundingClientRect().bottom,
+    document.querySelector(".bottom-dock")!.getBoundingClientRect().top,
+    hero.value.getBoundingClientRect(), occupied,
+  );
+  if (y === undefined) return line.remove();
+  line.style.top = `${y}px`;
   const width = line.offsetWidth;
   gsap.fromTo(
     line,

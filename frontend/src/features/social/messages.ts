@@ -5,6 +5,24 @@ export interface Message {
 }
 
 const historyLimit = 50;
+export const flightLimit = 6;
+
+// 从屏幕两端交替向中间选轨。矮屏先缩小行距，放不下时也不叠放两行。
+export function nextFlightTop(
+  height: number, lineHeight: number, headerBottom: number, dockTop: number,
+  profile: { top: number; bottom: number }, occupied: number[],
+) {
+  if (occupied.length >= flightLimit || lineHeight <= 0) return;
+  const pitch = Math.max(lineHeight, Math.min(lineHeight + 8, Math.floor(height / flightLimit)));
+  const free = (y: number) => occupied.every((top) => Math.abs(top - y) >= pitch);
+  const first = Math.ceil(headerBottom);
+  const last = Math.floor(dockTop - lineHeight);
+  for (let offset = 0; offset <= last - first; offset += pitch) {
+    const above = first + offset, below = last - offset;
+    if (above + lineHeight <= profile.top && free(above)) return above;
+    if (below >= profile.bottom && free(below)) return below;
+  }
+}
 
 // Social 统一返回 UTC，去掉 Z 后可直接比较整秒和纳秒时间，保留亚毫秒精度。
 function newestFirst(a: Message, b: Message) {

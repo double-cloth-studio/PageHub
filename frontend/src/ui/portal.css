@@ -343,7 +343,9 @@
 }
 .danmaku-layer span {
   position: absolute;
+  left: 0;
   white-space: nowrap;
+  line-height: 1.5;
   font-size: clamp(16px, 1.3vw, 20px);
   color: var(--muted);
   background: color-mix(in srgb, var(--page) 72%, transparent);

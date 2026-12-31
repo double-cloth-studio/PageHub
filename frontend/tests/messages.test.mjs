@@ -2,7 +2,32 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { loadModule } from "./load-module.mjs";
 
-const { mergeHistory, insertMessage } = await loadModule("../src/features/social/messages.ts");
+const { mergeHistory, insertMessage, nextFlightTop } = await loadModule("../src/features/social/messages.ts");
+
+test("桌面和手机同屏最多六条弹幕，上下交替选空轨，离屏后可复用", () => {
+  for (const [height, lineHeight, top, bottom] of [[1080, 30, 300, 780], [844, 24, 200, 644]]) {
+    const occupied = [];
+    const next = () => nextFlightTop(height, lineHeight, 68, height - 80, { top, bottom }, occupied);
+    for (let i = 0; i < 6; i++) {
+      const y = next();
+      assert.ok(y >= 68 && y + lineHeight <= height - 80);
+      assert.ok(i % 2 ? y >= bottom : y + lineHeight <= top);
+      assert.ok(occupied.every((other) => Math.abs(y - other) >= lineHeight));
+      occupied.push(y);
+    }
+    assert.equal(next(), undefined);
+    const [free] = occupied.splice(2, 1);
+    assert.equal(next(), free);
+  }
+});
+
+test("不同访客的相同内容按消息 ID 保留，重复推送同一 ID 不复制", () => {
+  const first = message("a");
+  const second = { ...first, id: "b" };
+  const messages = insertMessage([first], second);
+  assert.deepEqual(messages, [second, first]);
+  assert.equal(insertMessage(messages, first), messages);
+});
 
 function message(id, fraction = "") {
   return { id, content: id, created_at: `2025-01-01T00:00:00${fraction}Z` };
