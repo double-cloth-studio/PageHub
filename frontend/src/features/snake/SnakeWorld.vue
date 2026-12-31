@@ -22,7 +22,6 @@ let interval = 0;
 let due = 0;
 let remaining = 1;
 let swipe: Touch | undefined;
-const reducedMotion = matchMedia("(prefers-reduced-motion: reduce)");
 const coarsePointer = matchMedia("(pointer: coarse)");
 
 function report() {
@@ -59,7 +58,7 @@ function resize() {
   const rows = Math.max(4, Math.floor(height / targetCell));
   if (!engine) {
     engine = new SnakeEngine(columns, rows);
-    renderer = createSnakeRenderer(host.value, engine, reducedMotion, (progress) => emit("hearts", progress));
+    renderer = createSnakeRenderer(host.value, engine, (progress) => emit("hearts", progress));
     renderer?.setBackgrounds(props.backgrounds);
   } else if (rotating || engine.columns !== columns || engine.rows !== rows) {
     const rotation = landscape ? "clockwise" : "counterclockwise";

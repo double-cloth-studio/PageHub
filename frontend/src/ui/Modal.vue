@@ -9,7 +9,7 @@ const trigger = document.activeElement;
 onMounted(() => {
   const element = dialog.value!;
   element.showModal();
-  if (!matchMedia("(prefers-reduced-motion: reduce)").matches)
+  if (element.closest(".portal-motion") || !matchMedia("(prefers-reduced-motion: reduce)").matches)
     gsap.from(element, {
       opacity: 0,
       y: 12,

@@ -55,7 +55,6 @@ let start = { x: 0, y: 0 };
 let startTransform = { x: 0, y: 0, k: 1 };
 let opening = true;
 let leaving = false;
-const motion = matchMedia("(prefers-reduced-motion: reduce)");
 let pull: ReturnType<typeof createDragMotion> | undefined;
 let slots: HTMLElement[] = [];
 let frame = 0;
@@ -181,7 +180,7 @@ const behavior = zoom<HTMLElement, unknown>()
   .constrain(({ x, y, k }) => {
     const position = constrained(x, y, k);
     // 继续向边缘外拖时，只有卡片弹性让位，镜头与松手速度仍按实际可移动距离计算。
-    if (samples.length && k === camera.k && !motion.matches) {
+    if (samples.length && k === camera.k) {
       edge.x = 16 * Math.tanh((x - position.x) / 80);
       edge.y = 16 * Math.tanh((y - position.y) / 80);
     }
@@ -197,7 +196,7 @@ const behavior = zoom<HTMLElement, unknown>()
     const pointer = source.touches?.[0] ?? source;
     start = { x: pointer.clientX, y: pointer.clientY };
     startTransform = { ...camera };
-    if (!motion.matches && (pan || source.type === "wheel")) grip = start;
+    if (pan || source.type === "wheel") grip = start;
   })
   .on("zoom", (event: D3ZoomEvent<HTMLElement, unknown>) => {
     const position = event.transform;
@@ -229,9 +228,7 @@ const behavior = zoom<HTMLElement, unknown>()
       Math.hypot(source.clientX - start.x, source.clientY - start.y) > 8
     )
       dragged = true;
-    if (motion.matches) {
-      stopPull();
-    } else if (grip && source) {
+    if (grip && source) {
       grabCards(grip, source.type === "wheel");
       grip = undefined;
     }
@@ -254,7 +251,7 @@ const behavior = zoom<HTMLElement, unknown>()
     }
     const drift = source.type === "touchcancel" ? undefined : glide(samples, source.timeStamp);
     samples = [];
-    if (!drift || !dragged || leaving || list.value || motion.matches || camera.k !== startTransform.k) return;
+    if (!drift || !dragged || leaving || list.value || camera.k !== startTransform.k) return;
     move(camera.x + drift.x, camera.y + drift.y, camera.k, drift.duration, "glide");
   });
 function draw() {
@@ -267,7 +264,7 @@ function draw() {
 
 // 只在排版切换前后各读一批局部坐标，避开画布和卡片本身的弹性变换。
 watch(cardScale, async (next, previous) => {
-  if (!pull || motion.matches || Math.min(next, previous) >= 1) return;
+  if (!pull || Math.min(next, previous) >= 1) return;
   const parts = slots.flatMap((slot) => {
     if (panning.value) {
       if (!slot.style.transform) return [];
@@ -288,7 +285,7 @@ watch(cardScale, async (next, previous) => {
   });
   const before = parts.map(measure);
   await nextTick();
-  if (!pull || motion.matches) return;
+  if (!pull) return;
   const after = parts.map(measure);
   parts.forEach((part, i) => {
     const frames = projectContentFrames(before[i], after[i], part.matches("h2, p"));
@@ -304,8 +301,8 @@ function constrained(x: number, y: number, k: number, coasting = false) {
 }
 function move(x: number, y: number, k = camera.k, duration = 0.32, mode?: "glide" | "reset" | "zoom") {
   cameraTween?.kill();
-  if (mode === "zoom" && !motion.matches) grabCards("viewport");
-  else if (mode === "reset" && !motion.matches) grabCards();
+  if (mode === "zoom") grabCards("viewport");
+  else if (mode === "reset") grabCards();
   else if (mode !== "glide") stopPull();
   zoomTarget = mode === "zoom" ? k : undefined;
   // 补间使用独立对象，避免边界修正反过来修改补间目标。
@@ -314,7 +311,7 @@ function move(x: number, y: number, k = camera.k, duration = 0.32, mode?: "glide
     x,
     y,
     k,
-    duration: motion.matches ? 0 : duration,
+    duration,
     // 回弹由卡片弹簧产生，镜头平滑起步并停在目标处。
     ease: mode === "reset" ? "sine.inOut" : mode === "zoom" ? "power3.out" : "power2.out",
     onComplete: () => {
@@ -380,7 +377,7 @@ function finishMotion() {
   cameraTween?.progress(1);
 }
 function enter() {
-  if (motion.matches || list.value || !matches.value.length) return finishOpening();
+  if (list.value || !matches.value.length) return finishOpening();
   const visible = visibleTiles();
   const timeline = gsap.timeline({ onComplete: finishOpening });
   const styles = getComputedStyle(root.value!);
@@ -440,7 +437,7 @@ async function leave() {
   stopPull();
   animation?.kill();
   cameraTween?.kill();
-  if (motion.matches || !plane.value) return;
+  if (!plane.value) return;
   if (list.value || !matches.value.length) {
     await gsap.to(root.value!, { opacity: 0, duration: 0.18 });
     return;
@@ -547,7 +544,7 @@ watch([query, list, () => matches.value.map((a) => a.id).join(",")], async () =>
   transform();
   if (props.sources.length !== (list.value ? 0 : layout.value.initialCount)) prepare();
   await nextTick();
-  if (!root.value || leaving || list.value || version !== revision || motion.matches) return;
+  if (!root.value || leaving || list.value || version !== revision) return;
   const timeline = gsap.timeline();
   animation = timeline;
   for (const slot of visibleTiles()) {
@@ -578,7 +575,6 @@ onMounted(async () => {
   });
   observer.observe(el);
   window.addEventListener("keydown", keyboard, true);
-  motion.addEventListener("change", finishMotion);
   prepare();
   await nextTick();
   if (!root.value || leaving) return;
@@ -591,7 +587,6 @@ onBeforeUnmount(() => {
   stopPull();
   observer?.disconnect();
   window.removeEventListener("keydown", keyboard, true);
-  motion.removeEventListener("change", finishMotion);
   animation?.kill();
   cameraTween?.kill();
   if (surface.value) select(surface.value).on(".zoom", null);

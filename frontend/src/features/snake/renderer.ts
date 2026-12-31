@@ -31,7 +31,6 @@ import {
 export function createSnakeRenderer(
   host: HTMLElement,
   engine: SnakeEngine,
-  reducedMotion: MediaQueryList,
   onHearts: (progress: HeartProgress) => void,
 ) {
   const grid = document.createElement("canvas").getContext("2d");
@@ -90,7 +89,7 @@ export function createSnakeRenderer(
       y: Math.floor(((clientY - bounds.top) * engine.rows) / bounds.height),
     };
     const result = engine.interact(point);
-    if (result && !reducedMotion.matches) {
+    if (result) {
       const start = performance.now();
       if (result.type === "pet") {
         reactions = reactions.filter((item) => item.type !== "pet");
@@ -104,7 +103,7 @@ export function createSnakeRenderer(
   }
 
   function ripple(event: PointerEvent) {
-    if (!engine.isAutomatic || reducedMotion.matches || event.pointerType !== "mouse") return;
+    if (!engine.isAutomatic || event.pointerType !== "mouse") return;
     const x = Math.floor(event.clientX / cellWidth);
     const y = Math.floor(event.clientY / cellHeight);
     const index = y * engine.columns + x;
@@ -227,7 +226,7 @@ export function createSnakeRenderer(
   // 仅过渡时保留旧棋盘的快照，扩散原点固定在被吃掉的食物或画面中心。
   function nextSlide(bite: Cell | null) {
     transition?.kill();
-    const old = !reducedMotion.matches && levels && document.createElement("canvas").getContext("2d");
+    const old = levels && document.createElement("canvas").getContext("2d");
     if (old) {
       old.canvas.width = background.canvas.width;
       old.canvas.height = background.canvas.height;
@@ -362,7 +361,6 @@ export function createSnakeRenderer(
       shadeProfile = auto;
       drawGrid();
     }
-    if (reducedMotion.matches) clearEffects();
     if (opening && now >= opening.readyAt) opening = undefined;
     // 结算时保留最后一帧，切回前台也不重播撞击。只有重开才会安排退场。
     if (engine.mode === "dead") collision ??= collisionFrame(-Infinity);
@@ -495,15 +493,13 @@ export function createSnakeRenderer(
   }
   function crash(now: number) {
     clearEffects();
-    if (!reducedMotion.matches) collision = collisionFrame(now);
+    collision = collisionFrame(now);
     draw(now);
   }
   function spawn(now = performance.now()) {
     clearInteractions();
-    if (!reducedMotion.matches) {
-      opening = spawnTiming(now, engine.cells.length, collision?.start);
-      placed = false;
-    }
+    opening = spawnTiming(now, engine.cells.length, collision?.start);
+    placed = false;
     draw(now);
   }
   function step(now: number, bite: Cell | null) {

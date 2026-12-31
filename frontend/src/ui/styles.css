@@ -442,9 +442,9 @@ dialog::backdrop {
   }
 }
 @media (prefers-reduced-motion: reduce) {
-  *,
-  *::before,
-  *::after {
+  :not(.portal-motion, .portal-motion *),
+  :not(.portal-motion, .portal-motion *)::before,
+  :not(.portal-motion, .portal-motion *)::after {
     transition: none !important;
     animation: none !important;
     scroll-behavior: auto !important;

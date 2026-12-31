@@ -109,7 +109,6 @@ const visibleApps = computed(() => {
 let transition: gsap.core.Timeline | undefined;
 let clicks: number[] = [];
 let returning = false;
-const reducedMotion = matchMedia("(prefers-reduced-motion: reduce)");
 const homeUrl = import.meta.env.BASE_URL;
 const apps = ref<AppEntry[]>([]);
 const passwordInput = ref("");
@@ -141,13 +140,8 @@ watch(
   },
   { flush: "post" },
 );
-const paused = ref(reducedMotion.matches);
-const flying = ref(!reducedMotion.matches);
-function updateMotion() {
-  paused.value = reducedMotion.matches;
-  flying.value = !paused.value;
-  if (paused.value) transition?.progress(1);
-}
+const paused = ref(false);
+const flying = ref(true);
 
 let probes: AbortController | undefined;
 async function refresh(force = false) {
@@ -373,7 +367,7 @@ function openProjects(fromHistory = false) {
   transition.to(hero.value!, {
     opacity: 0,
     scale: 0.94,
-    duration: reducedMotion.matches ? 0 : 0.22,
+    duration: 0.22,
     ease: "power2.in",
   });
 }
@@ -413,7 +407,7 @@ async function home(fromHistory = false) {
   });
   transition.to(
     hero.value!,
-    { opacity: 1, scale: 1, duration: reducedMotion.matches ? 0 : 0.4 },
+    { opacity: 1, scale: 1, duration: 0.4 },
     0,
   );
 }
@@ -578,7 +572,6 @@ function resize() {
 }
 onMounted(() => {
   checkDesktop();
-  reducedMotion.addEventListener("change", updateMotion);
   window.addEventListener("keydown", keyboard);
   window.addEventListener("resize", resize);
   window.addEventListener("popstate", popstate);
@@ -609,7 +602,6 @@ onMounted(() => {
   }, 30_000);
 });
 onBeforeUnmount(() => {
-  reducedMotion.removeEventListener("change", updateMotion);
   window.removeEventListener("keydown", keyboard);
   window.removeEventListener("resize", resize);
   window.removeEventListener("popstate", popstate);
@@ -630,7 +622,7 @@ onBeforeUnmount(() => {
 <template>
   <div
     class="portal-shell"
-    :class="{ 'game-active': isGame, 'projects-active': inProjects }"
+    :class="{ 'portal-motion': !adminMode, 'game-active': isGame, 'projects-active': inProjects }"
     @click="clickBoard"
   >
     <!-- 登录时暂停棋盘作为背景。示例进入工作台后保留本局进度。 -->
