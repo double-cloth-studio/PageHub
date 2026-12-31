@@ -7,7 +7,11 @@ After=docker.service network-online.target
 Type=exec
 EnvironmentFile=/srv/pagehub/config/pagehub.env
 EnvironmentFile=/srv/pagehub/current/runtime.env
-ExecStart=/usr/bin/docker run --rm --pull=never --network=host --read-only --security-opt=no-new-privileges --volume /srv/pagehub/state/https:/data --volume /srv/pagehub/current/infrastructure/gateway/HTTPS.Caddyfile:/etc/caddy/Caddyfile:ro --tmpfs /config --tmpfs /tmp --env PAGEHUB_PUBLIC_ORIGIN --env PAGEHUB_GATEWAY_PORT ${PAGEHUB_CADDY_IMAGE} caddy run --config /etc/caddy/Caddyfile --adapter caddyfile
+UMask=0077
+RuntimeDirectory=pagehub-https
+RuntimeDirectoryMode=0700
+ExecStart=/bin/bash /srv/pagehub/current/scripts/https.sh
+ExecStop=-/bin/bash /srv/pagehub/current/scripts/https.sh stop
 Restart=always
 RestartSec=5s
 TimeoutStopSec=30s

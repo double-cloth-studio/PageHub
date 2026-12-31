@@ -34,6 +34,7 @@ test("静态示例在标签页内完成管理、展示和弹幕操作，刷新�
     for (const key of ["managed", "commit", "driver", "image", "npmScript", "visibility", "github"]) assert.ok(!(key in app));
   }
   await assert.rejects(request("/admin/api/apps"), { status: 401 });
+  await assert.rejects(request("/admin/api/certificate"), { status: 401 });
   const session = "/admin/api/session";
   assert.deepEqual(await request(session), { expiresInMs: 0 });
   await assert.rejects(request(session, "", "POST", signal, { password: "" }), { status: 401 });
@@ -47,6 +48,13 @@ test("静态示例在标签页内完成管理、展示和弹幕操作，刷新�
   assert.ok((await request(session)).expiresInMs > 0);
   assert.deepEqual(await request(session + "/restore", "", "POST"), { csrf });
   const auth = csrf;
+  const cert = await request("/admin/api/certificate", auth);
+  assert.equal(cert.can_renew, true);
+  const renew = { confirm_id: "self", password: "example", approved_plan_sha256: cert.fingerprint };
+  await assert.rejects(runAction("self", "cert-renew", auth, { ...renew, password: "" }), { status: 409 });
+  await runAction("self", "cert-renew", auth, renew);
+  assert.equal((await request("/admin/api/certificate", auth)).can_renew, false);
+  await assert.rejects(runAction("self", "cert-renew", auth, renew), { status: 409 });
   const { entries } = await loadCatalog(auth, signal);
   const gallery = entries.find(a => a.id === "gallery");
   assert.equal(gallery.github.repository, "example/gallery");

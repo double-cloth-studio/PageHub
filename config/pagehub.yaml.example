@@ -6,7 +6,7 @@ platform:
   branch: main
   root: /srv/pagehub
   source_dir: /srv/pagehub/sources/pagehub
-  public_origin: https://example.com:63445  # 只填协议、域名和可选端口，日记要求 HTTPS
+  public_origin: https://example.com:63445  # 只填协议、域名或公网 IP 和可选端口，日记要求 HTTPS
   gateway:
     bind: 127.0.0.1
     port: 8080
@@ -14,6 +14,8 @@ platform:
     bind: 127.0.0.1
     port: 8091
   # Linux 与 WSL 2 共用此配置。直连用 pagehub mode server，穿透用 pagehub mode tunnel。
+  # 证书策略独立保存。自有域名 TCP 透传可用 --cert alidns、tencentcloud 或 cloudflare。
+  # 免费子域名用 --cert sakura。不要把 DNS 令牌、私钥或隧道凭据写入此文件。
   # 兼容已有的外部隧道配置，使用平台管理的入口时省略下面三项。
   # tunnel:
   #   provider: sakurafrp

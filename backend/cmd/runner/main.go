@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/double-cloth-studio/PageHub/backend/internal/adapters"
+	"github.com/double-cloth-studio/PageHub/backend/internal/certificate"
 	"github.com/double-cloth-studio/PageHub/backend/internal/control"
 	"github.com/double-cloth-studio/PageHub/backend/internal/docker"
 	"github.com/double-cloth-studio/PageHub/backend/internal/gateway"
@@ -69,6 +70,8 @@ func run() error {
 		return managedService.CLI(ctx, args[1:])
 	}
 	switch args[0] {
+	case "cert":
+		return certificate.New(store).CLI(ctx, args[1:], os.Stdin)
 	case "serve":
 		listener, err := httpapi.UnixListener("/run/pagehub/runner.sock", 0660)
 		if err != nil {

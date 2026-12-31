@@ -160,6 +160,21 @@ def snapshot_volumes(stage, info):
             docker("start", *sorted(running))
 
 
+def certificate_snapshot(root):
+    # 自动续期使用 CertMagic 自己的锁，平台锁不能阻止证书和密钥分次落盘。
+    storage = root / "state/https/caddy"
+    require(storage.resolve() == storage, "证书目录包含链接")
+    require(not any((storage / "locks").glob("issue_cert_*.lock")), "证书正在签发或续期，请稍后重试迁移")
+    files = {}
+    for directory in (storage / "acme", storage / "certificates"):
+        require(not directory.is_symlink(), "证书目录包含链接")
+        for path in directory.rglob("*"):
+            require(not path.is_symlink(), "证书材料包含链接")
+            if path.is_file():
+                files[path] = digest(path)
+    return files
+
+
 def bundle(root, output, stage, canonical):
     origin = root.as_posix()
     registry = root / "config/apps.yaml"
@@ -199,6 +214,13 @@ def bundle(root, output, stage, canonical):
             add(release, "current")
             for relative in ["config", "secrets", "state/portal", "state/offline", "state/install-state.json"]:
                 add(root / relative, relative)
+            # 只迁移 CertMagic 的账户和证书，不复制活动套接字、锁及 OCSP 缓存。
+            certificates = certificate_snapshot(root)
+            for relative in ["state/https/caddy/acme", "state/https/caddy/certificates"]:
+                source = root / relative
+                if source.is_dir():
+                    add(source, relative)
+            require(certificates == certificate_snapshot(root), "迁移期间证书发生变化，请重试")
             for path in sorted(paths):
                 require((root / path).resolve() == root / path, "发行路径包含链接")
                 add(root / path, path.as_posix())
@@ -258,6 +280,8 @@ def unpack(archive, checksum, stage):
     root = info["root"]
     require(re.fullmatch(r"(/[a-zA-Z0-9_-]+)+", root), "安装目录无效")
     require((stage / "secrets").is_dir(), "迁移包缺少 secrets 目录")
+    if (stage / "current/scripts/https.sh").is_file():
+        require((stage / "current/bin/pagehub-caddy").is_file(), "迁移包缺少 HTTPS 可执行文件")
     for file in ("current/bin/pagehub-runner", "current/bin/pagehub-manager", "current/bin/pagehub-social",
                  "current/scripts/entrypoint.sh", "current/runtime.env", "config/pagehub.env", "config/apps.yaml",
                  "state/install-state.json", "images.tar"):

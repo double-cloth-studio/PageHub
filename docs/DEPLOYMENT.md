@@ -58,15 +58,15 @@ sudo pagehub rollback self
 
 | 部署环境 | 安装参数 | 前置条件 |
 | --- | --- | --- |
-| Linux 公网直连 | `--mode server` | 域名解析到公网 IP，放通 80、443 和实际 HTTPS 端口。Caddy 在主机网络终止 TLS，关闭管理 API，只代理到本机公开网关，证书缓存位于 `state/https` |
-| Linux 内网穿透 | `--mode tunnel` | 在主机安装 [SakuraFrp Linux 客户端](https://doc.natfrp.com/frpc/usage.html) 到 `/usr/local/bin/frpc`，准备一条 TCP 隧道和[自动 HTTPS](https://doc.natfrp.com/frpc/auto-https.html) |
+| Linux 公网直连 | `--mode server` | 域名解析到公网 IP，放通 80、443 和实际 HTTPS 端口。Caddy 在主机网络终止 TLS，只在受保护的 Unix Socket 提供管理 API，只代理到本机公开网关，证书缓存位于 `state/https` |
+| Linux 内网穿透 | `--mode tunnel` | 在主机安装 [SakuraFrp Linux 客户端](https://doc.natfrp.com/frpc/usage.html) 到 `/usr/local/bin/frpc`，按[证书指南](HTTPS.md)选择 TCP 透传或 frpc 托管 |
 | Windows WSL 2 内网穿透 | `--mode tunnel` 或 `--mode wsl` | 在启用 [systemd](https://learn.microsoft.com/zh-cn/windows/wsl/systemd) 的同一 Linux 发行版中运行独立 Docker Engine 和上述客户端。代码和数据保存在 Linux 文件系统 |
 
-穿透只允许指向 `127.0.0.1:8080` 或自定义的公开网关端口。请在 [SakuraFrp 控制台](https://www.natfrp.com/) 核对目标，禁止指向管理端、Docker 或其他内网服务。交互安装会提示录入隧道 ID 和密钥。也可先使用 `local`，执行 `sudo pagehub tunnel set 12345`，把 12345 换成实际 ID，在隐藏提示中输入密钥，再执行 `sudo pagehub mode tunnel`。凭据保存在 `secrets/natfrp.env`，通过[官方环境变量](https://doc.natfrp.com/frpc/manual)交给客户端。
+自有域名优先使用 `--cert alidns`、`--cert tencentcloud` 或 `--cert cloudflare`，原始 TLS 转发至本机回环 HTTPS 端口。免费子域使用 `--cert sakura`，由 frpc 终止 TLS 后转发至 `127.0.0.1:8080` 或自定义公开网关端口。请在 [SakuraFrp 控制台](https://www.natfrp.com/) 核对目标，禁止指向管理端、Docker 或其他内网服务。交互安装会提示录入隧道 ID 和密钥。也可先使用 `local`，执行 `sudo pagehub tunnel set 12345`，把 12345 换成实际 ID，在隐藏提示中输入密钥，再执行 `sudo pagehub mode tunnel`。凭据保存在 `secrets/natfrp.env`，通过[官方环境变量](https://doc.natfrp.com/frpc/manual)交给客户端。
 
 ## 同机热切换
 
-两种公网入口共用同一 HTTPS 域名和外部端口。例如隧道分配的端口为 63445 时，直连也要使用 `https://hub.example.org:63445`，并开放对应端口。WSL 2 切直连之前还要确认 [Windows 网络](https://learn.microsoft.com/zh-cn/windows/wsl/networking)允许公网请求到达发行版。切换不会修改 DNS、Windows 防火墙或隧道控制台配置。
+两种公网入口共用同一 HTTPS 域名和外部端口。DNS-01 与导入模式共用本机 Caddy，预切换期间监听公开端口，最终选择穿透时收紧到回环。例如隧道分配的端口为 63445 时，直连也要使用 `https://hub.example.org:63445`，并开放对应端口。WSL 2 切直连之前还要确认 [Windows 网络](https://learn.microsoft.com/zh-cn/windows/wsl/networking)允许公网请求到达发行版。切换不会修改 DNS、Windows 防火墙或隧道控制台配置。
 
 | 当前入口 | 并行启动新入口 | 验收后保留新入口 | 放弃切换，保留原入口 |
 | --- | --- | --- | --- |

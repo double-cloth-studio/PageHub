@@ -214,7 +214,7 @@ function beginMaintenance(app: AppEntry, operation: MaintenanceAction, plan?: De
   maintenance.value = { app, action: operation, plan };
 }
 
-function beginPlatformUpdate(plan: DeploymentPlan) {
+function beginPlatformUpdate(plan: DeploymentPlan, operation: "update-self" | "cert-renew" = "update-self") {
   beginMaintenance(
     {
       id: "self",
@@ -226,7 +226,7 @@ function beginPlatformUpdate(plan: DeploymentPlan) {
       actions: [],
       managed: true,
     },
-    "update-self",
+    operation,
     plan,
   );
 }
@@ -417,6 +417,7 @@ onBeforeUnmount(() => {
             @expired="emit('expired')" @saved="settings = $event"
             @review="(template, app) => registration = { template, app, mode: app ? 'replace' : 'create' }" />
           <PlatformMaintenance @notify="notify" v-if="section === '平台维护'" :token="token" :busy="!!busy.self"
+            @renew="beginPlatformUpdate($event, 'cert-renew')"
             @expired="emit('expired')" @review="beginPlatformUpdate" @audit="section = '任务与审计'" />
         </div>
       </div>

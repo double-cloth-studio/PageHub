@@ -13,6 +13,7 @@ import (
 
 	"github.com/double-cloth-studio/PageHub/backend/internal/adapters"
 	"github.com/double-cloth-studio/PageHub/backend/internal/auth"
+	"github.com/double-cloth-studio/PageHub/backend/internal/certificate"
 	"github.com/double-cloth-studio/PageHub/backend/internal/httpapi"
 	"github.com/double-cloth-studio/PageHub/backend/internal/lifecycle"
 	"github.com/double-cloth-studio/PageHub/backend/internal/managed"
@@ -22,7 +23,7 @@ import (
 
 func maintenanceAction(action string) bool {
 	switch action {
-	case "backup", "restore", "update", "update-self", "rollback", "uninstall":
+	case "backup", "restore", "update", "update-self", "rollback", "uninstall", "cert-renew":
 		return true
 	}
 	return false
@@ -31,6 +32,15 @@ func maintenanceAction(action string) bool {
 func RunnerHandler(service lifecycle.Service) http.Handler {
 	mux := http.NewServeMux()
 	runnerRegistrationRoutes(mux, service)
+	certs := certificate.New(service.Store)
+	mux.HandleFunc("GET /certificate", func(w http.ResponseWriter, r *http.Request) {
+		status, err := certs.Inspect(r.Context())
+		if err != nil {
+			httpapi.Fail(w, 409, "入口或证书配置无效")
+			return
+		}
+		httpapi.JSON(w, 200, status)
+	})
 	mux.HandleFunc("POST /admin/password", func(w http.ResponseWriter, r *http.Request) {
 		var change auth.PasswordChange
 		if httpapi.Decode(w, r, 1024, &change) != nil {
@@ -124,6 +134,18 @@ func RunnerHandler(service lifecycle.Service) http.Handler {
 		}
 		ctx, cancel := context.WithTimeout(r.Context(), 30*time.Minute)
 		defer cancel()
+		if p.Action == "cert-renew" {
+			if p.ID != "self" || len(p.ApprovedPlan) != 64 || p.Backup != "" {
+				httpapi.Fail(w, 400, "证书目标无效")
+				return
+			}
+			if certs.Renew(ctx, p.ApprovedPlan) != nil {
+				httpapi.JSON(w, 200, map[string]string{"state": "error"})
+				return
+			}
+			httpapi.JSON(w, 200, map[string]string{"state": "succeeded"})
+			return
+		}
 		if maintenanceAction(p.Action) {
 			result, err := (managed.Service{Legacy: service}).Execute(ctx, p)
 			if err != nil {

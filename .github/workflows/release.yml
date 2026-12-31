@@ -36,7 +36,9 @@ jobs:
       - uses: actions/setup-go@v5
         with:
           go-version: ${{ steps.go.outputs.version }}
-          cache-dependency-path: backend/go.sum
+          cache-dependency-path: |
+            backend/go.sum
+            infrastructure/https/go.sum
       - uses: actions/setup-node@v4
         with:
           node-version: 22
@@ -53,6 +55,9 @@ jobs:
           go vet ./...
       - run: |
           mkdir -p bin
+          go -C infrastructure/https mod verify
+          go -C infrastructure/https test -count=1 ./...
+          CGO_ENABLED=0 go -C infrastructure/https build -mod=readonly -trimpath -o ../../bin/pagehub-caddy .
           cd backend
           CGO_ENABLED=0 go build -trimpath -o ../bin/pagehub-runner ./cmd/runner
           CGO_ENABLED=0 go build -trimpath -o ../bin/pagehub-manager ./cmd/manager

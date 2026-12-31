@@ -16,7 +16,9 @@ jobs:
       - uses: actions/setup-go@v5
         with:
           go-version: ${{ steps.go.outputs.version }}
-          cache-dependency-path: backend/go.sum
+          cache-dependency-path: |
+            backend/go.sum
+            infrastructure/https/go.sum
       - uses: actions/setup-node@v4
         with:
           node-version: 22
@@ -39,10 +41,19 @@ jobs:
           bash tests/integration/platform.sh
       - run: |
           mkdir -p bin
+          go -C infrastructure/https mod verify
+          go -C infrastructure/https mod tidy -diff
+          go -C infrastructure/https test -race -count=1 ./...
+          go -C infrastructure/https vet ./...
+          CGO_ENABLED=0 go -C infrastructure/https build -mod=readonly -trimpath -o ../../bin/pagehub-caddy .
           cd backend
           CGO_ENABLED=0 go build -o ../bin/pagehub-runner ./cmd/runner
           CGO_ENABLED=0 go build -o ../bin/pagehub-manager ./cmd/manager
           CGO_ENABLED=0 go build -o ../bin/pagehub-social ./cmd/social
+      - name: 隔离验证 HTTPS 入口和本机 ACME
+        run: |
+          docker run --rm --network none --tmpfs /etc/pagehub -v "$PWD/bin:/test:ro" \
+            -v "$PWD/tests/integration/https.sh:/verify.sh:ro" "golang:${{ steps.go.outputs.version }}" bash /verify.sh
       - uses: actions/checkout@v4
         with:
           repository: double-cloth-studio/travel-diary

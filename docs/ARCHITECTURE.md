@@ -2,7 +2,7 @@
 
 原生 Linux 和 Windows WSL 2 共用两种托管入口。Caddy 提供公网直连，SakuraFrp 提供内网穿透，两者都应只转发到公开回环网关。模式文件独立于应用声明，管理端始终使用另一回环端口。宿主机先验证候选进程再停止原入口，也可以[并行运行两个入口](DEPLOYMENT.md#同机热切换)供外网验收。
 
-三个 Go 进程分别由 [Manager](../backend/cmd/manager)、[Runner](../backend/cmd/runner) 和 [Social](../backend/cmd/social) 组装。共享网关和静态门户各使用一个 Caddy 容器。`server` 额外启动固定镜像的 HTTPS 代理，`tunnel` 使用独立的 frpc 进程。平台更新服务只在收到请求时运行。
+三个 Go 进程分别由 [Manager](../backend/cmd/manager)、[Runner](../backend/cmd/runner) 和 [Social](../backend/cmd/social) 组装。共享网关和静态门户各使用一个 Caddy 容器。`server` 和自有域名透传使用同一个 Caddy HTTPS 代理。`tunnel` 使用独立的 frpc 进程，托管证书模式直接转发 HTTP。平台更新服务只在收到请求时运行。
 
 ## 进程与模块
 
@@ -43,6 +43,12 @@
 | `secrets/`、`backups/` | 受限凭据和备份，独立于代码发行目录 |
 
 Manager 通过 Unix Socket 调用 Runner。Social 分别监听公开和管理 Socket。具体地址、权限和公开范围见[安全说明](SECURITY.md)。应用备份、门户备份和平台切版保护的对象不同，恢复前先核对[备份范围](BACKUP_AND_RECOVERY.md)。
+
+## HTTPS 入口
+
+[Runner 证书模块](../backend/internal/certificate)在平台锁内管理 `config/certificate.json` 和版本化材料。缺省时沿用直连自动 HTTPS、穿透 frpc 托管。配置与 `config/entrypoint` 分开，避免应用变更覆盖证书策略。Caddy 的 JSON 由站点域名、入口监听范围和策略生成，管理端只读状态及脱敏事件。
+
+[独立构建](../infrastructure/https)固定 Caddy 和三家 DNS 模块版本，沿用平台的 Caddy 镜像环境、`state/https` 数据目录和部署流程。Caddy 原生 ACMEIssuer 负责账户、挑战、证书及续期。扩展只向私有 Unix Socket 提供续期窗口判断与手动触发，调用当前策略的 CertMagic，依靠存储锁复核并在成功后刷新单站缓存。无 cron、第二套账户或下载插件的运行任务。入口重载通过 [Caddy /load](https://caddyserver.com/docs/api) 执行。
 
 ## 迁移边界
 

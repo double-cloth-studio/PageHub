@@ -4,7 +4,7 @@ PageHub 是一个自托管的项目门户。用一个域名就能访问静态网
 
 管理员可以在独立控制台调整头像、介绍、首页背景图集、项目图标和顺序，管理弹幕，启停应用，查看任务、审计和平台更新。命令行支持预览变更、接管已有服务、备份、回滚和整机迁移。
 
-[在线体验](https://double-cloth-studio.github.io/PageHub/) · [公网直连](#服务器部署) · [Linux 内网穿透](#linux-内网穿透) · [WSL 部署](#wsl-部署) · [热切换与换机](#热切换与换机) · [接入项目](#接入项目) · [运维命令](#运维命令)
+[在线体验](https://double-cloth-studio.github.io/PageHub/) · [HTTPS 证书指南](docs/HTTPS.md) · [公网直连](#服务器部署) · [Linux 内网穿透](#linux-内网穿透) · [WSL 部署](#wsl-部署) · [热切换与换机](#热切换与换机) · [接入项目](#接入项目) · [运维命令](#运维命令)
 
 ![PageHub 首页实机截图，山峰与湖面倒影映在方格棋盘上，展示个人资料、自动贪吃蛇、项目入口和模拟服务状态](docs/images/portal.png)
 
@@ -43,17 +43,18 @@ cp config/pagehub.yaml.example pagehub.yaml
 
 编辑 [pagehub.yaml 示例](config/pagehub.yaml.example)，安装前核对以下三项。
 
-1. `platform.public_origin` 填浏览器最终使用的公开地址，例如 `https://hub.example.org` 或 `https://hub.example.org:63445`。只写协议、域名和实际外部端口，末尾不加斜杠。要热切换或换机时，提前规划两端都能使用的同一 HTTPS 地址，包括端口。
+1. `platform.public_origin` 填浏览器最终使用的公开地址，例如 `https://hub.example.org` 或 `https://hub.example.org:63445`。填写协议、主机名或公网 IP 和实际外部端口，末尾不加斜杠。要热切换或换机时，提前规划两端都能使用的同一 HTTPS 地址，包括端口。
 2. 默认安装目录为 `/srv/pagehub`。网关和管理端分别绑定 `127.0.0.1:8080` 与 `127.0.0.1:8091`。两个端口要不同且未占用。平台管理的入口可以省略 `platform.tunnel`，密钥不要写入 YAML。
 3. 示例默认启用 Travel Diary 和 Whalgebra。只装门户时将整个 `apps` 列表替换成 `apps: []`。保留示例应用时，先审核仓库、分支、访问路径、Compose 工程名和数据卷。初次创建日记卷需要在终端设置日记密码。
 
 ## 服务器部署
 
-将域名解析到服务器，开放 TCP 80、443 及实际使用的 HTTPS 端口。确认没有其他代理占用这些端口。如果服务器已有反向代理，可以把下方 `--mode server` 换为 `--mode local`，将现有代理的上游指向 `http://127.0.0.1:8080`。
+将域名解析到服务器，开放 TCP 80、443 及实际使用的 HTTPS 端口。确认没有其他代理占用这些端口。只有高端口可达时可指定 DNS-01。仅使用公网 IP 时可按[直连指南](docs/HTTPS.md#公网-linux-直连)设置短期 IP 证书。如果服务器已有反向代理，可以把下方 `--mode server` 换为 `--mode local`，将现有代理的上游指向 `http://127.0.0.1:8080`。
 
 ```bash
 sudo bash install.sh --config ./pagehub.yaml --mode server
 sudo pagehub mode status
+sudo pagehub cert check
 sudo pagehub doctor
 sudo pagehub status
 ```
@@ -62,16 +63,21 @@ sudo pagehub status
 
 ## Linux 内网穿透
 
-无需本机拥有公网 IP。先按 [SakuraFrp 安装说明](https://doc.natfrp.com/frpc/usage.html) 将 Linux 版客户端安装到 `/usr/local/bin/frpc`，用 `/usr/local/bin/frpc -V` 核对版本。在 [SakuraFrp 控制台](https://www.natfrp.com/) 创建一条 TCP 隧道，本地目标填 `127.0.0.1:8080`，自定义网关端口时使用实际值。按[自动 HTTPS 说明](https://doc.natfrp.com/frpc/auto-https.html)配置域名和证书，核对外部域名及端口与 `public_origin` 一致。
+先按 [SakuraFrp 安装说明](https://doc.natfrp.com/frpc/usage.html)准备官方 Linux 客户端 `/usr/local/bin/frpc`。选择一种 TLS 终止方式，核对域名、远程端口和隧道本地目标。详见[完整教程、节点限制与 DNS 权限](docs/HTTPS.md)。
+
+**自有域名**推荐 TCP 透传和 Caddy DNS-01。例如远程端口为 63445 时，设置 `public_origin: https://hub.example.org:63445`，自行将域名 CNAME 到节点，把 TCP 隧道指向 `127.0.0.1:63445`，关闭 frpc 自动 HTTPS 和 Proxy Protocol。根据权威 DNS 服务商选择 `cloudflare`、`alidns` 或 `tencentcloud`。
 
 ```bash
-sudo bash install.sh --config ./pagehub.yaml --mode tunnel
-sudo pagehub mode status
-sudo pagehub logs tunnel
-curl -fsS http://127.0.0.1:8080/healthz
+sudo bash install.sh --config ./pagehub.yaml --mode tunnel --cert cloudflare
 ```
 
-首次切入穿透时按提示录入单条隧道的 ID 和访问密钥。客户端通过[环境变量](https://doc.natfrp.com/frpc/manual)读取凭据，密钥保存在仅 root 可读的 `secrets/natfrp.env`。**只允许隧道转发公开网关。** 不要将管理端、Docker 或内网其他服务暴露到公网。从外部网络再访问实际的 HTTPS 地址，检查主页和弹幕。
+**免费子域名**按[官方子域绑定](https://doc.natfrp.com/bestpractice/domain-bind.html)选择 Web CNAME 和托管证书，开启 frpc 自动 HTTPS，将解密后的 HTTP 转发到 `127.0.0.1:8080` 或自定义公开网关端口。公开地址填写实际子域及远程端口。
+
+```bash
+sudo bash install.sh --config ./pagehub.yaml --mode tunnel --cert sakura
+```
+
+首次切入穿透时按提示录入单条隧道的 ID 和访问密钥。不要向隧道暴露管理端、Docker 或其他内网服务。执行 `sudo pagehub mode status` 和 `sudo pagehub cert check`，再从外网访问实际 HTTPS 地址。
 
 ## WSL 部署
 
@@ -128,7 +134,7 @@ sudo pagehub admin set-password
 sudo pagehub export /root/pagehub.tar
 ```
 
-迁移包包含正式配置、应用登记、账号凭据、隧道凭据、门户展示、离线审核、弹幕数据库、当前平台、应用及其回滚版本、固定镜像和受管具名卷。外部应用只保留登记，需要另行迁移上游。主机软件、frpc、远端隧道配置、TLS 缓存、Git 缓存、历史平台版本、日志和旧备份不随包迁移。
+迁移包包含正式配置、应用登记、账号凭据、隧道和 DNS 凭据、导入密钥、ACME 账户及证书、门户展示、离线审核、弹幕数据库、当前平台、应用及其回滚版本、固定镜像和受管具名卷。外部应用只保留登记，需要另行迁移上游。主机软件、frpc、远端隧道配置、临时锁、Git 缓存、历史平台版本、日志和旧备份不随包迁移。
 
 **迁移包是明文，包含密钥和可执行程序。** 使用受保护的 Linux 文件系统保存，通过加密通道传送。将源机输出的 SHA256 从独立可信渠道带到目标机。仅恢复经过审核的自有归档。
 
@@ -233,6 +239,17 @@ PageHub 会打包源码并生成受限 Compose 配置。审核后在 Node.js 22 
 ## 运维命令
 
 以下命令用于已安装的主机。`my-app` 代表实际登记 ID，`self` 指平台。默认根目录为 `/srv/pagehub`，自定义安装时请调整路径，并为独立脚本传入相同的 `PAGEHUB_ROOT`。`pagehub` 启动器会自动选择安装目录。
+
+### HTTPS 证书
+
+可在「平台维护 → HTTPS 证书」检查实际证书、剩余时间和脱敏事件。自动模式仅在 Caddy 的续期窗口内显示手动续期。配置和导入在主机完成，详见[证书管理](docs/HTTPS.md)。
+
+| 目的 | 命令 |
+| --- | --- |
+| 查看状态与校验信任链 | `sudo pagehub cert status`、`sudo pagehub cert check` |
+| 设置策略或更换 DNS 凭据 | `sudo pagehub cert setup` |
+| 导入 PEM 完整链及私钥 | `sudo pagehub cert import /root/fullchain.pem /root/private.key` |
+| 触发到期续期或排查失败 | `sudo pagehub cert renew`、`sudo pagehub cert logs` |
 
 ### 诊断、启停和日志
 

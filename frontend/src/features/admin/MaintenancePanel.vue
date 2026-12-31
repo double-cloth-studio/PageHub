@@ -105,27 +105,30 @@ onBeforeUnmount(() => {
       <dd>
         {{ app.name }} · <code>{{ app.id }}</code>
       </dd>
-      <dt>访问路径</dt>
+      <dt>{{ action === "cert-renew" ? "证书域名" : "访问路径" }}</dt>
       <dd>
         <code>{{ change?.path || app.path }}</code>
       </dd>
-      <dt>当前版本</dt>
-      <dd>
-        <code>{{ change?.current_commit || app.commit || "未提供" }}</code>
-      </dd>
-      <dt>目标版本</dt>
-      <dd>
-        <code>{{ target }}</code>
-      </dd>
-      <template v-if="change">
-        <dt>计划操作</dt>
-        <dd>{{ change.action }}</dd>
-        <dt>计划摘要</dt>
+      <template v-if="action !== 'cert-renew'">
+        <dt>当前版本</dt>
         <dd>
-          <code>{{ plan?.sha256 }}</code>
+          <code>{{ change?.current_commit || app.commit || "未提供" }}</code>
         </dd>
+        <dt>目标版本</dt>
+        <dd>
+          <code>{{ target }}</code>
+        </dd>
+        <template v-if="change">
+          <dt>计划操作</dt>
+          <dd>{{ change.action }}</dd>
+          <dt>计划摘要</dt>
+          <dd>
+            <code>{{ plan?.sha256 }}</code>
+          </dd>
+        </template>
       </template>
     </dl>
+    <p v-if="action === 'cert-renew'">Caddy 会再次确认续期窗口，签发成功后自动加载新证书。失败时保留原证书。</p>
     <p v-if="action === 'update-self'">将更新平台并重启管理服务，当前会话可能断开。</p>
     <p v-if="change?.action === 'noop'" role="status">当前版本已与目标版本一致。</p>
     <p v-else-if="action === 'update'">

@@ -30,6 +30,25 @@ git diff --check
 
 使用 `go -C backend test ./internal/importer -run Node` 检查 npm 启动包的源码过滤、可重复生成、Compose 限制和锁文件分支。安装后的隔离主机可以运行 `sudo pagehub add-node node-demo apps/examples/npm-start --health /health --dry-run` 验证真实 Compose 解析。正式导入后，检查公开路径 `/node-demo/health` 返回 `ok`。
 
+## HTTPS 入口
+
+使用后端指定的 Go 版本。用 [Schema](../config/schema/certificate.schema.json) 验证[策略示例](../config/certificate.json.example)。下列插件测试拦截 DNS 服务商 HTTP 请求，使用回环 DNS 服务检查区域发现、延迟传播、挑战记录写入、清理与同名 TXT 保留。联调容器只允许回环网络，使用临时目录、模拟凭据和本机测试 CA。
+
+```bash
+go -C infrastructure/https mod verify
+go -C infrastructure/https mod tidy -diff
+go -C infrastructure/https test -race -count=1 ./...
+go -C infrastructure/https vet ./...
+go -C infrastructure/https run golang.org/x/vuln/cmd/govulncheck@v1.11.0 ./...
+mkdir -p bin
+CGO_ENABLED=0 go -C backend build -trimpath -o ../bin/pagehub-runner ./cmd/runner
+CGO_ENABLED=0 go -C infrastructure/https build -mod=readonly -trimpath -o ../../bin/pagehub-caddy .
+docker run --rm --network none --tmpfs /etc/pagehub -v "$PWD/bin:/test:ro" \
+  -v "$PWD/tests/integration/https.sh:/verify.sh:ro" "golang:$(bash scripts/go-version.sh)" bash /verify.sh
+```
+
+覆盖三家 DNS 插件配置校验、导入、双向监听热加载、高端口、重启复用、HTTP-01 和 TLS-ALPN-01 签发、按窗口手动与自动续期、测试 CA 不可用时保留旧证书。平台脚本另测预切换回退和证书迁移冲突。后台用演示数据检查移动端、续期复核、任务结束刷新与 503 重试。真实 DNS 传播、节点策略、公网信任与跨机恢复需要独立授权验收。
+
 ## 前端与浏览器
 
 `npm run example` 可验证独立静态示例。另用 `npm run example:build` 生成 `dist/example/`，通过静态 HTTP 服务将其挂在 `/PageHub/` 下。检查首页、项目预览、字体、头像、背景图集、图标与管理工作区均在子路径下加载。点击「项目管理」，输入 `0000` 应提示密码错误。点右上角的「×」返回首页，确认仍是闭锁。再次进入时密码和报错应已清空。再输入 `0000`，出错后改用其他非空密码登录，启动「随手记」、修改展示并暂停弹幕，返回门户核对结果。刷新应重置项目数据并保留开锁，退出登录后闭锁。全程不应向 `/admin/api`、`/_pagehub` 或本机服务发起业务请求。正式门户必须验证真实密码。

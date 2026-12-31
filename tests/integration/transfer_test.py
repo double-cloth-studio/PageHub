@@ -41,6 +41,10 @@ class TransferTest(unittest.TestCase):
             "secrets/admin.token": "legacy",
             "secrets/admin-password.json": "fake",
             "secrets/natfrp.env": "NATFRP_TOKEN=example",
+            "state/https/caddy/acme/test/users/key": "mock-account",
+            "state/https/caddy/certificates/test/site.key": "mock-private",
+            "state/https/caddy/locks/test.lock": "transient",
+            "state/https/pagehub.sock": "transient",
             "state/install-state.json": json.dumps({"root": self.origin}),
             "state/portal/ui-settings.json": '{"schemaVersion":1,"revision":7}',
             "state/offline/demo.json": "{}",
@@ -102,6 +106,25 @@ class TransferTest(unittest.TestCase):
              patch.object(transfer, "ADMIN", self.source), patch.dict(os.environ, {"PAGEHUB_CONFIG_FILE": str(self.source)}):
             transfer.export(self.root, self.archive)
 
+    def test_refuse_renewal_in_progress(self):
+        (self.root / "state/https/caddy/locks/issue_cert_hub.example.org.lock").touch()
+        with self.assertRaisesRegex(ValueError, "签发或续期"):
+            self.pack()
+        self.assertFalse(self.archive.exists())
+
+    def test_refuse_changed_key(self):
+        snapshot = transfer.certificate_snapshot
+        key = self.root / "state/https/caddy/certificates/test/site.key"
+
+        def rotate(root):
+            files = snapshot(root)
+            key.write_text("another-mock-key")
+            return files
+
+        with patch.object(transfer, "certificate_snapshot", rotate), self.assertRaisesRegex(ValueError, "证书发生变化"):
+            self.pack()
+        self.assertFalse(self.archive.exists())
+
     def test_round_trip(self):
         self.pack()
         result = transfer.unpack(self.archive, transfer.digest(self.archive), self.stage)
@@ -110,6 +133,10 @@ class TransferTest(unittest.TestCase):
         self.assertFalse((self.stage / "secrets/admin.token").exists())
         self.assertEqual((self.stage / "secrets/admin-password.json").read_text(), "fake")
         self.assertTrue((self.stage / "secrets/natfrp.env").is_file())
+        self.assertEqual((self.stage / "state/https/caddy/acme/test/users/key").read_text(), "mock-account")
+        self.assertEqual((self.stage / "state/https/caddy/certificates/test/site.key").read_text(), "mock-private")
+        self.assertFalse((self.stage / "state/https/caddy/locks").exists())
+        self.assertFalse((self.stage / "state/https/pagehub.sock").exists())
         self.assertEqual(transfer.read_json(self.stage / "state/portal/ui-settings.json")["revision"], 7)
         self.assertFalse((self.stage / "state/manager").exists())
         self.assertFalse((self.stage / "backups").exists())

@@ -44,17 +44,17 @@ func (m *Manager) startJob(w http.ResponseWriter, r *http.Request) {
 		httpapi.Fail(w, 404, "应用不存在")
 		return
 	}
-	platformUpdate := id == "self" && action == "update-self"
+	platform := id == "self" && (action == "update-self" || action == "cert-renew")
 	var a registry.Record
 	var err error
-	if !platformUpdate {
+	if !platform {
 		a, err = m.Store.Get(id)
 		if err != nil {
 			httpapi.Fail(w, 404, "应用不存在")
 			return
 		}
 	}
-	maintenance := maintenanceAction(action) && (action != "update-self" || platformUpdate)
+	maintenance := maintenanceAction(action) && (action != "update-self" && action != "cert-renew" || platform)
 	if action != "start" && action != "stop" && action != "restart" && !maintenance {
 		httpapi.Fail(w, 400, "操作无效")
 		return
@@ -66,7 +66,7 @@ func (m *Manager) startJob(w http.ResponseWriter, r *http.Request) {
 		ApprovedPlan string `json:"approved_plan_sha256"`
 	}
 	if maintenance {
-		if !platformUpdate && a.Managed == nil {
+		if !platform && a.Managed == nil {
 			httpapi.Fail(w, 403, "应用尚未托管")
 			return
 		}
@@ -80,6 +80,10 @@ func (m *Manager) startJob(w http.ResponseWriter, r *http.Request) {
 		}
 		if (action == "update" || action == "update-self") && approval.ApprovedPlan == "" {
 			httpapi.Fail(w, 400, "需要确认更新计划摘要")
+			return
+		}
+		if action == "cert-renew" && (len(approval.ApprovedPlan) != 64 || approval.Backup != "") {
+			httpapi.Fail(w, 400, "请重新检查证书")
 			return
 		}
 		if err := m.Sessions.VerifyPassword(m.Store.Path("secrets", "admin-password.json"), approval.Password, r.RemoteAddr); err != nil {
@@ -143,6 +147,8 @@ func (m *Manager) executeJob(job Job, file, endpoint string, payload []byte) {
 	case err != nil:
 		job.State = "error"
 		job.Error = err.Error()
+	case job.Action == "cert-renew" && result["state"] == "error":
+		job.State, job.Error = "error", "续期未确认，请重新检查证书与近期事件"
 	case strings.HasPrefix(endpoint, "/registrations/apply") && result["state"] == "error" && result["error"] != "":
 		job.State, job.Error = "error", result["error"]
 	case result["state"] == "succeeded" && result["request_id"] == "":

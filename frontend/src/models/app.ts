@@ -14,11 +14,33 @@ export type Action =
   | "restore"
   | "update"
   | "update-self"
+  | "cert-renew"
   | "rollback"
   | "uninstall"
   | RegistrationAction;
 export type RegistrationAction = "register" | "replace" | "remove";
 export type MaintenanceAction = Exclude<Action, "start" | "stop" | "restart" | RegistrationAction>;
+interface CertificateEvent {
+  at: string;
+  message: string;
+}
+export interface CertificateStatus {
+  domain: string;
+  port: number;
+  mode: "local" | "server" | "tunnel";
+  method: "http" | "external" | "sakura" | "auto" | "import" | "alidns" | "tencentcloud" | "cloudflare";
+  issuer?: string;
+  not_before?: string;
+  not_after?: string;
+  days?: number;
+  verified: boolean;
+  automatic: boolean;
+  can_renew: boolean;
+  fingerprint?: string;
+  warning?: string;
+  last_renewal?: CertificateEvent;
+  events: CertificateEvent[] | null;
+}
 export interface DeploymentPlan {
   sha256: string;
   changes: {
@@ -116,6 +138,7 @@ export const actionLabels: Record<Action, string> = {
   restore: "恢复",
   update: "更新",
   "update-self": "更新平台",
+  "cert-renew": "续期证书",
   rollback: "回滚",
   uninstall: "卸载",
   register: "新增应用",

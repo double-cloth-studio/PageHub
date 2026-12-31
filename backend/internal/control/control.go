@@ -13,6 +13,7 @@ import (
 
 	"github.com/double-cloth-studio/PageHub/backend/internal/adapters"
 	"github.com/double-cloth-studio/PageHub/backend/internal/auth"
+	"github.com/double-cloth-studio/PageHub/backend/internal/certificate"
 	"github.com/double-cloth-studio/PageHub/backend/internal/httpapi"
 	"github.com/double-cloth-studio/PageHub/backend/internal/managed"
 	"github.com/double-cloth-studio/PageHub/backend/internal/manifests"
@@ -140,6 +141,19 @@ func (m *Manager) Admin() http.Handler {
 	mux := http.NewServeMux()
 	m.portalRoutes(mux)
 	m.registrationRoutes(mux)
+	mux.HandleFunc("GET /admin/api/certificate", func(w http.ResponseWriter, r *http.Request) {
+		if !m.authorized(w, r) {
+			return
+		}
+		ctx, cancel := context.WithTimeout(r.Context(), 12*time.Second)
+		defer cancel()
+		var status certificate.Status
+		if m.Runner.Call(ctx, "GET", "/certificate", nil, &status) != nil || status.Host == "" || status.Port < 1 {
+			httpapi.Fail(w, 503, "证书状态不可用，请检查入口配置和 Runner")
+			return
+		}
+		httpapi.JSON(w, 200, status)
+	})
 	mux.HandleFunc("GET /admin/api/apps/{id}/plan", func(w http.ResponseWriter, r *http.Request) {
 		if !m.authorized(w, r) {
 			return

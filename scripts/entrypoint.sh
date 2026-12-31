@@ -11,6 +11,20 @@ if [[ -f "$mode_file" ]]; then
 fi
 usage='用法: pagehub mode [status|server|tunnel|wsl|local] 或 pagehub mode prepare <server|tunnel|wsl>'
 prepare=false
+PAGEHUB_PUBLIC_ORIGIN="${PAGEHUB_PUBLIC_ORIGIN:-http://localhost:$PAGEHUB_GATEWAY_PORT}"
+authority="${PAGEHUB_PUBLIC_ORIGIN#*://}"
+port=443
+if [[ "$authority" == *:* && "$authority" != *']' ]]; then port=$((10#${authority##*:})); fi
+
+tunnel_target() {
+  local strategy
+  strategy="$(runner cert target wsl)"
+  if [[ "$strategy" == sakura ]]; then
+    log "frpc 托管 HTTPS，目标为 127.0.0.1:$PAGEHUB_GATEWAY_PORT（HTTP）"
+  else
+    log "请关闭 frpc 自动 HTTPS 和 Proxy Protocol，原样转发 TCP 至 127.0.0.1:$port（TLS）"
+  fi
+}
 
 replace_file() (
   local temp
@@ -30,7 +44,7 @@ case "${1:-status}" in
       inactive|failed) ;;
       *) die '隧道尚未停止，请先执行 pagehub mode server 或 pagehub mode local' ;;
     esac
-    log "请确认在 SakuraFrp 控制台已启用 HTTPS，隧道只连接 127.0.0.1:$PAGEHUB_GATEWAY_PORT"
+    tunnel_target
     read -r -s -p 'SakuraFrp 访问密钥: ' token
     printf '\n'
     [[ "$token" =~ ^[a-zA-Z0-9_-]+$ && ${#token} -ge 8 && ${#token} -le 256 ]] || die '访问密钥格式无效'
@@ -42,7 +56,14 @@ case "${1:-status}" in
   status)
     [[ $# -le 1 ]] || die "$usage"
     log "入口 $(entrypoint_label "$current") · 公开网关 127.0.0.1:$PAGEHUB_GATEWAY_PORT · $PAGEHUB_PUBLIC_ORIGIN"
+    method="$(runner cert target "$current")"
+    if [[ "$current" == wsl ]]; then tunnel_target; fi
     for mode in server wsl; do
+      if [[ "$current" == wsl && "$method" != sakura && "$mode" == server ]]; then
+        systemctl is-active --quiet pagehub-server.service || die '穿透 HTTPS 入口未运行'
+        if [[ "$(runner cert binding)" == true ]]; then log '另有 server 正在运行，尚未设为开机入口'; fi
+        continue
+      fi
       if [[ "$mode" != "$current" ]] && systemctl is-active --quiet "pagehub-$mode.service"; then
         log "另有 $(entrypoint_label "$mode") 正在运行，尚未设为开机入口"
       fi
@@ -65,17 +86,17 @@ if [[ "$target" != local ]]; then
   [[ "$PAGEHUB_PUBLIC_ORIGIN" == https://* ]] || die '托管入口要求 HTTPS public_origin'
   curl -fsS --max-time 5 "http://127.0.0.1:$PAGEHUB_GATEWAY_PORT/healthz" >/dev/null || die '本机网关未就绪'
 fi
+method=''
+if [[ "$target" != local ]]; then method="$(runner cert target "$target")"; fi
+needs_caddy=false
+if [[ "$target" == server || ( "$target" == wsl && "$method" != sakura ) ]]; then
+  needs_caddy=true
+  [[ "$port" != "$PAGEHUB_ADMIN_PORT" && "$port" != "$PAGEHUB_GATEWAY_PORT" && "$port" != 80 ]] || die 'HTTPS 端口冲突'
+  install -d -m 0700 "$PAGEHUB_ROOT/state/https"
+fi
 case "$target" in
-  server)
-    authority="${PAGEHUB_PUBLIC_ORIGIN#https://}"
-    [[ "$authority" =~ ^[A-Za-z0-9.-]+(:[0-9]+)?$ ]] || die '自动 HTTPS 需要域名'
-    port=443
-    if [[ "$authority" == *:* ]]; then port="${authority##*:}"; fi
-    port=$((10#$port))
-    [[ "$port" != "$PAGEHUB_ADMIN_PORT" && "$port" != "$PAGEHUB_GATEWAY_PORT" && "$port" != 80 ]] || die 'HTTPS 端口冲突'
-    install -d -m 0700 "$PAGEHUB_ROOT/state/https"
-    ;;
   wsl)
+    tunnel_target
     check_tunnel_client
     # 只允许在显式切换时录入，开机恢复不得等待终端输入。
     if [[ "$1" != recover && ! -e "$secret" && -t 0 ]]; then
@@ -87,38 +108,54 @@ case "$target" in
     ;;
 esac
 
-# 先启动候选入口。验证失败时保留旧入口及其持久设置。
-new_started=false
-restore_current=false
+# 记录实际的服务集合。透传时 server 是两个入口共用的 TLS 进程。
+started=()
+stopped=()
+rebound=false
 rollback_entry() {
-  local result=$?
+  local result=$? unit
   trap - EXIT
-  if [[ "$restore_current" == true ]]; then systemctl start "pagehub-$current.service" || log '原入口恢复失败，请检查日志'; fi
-  if [[ "$new_started" == true ]]; then systemctl stop "pagehub-$target.service" || log '请检查候选入口'; fi
+  if [[ "$rebound" == true ]]; then
+    runner cert render "$current" running || log '原 HTTPS 监听恢复失败，请核对证书状态'
+  fi
+  for unit in "${stopped[@]}"; do systemctl start "$unit" || log '原入口恢复失败，请检查日志'; done
+  for unit in "${started[@]}"; do systemctl stop "$unit" || log '请检查候选入口'; done
   exit "$result"
 }
 trap rollback_entry EXIT
-if [[ "$target" != local ]]; then
-  unit="pagehub-$target.service"
+start_unit() {
+  local unit="pagehub-$1.service"
   if ! systemctl is-active --quiet "$unit"; then
-    if [[ "$target" == server && -n "$(ss -H -ltn "sport = :$port")" ]]; then
-      die "HTTPS 端口 $port 已被占用"
-    fi
-    new_started=true
+    started+=("$unit")
     systemctl start "$unit"
     sleep 2
-    systemctl is-active --quiet "$unit" || die "候选入口未就绪，请检查 pagehub logs $label"
+    systemctl is-active --quiet "$unit" || die "候选入口未就绪，请检查 pagehub logs $1"
   fi
-  if [[ "$target" == server ]]; then
-    # 证书签发可能要等 DNS 切换，先确认本机已监听，再撤下旧入口。
-    for attempt in {1..8}; do
-      if [[ -n "$(ss -H -ltn "sport = :$port")" ]]; then break; fi
-      sleep 1
-    done
-    [[ -n "$(ss -H -ltn "sport = :$port")" ]] && systemctl is-active --quiet "$unit" ||
-      die "HTTPS 入口未监听 $port，请检查 pagehub logs server"
+}
+if [[ "$needs_caddy" == true ]]; then
+  binding="$target"
+  if [[ "$prepare" == true ]]; then binding=server; fi
+  if systemctl is-active --quiet pagehub-server.service; then
+    if [[ ! -S "$PAGEHUB_ROOT/state/https/pagehub.sock" && "$method" == auto ]]; then
+      # 旧版直连服务在升级时保持运行，下次正常启动自动切换。
+      runner cert render server starting
+    else
+      runner cert render "$binding" running
+      if [[ "$current" != local && "$current" != "$binding" && "$method" != auto ]]; then rebound=true; fi
+    fi
+  else
+    [[ -z "$(ss -H -ltn "sport = :$port")" ]] || die "HTTPS 端口 $port 已被占用"
+    runner cert render "$binding" starting
+    start_unit server
   fi
+  for attempt in {1..8}; do
+    if [[ -n "$(ss -H -ltn "sport = :$port")" ]]; then break; fi
+    sleep 1
+  done
+  [[ -n "$(ss -H -ltn "sport = :$port")" ]] && systemctl is-active --quiet pagehub-server.service ||
+    die "HTTPS 入口未监听 $port，请检查 pagehub cert logs"
 fi
+if [[ "$target" == wsl ]]; then start_unit wsl; fi
 # 先让两个入口并行，给外部 DNS、证书与隧道验收留出时间。重选任一模式才撤下另一个入口。
 if [[ "$prepare" == true ]]; then
   trap - EXIT
@@ -127,16 +164,14 @@ if [[ "$prepare" == true ]]; then
   exit 0
 fi
 for mode in wsl server; do
-  if [[ "$target" == "$mode" ]]; then continue; fi
-  # 只恢复切换时实际停用的原入口，避免在开机检查失败后重启同一候选。
-  if [[ "$mode" == "$current" ]] && systemctl is-active --quiet "pagehub-$mode.service"; then
-    restore_current=true
-  fi
+  if [[ "$target" == "$mode" || ( "$mode" == server && "$needs_caddy" == true ) ]]; then continue; fi
+  if systemctl is-active --quiet "pagehub-$mode.service"; then stopped+=("pagehub-$mode.service"); fi
   systemctl stop "pagehub-$mode.service"
 done
 # 停用旧服务可能耗时，避免把期间退出的候选入口保存为开机选择。
 if [[ "$target" != local ]]; then
-  systemctl is-active --quiet "$unit" || die "切换期间 $label 已退出，请检查 pagehub logs $label"
+  if [[ "$needs_caddy" == true ]]; then systemctl is-active --quiet pagehub-server.service || die 'HTTPS 服务退出'; fi
+  systemctl is-active --quiet "pagehub-$target.service" || die "切换期间 $label 已退出，请检查 pagehub logs $label"
 fi
 if [[ "$current" != "$target" ]]; then printf '%s\n' "$target" | replace_file "$mode_file"; fi
 trap - EXIT

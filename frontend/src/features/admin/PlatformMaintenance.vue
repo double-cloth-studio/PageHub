@@ -5,9 +5,10 @@ import type { DeploymentPlan, Job } from "../../models/app";
 import { auditStates } from "./record-filters";
 import Icon from "../../ui/Icon.vue";
 import Brand from "../../ui/Brand.vue";
+import CertificatePanel from "./CertificatePanel.vue";
 
 const props = defineProps<{ token: string; busy: boolean }>();
-const emit = defineEmits<{ notify: [message: string, tone: "error"]; expired: []; review: [plan: DeploymentPlan]; audit: [] }>();
+const emit = defineEmits<{ notify: [message: string, tone: "error"]; expired: []; review: [plan: DeploymentPlan]; renew: [plan: DeploymentPlan]; audit: [] }>();
 const controller = new AbortController();
 const { signal } = controller;
 const recent = ref<Job[]>([]);
@@ -73,7 +74,7 @@ onBeforeUnmount(() => controller.abort());
         <span>最近检查 {{ checked }}</span>
       </div>
       <p v-else class="muted" role="status">
-        {{ busy ? "已提交更新任务" : loading ? "正在核对本地和远程版本…" : "检查更新只会读取计划，不会重启服务。" }}
+        {{ busy ? "平台维护任务执行中" : loading ? "正在核对本地和远程版本…" : "检查更新只会读取计划，不会重启服务。" }}
       </p>
       <div v-if="change" class="versions">
         <div>当前版本<code :title="change?.current_commit">{{ change?.current_commit?.slice(0, 12) || (checked ? "未提供" : "等待检查") }}</code></div>
@@ -92,6 +93,7 @@ onBeforeUnmount(() => controller.abort());
         <li><Icon name="logout" :size="18" /><div><strong>重新登录</strong>管理服务会重启，完成后可查任务收据。</div></li>
       </ul>
     </aside>
+    <CertificatePanel :token="token" :busy="busy" @expired="emit('expired')" @renew="emit('renew', $event)" />
     <div class="history">
       <header>
         <h2><Icon name="history" :size="18" />最近的平台更新</h2>
@@ -148,7 +150,7 @@ onBeforeUnmount(() => controller.abort());
 .latest { color: var(--success); }
 .platform aside {
   grid-column: 2;
-  grid-row: 1 / 3;
+  grid-row: 1 / 4;
   background: none;
   border: none;
   padding-block: 12px;
@@ -195,7 +197,7 @@ li strong { display: block; color: var(--fg); margin-bottom: 4px; }
 .receipt { border-top: 1px solid var(--line); padding-top: 16px; flex-wrap: wrap; }
 @media (max-width: 800px) {
   .platform { grid-template-columns: minmax(0, 1fr); }
-  .platform aside { grid-column: 1; grid-row: 3; }
+  .platform aside { grid-column: 1; grid-row: 4; }
   .release header { min-height: 88px; }
   header { flex-wrap: wrap; }
   .versions { padding: 12px; gap: 10px; }

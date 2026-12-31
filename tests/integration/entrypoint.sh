@@ -8,6 +8,7 @@ mkdir -p "$PAGEHUB_ROOT"/{config,secrets,state,current/scripts/lib}
 touch "$PAGEHUB_ROOT/state/install-state.json"
 export PAGEHUB_SOURCE="$PAGEHUB_ROOT/current"
 cp pagehub.sh install.sh "$PAGEHUB_SOURCE/"
+cp scripts/cert.sh "$PAGEHUB_SOURCE/scripts/"
 touch "$PAGEHUB_SOURCE/scripts/start-services.sh"
 for script in scripts/lib/common.sh scripts/entrypoint.sh; do
   sed "s|/usr/local/bin/frpc|$work/frpc|g" "$script" > "$PAGEHUB_SOURCE/$script"
@@ -26,7 +27,19 @@ ss() {
 stat() { echo 0:600; }
 install() { mkdir -p "${!#}"; }
 journalctl() { echo "$*"; }
-runner() { echo "$*"; }
+runner() {
+  case "$1 $2" in
+    'cert target')
+      if [[ "$3" == wsl && -z "${PASSTHROUGH:-}" ]]; then echo sakura; else echo "${PASSTHROUGH:-auto}"; fi ;;
+    'cert render')
+      echo "$*" >> "$PAGEHUB_ROOT/state/actions"
+      [[ "${FAIL_RENDER:-}" != "$3" ]] || return 1
+      echo "$3" > "$PAGEHUB_ROOT/state/binding" ;;
+    'cert binding')
+      if grep -qx server "$PAGEHUB_ROOT/state/binding"; then echo true; else echo false; fi ;;
+    *) echo "$*" ;;
+  esac
+}
 mv() {
   if [[ "${FAIL_SAVE:-}" == yes && "${!#}" == "$PAGEHUB_ROOT/config/entrypoint" ]]; then return 1; fi
   command mv "$@"
@@ -133,11 +146,32 @@ change server
 [[ "$(cat "$mode_file")" == server && -f "$server" && ! -e "$tunnel" ]]
 change local
 [[ ! -e "$server" && ! -e "$tunnel" ]]
+# 自有域名的双向切换复用同一个 Caddy，穿透独占时收紧监听到回环。
+export PASSTHROUGH=cloudflare
+change tunnel
+[[ -e "$server" && -e "$tunnel" ]]
+if FAIL_RENDER=server change prepare server 2>/dev/null; then exit 1; fi
+[[ "$(cat "$mode_file")" == wsl && -e "$server" && -e "$tunnel" ]]
+: > "$PAGEHUB_ROOT/state/actions"
+change prepare server
+cli mode status | grep '另有 server'
+change server
+change prepare tunnel
+if FAIL_SAVE=yes change tunnel 2>/dev/null; then exit 1; fi
+[[ "$(cat "$mode_file")" == server && -e "$server" ]]
+change tunnel
+grep -q '^cert render wsl running' "$PAGEHUB_ROOT/state/actions"
+if grep -Eq '^(start|stop) pagehub-server' "$PAGEHUB_ROOT/state/actions"; then exit 1; fi
+change local
+if FAIL_START=pagehub-wsl.service change tunnel 2>/dev/null; then exit 1; fi
+[[ ! -e "$server" && ! -e "$tunnel" ]]
+unset PASSTHROUGH
+PAGEHUB_PUBLIC_ORIGIN=http://localhost change local
 if PAGEHUB_PUBLIC_ORIGIN=https://portal.example.org:8091 change server 2>/dev/null; then exit 1; fi
 if PAGEHUB_PUBLIC_ORIGIN=http://portal.example.org change tunnel 2>/dev/null; then exit 1; fi
 
 # 复用临时安装，启动脚本为空，实际执行安装器的参数解析和入口选择。
-bash "$PAGEHUB_SOURCE/install.sh" --mode tunnel
+bash "$PAGEHUB_SOURCE/install.sh" --mode tunnel --cert sakura
 [[ -f "$tunnel" && ! -e "$server" ]]
 bash "$PAGEHUB_SOURCE/install.sh" --mode server
 [[ -f "$server" && ! -e "$tunnel" ]]
@@ -145,6 +179,7 @@ bash "$PAGEHUB_SOURCE/install.sh" --mode wsl
 [[ -f "$tunnel" && ! -e "$server" ]]
 change local
 if bash "$PAGEHUB_SOURCE/install.sh" --mode invalid 2>/dev/null; then exit 1; fi
+if bash "$PAGEHUB_SOURCE/install.sh" --cert invalid 2>/dev/null; then exit 1; fi
 
 # 把恢复锁和宿主路径重定向到临时目录。模拟解包后在检查 Docker 前终止，不执行载入。
 cp scripts/lib/release.sh "$PAGEHUB_SOURCE/scripts/lib/"

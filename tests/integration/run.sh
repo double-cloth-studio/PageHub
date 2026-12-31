@@ -40,10 +40,6 @@ if [[ "${1:-}" == --managed-only ]]; then
   python3 /workspace/tests/integration/managed_verify.py
   exit
 fi
-# 使用真实容器校验服务器 Caddy 配置，不监听宿主机端口也不请求证书。
-docker run --rm --pull never --network none -e PAGEHUB_PUBLIC_ORIGIN=https://portal.example.org \
-  -e PAGEHUB_GATEWAY_PORT -v "$PAGEHUB_ROOT/current/infrastructure/gateway/HTTPS.Caddyfile:/etc/caddy/Caddyfile:ro" \
-  "$PAGEHUB_CADDY_IMAGE" caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile
 mkdir -p /tmp/pagehub-packages
 # 在同一份源上分开执行预检与批准，确保 ZIP 时间戳等信息不会改变审批摘要。
 cli=(bash "$PAGEHUB_ROOT/current/pagehub.sh")

@@ -6,20 +6,29 @@ fi
 source "$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)/scripts/lib/common.sh"
 require_root
 entry_mode=''
+cert_method=''
 select_entry() {
+  if [[ -n "$cert_method" ]]; then
+    bash "$PAGEHUB_ROOT/current/pagehub.sh" cert setup "$cert_method"
+  fi
   if [[ -n "$entry_mode" ]]; then bash "$PAGEHUB_ROOT/current/pagehub.sh" mode "$entry_mode"; fi
 }
 config_file=''
 apply_options=()
 while [[ $# -gt 0 ]]; do
   case "$1" in
+    --cert)
+      case "${2:-}" in
+        auto|sakura|alidns|tencentcloud|cloudflare) cert_method="$2"; shift 2 ;;
+        *) die '证书选项: --cert auto|sakura|alidns|tencentcloud|cloudflare' ;;
+      esac ;;
     --mode)
       entry_mode="$(entrypoint_key "${2:-}")" || die '需要入口模式 local、server、tunnel 或 wsl'
       shift 2 ;;
     -c|--config) [[ $# -ge 2 ]] || die '需要配置文件路径'; config_file="$(realpath -- "$2")"; shift 2 ;;
     --approved-plan) [[ $# -ge 2 ]] || die '需要计划摘要'; apply_options+=(--approved-plan "$2"); shift 2 ;;
     --adopt) apply_options+=(--adopt); shift ;;
-    *) die '用法: install.sh [--mode local|server|tunnel|wsl] [-c pagehub.yaml] [--approved-plan <摘要>] [--adopt]' ;;
+    *) die '用法: install.sh [--mode local|server|tunnel|wsl] [--cert auto|sakura|alidns|tencentcloud|cloudflare] [-c pagehub.yaml] [--approved-plan <摘要>] [--adopt]' ;;
   esac
 done
 if [[ -z "$config_file" && ${#apply_options[@]} -gt 0 ]]; then die '--approved-plan 和 --adopt 需要 --config'; fi
@@ -92,5 +101,22 @@ rm -f -- "$PAGEHUB_ROOT/state/uninstalled.json"
 flock -u 9
 systemctl start pagehub.service
 if [[ -n "$config_file" ]]; then runner desired apply -c "$config_file" "${apply_options[@]}"; fi
+if [[ -z "$cert_method" ]]; then
+  case "$entry_mode" in
+    server)
+      log '推荐 Caddy 自动 HTTPS，需公网 80 或 443 可达。仅开放非标准端口且有域名时请使用 DNS-01。'
+      if [[ -t 0 && "$PAGEHUB_PUBLIC_ORIGIN" =~ ^https://[a-zA-Z0-9.-]+\.[a-zA-Z][a-zA-Z0-9-]*:[0-9]+$ && "$PAGEHUB_PUBLIC_ORIGIN" != *:443 ]]; then
+        read -r -p '仅高端口可达请选择 alidns / tencentcloud / cloudflare，验证端口可达时回车使用自动 HTTPS: ' cert_method
+      fi ;;
+    wsl)
+      if [[ "${PAGEHUB_PUBLIC_ORIGIN#https://}" == *.nyat.app || "${PAGEHUB_PUBLIC_ORIGIN#https://}" == *.nyat.app:* ]]; then
+        log '推荐 SakuraFrp 子域绑定与官方托管证书。'
+      elif [[ -t 0 ]]; then
+        log '自有域名推荐 DNS-01，需先确认 TCP 原样转发至本机 HTTPS 端口。'
+        read -r -p '选择 alidns / tencentcloud / cloudflare，回车保留 frpc 托管: ' cert_method
+      fi ;;
+    *) log '本机模式保留 HTTP 网关，HTTPS 由外部代理管理。' ;;
+  esac
+fi
 select_entry
 log '安装完成。请在部署主机运行 sudo pagehub admin set-password 设置密码，然后从首页右上角的「项目管理」登录。'

@@ -6,7 +6,7 @@ copy_release_source() {
   local -a entries=(
     LICENSE README.md VERSION install.sh pagehub.sh restart.sh uninstall.sh
     .dockerignore apps backend config/policies config/schema
-    config/apps.yaml.example config/pagehub.yaml.example config/settings.example.json
+    config/apps.yaml.example config/pagehub.yaml.example config/certificate.json.example config/settings.example.json
     docs frontend infrastructure scripts tests
   )
   for name in AGENTS.md DESIGN.md CLAUDE.md .github .gitattributes .gitignore package.json; do
@@ -28,7 +28,7 @@ copy_release_build() {
   local destination="$1" binary
   [[ -f "$PAGEHUB_SOURCE/frontend/dist/index.html" ]] || die '请先执行 scripts/build.sh 构建前端'
   mkdir -p "$destination/bin" "$destination/frontend/dist"
-  for binary in pagehub-runner pagehub-manager pagehub-social; do
+  for binary in pagehub-runner pagehub-manager pagehub-social pagehub-caddy; do
     [[ -x "$PAGEHUB_SOURCE/bin/$binary" ]] || die "请先执行 scripts/build.sh 构建 $binary"
     cp -a "$PAGEHUB_SOURCE/bin/$binary" "$destination/bin/"
   done

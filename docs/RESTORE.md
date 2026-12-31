@@ -54,6 +54,8 @@ sudo pagehub restore portal "$snapshot"
 
 ## 空白主机整机恢复
 
+新版归档保留 DNS 凭据、导入材料、ACME 账户及已签发证书。旧包可能不含这些数据。先用 `local` 恢复，核对域名、端口和策略，再按[证书指南](HTTPS.md)选择入口。迁机后执行 `sudo pagehub cert check`，核对到期时间并从外网验收。禁止原机和新机同时为同一站点执行续期。
+
 准备相同架构的服务器或 WSL 2，按[部署要求](DEPLOYMENT.md)安装系统依赖和 Docker Engine，准备同版本 PageHub 源码。将[迁移包](BACKUP_AND_RECOVERY.md#整机迁移包)安全复制到本机。此归档包含会以 root 执行的程序，只允许恢复自己审核过的内容。必须从源机单独取得可信摘要。不要使用收到的未知文件自行计算的摘要代替审批。
 
 ```bash

@@ -15,6 +15,12 @@
 
 公开条目包含 `id`、`name`、`path`、`kind`、`startup`、`state`、`actions`、`offlineReady`、`displayReady`，可选 `description`、`iconPath`。`offlineReady` 表示审核记录匹配当前登记，`displayReady` 表示允许进入展示配置。隐藏展示项目不会关闭已公开的应用路由。在管理端口请求目录时，若已配置公开 Origin，额外返回 `publicUrl`。
 
+## HTTPS 证书
+
+登录和 CSRF 校验后，`GET /admin/api/certificate` 经 Manager 调用 Runner 的 `GET /certificate`。返回 `domain`、`port`、`mode`、`method`、`verified`、`automatic`、`can_renew` 和脱敏 `events`。可选字段包括 `issuer`、`not_before`、`not_after`、`days`、`warning`、`last_renewal` 和 `fingerprint`。证书事件只含 `at` 和 `message`。本地 HTTP 无证书，外部提供方的续期历史不可查询。TLS 验收失败仍返回可用信息及告警，配置不可读取时返回 503。
+
+仅在 `can_renew` 为真时提交 `POST /admin/api/apps/self/cert-renew`。请求字段为 `confirm_id`（固定 `self`）、`password` 和 `approved_plan_sha256`（本次 `fingerprint`）。返回 202 和任务，按现有任务接口查询终态。Runner 在平台锁内核对域名、模式、策略版本及证书指纹，再请求 Caddy 执行。新握手未通过或证书未变化时不能报告成功。无公开证书接口，无凭据读取和上传接口。
+
 ## 管理凭据
 
 - `GET /admin/api/session` 只返回 `{"expiresInMs":0}` 形式的剩余毫秒数，零表示需要登录。首页用它显示锁状态。

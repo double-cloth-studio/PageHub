@@ -10,6 +10,7 @@ if [[ "$command" == uninstall && ( $# == 0 || "$1" == self || "$1" == --dry-run 
 fi
 require_install
 case "$command" in
+  cert) bash "$PAGEHUB_ROOT/current/scripts/cert.sh" "$@" ;;
   export) bash "$PAGEHUB_ROOT/current/scripts/transfer.sh" export "$@" ;;
   mode|tunnel)
     [[ "${1:-}" != recover ]] || die '内部启动命令不可直接使用'
@@ -93,7 +94,8 @@ case "$command" in
     ;;
   logs)
     case "${1:-}" in
-      server|tunnel|wsl) journalctl -u "pagehub-$(entrypoint_key "$1")" -n 100 --no-pager ;;
+      server) runner cert logs ;;
+      tunnel|wsl) journalctl -u pagehub-wsl -n 100 --no-pager ;;
       gateway|portal) platform_compose "$1" logs --tail 100 ;;
       manager|runner|social|updater) journalctl -u "pagehub-$1" -n 100 --no-pager ;;
       --app) shift; runner logs "$@" ;;

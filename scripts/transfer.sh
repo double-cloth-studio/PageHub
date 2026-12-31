@@ -60,6 +60,12 @@ mkdir -p "$release"
 cp -a "$stage/current/." "$release/"
 cp -a "$stage/config" "$stage/secrets" "$destination/"
 cp -a "$stage/state/." "$destination/state/"
+for private in "$destination/state/https" "$destination/secrets/https"; do
+  if [[ -d "$private" ]]; then
+    find "$private" -type d -exec chmod 0700 {} +
+    find "$private" -type f -exec chmod 0600 {} +
+  fi
+done
 if [[ -d "$stage/apps" ]]; then cp -a "$stage/apps" "$destination/"; fi
 # 不继承原机对外监听状态，先从回环入口完成验收。
 rm -f -- "$destination/config/entrypoint"

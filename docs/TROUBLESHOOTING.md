@@ -18,6 +18,8 @@ curl -fsS --max-time 5 http://127.0.0.1:8091/_pagehub/api/health
 | --- | --- |
 | 网关或首页失败 | 运行 `sudo docker info` 和 `sudo docker network inspect pagehub-ingress`，检查本地镜像、端口占用和 `sudo pagehub logs gateway`、`sudo pagehub logs portal` |
 | 本机健康，公网失败 | 核对外部 HTTPS 代理、SakuraFrp 隧道目标、Host、端口和公开 Origin |
+| [证书或续期异常](HTTPS.md#安装后变更与恢复) | 运行 `sudo pagehub cert check` 和 `sudo pagehub cert logs`。核对时钟、入口端口、CAA、DNS 权限与 TXT 传播。遇到限流保留当前存储并等待退避 |
+| 隧道出现自签证书或握手失败 | 检查 frpc 是否加载了对应子域的托管证书。TCP 透传须关闭自动 HTTPS，目标是 Caddy TLS 端口。解密转发须指向 HTTP 网关 |
 | 主页可见，应用返回 503 | 检查应用是否主动停止、是否采用手动启动策略，再核对 `sudo pagehub logs my-app`、容器端口、入口路径与共享网络 |
 | 应用或管理入口返回 403 | 私有应用在网关受限。管理页请核对 HTTPS 地址、外部端口、代理转发的 Host 和 Origin 是否与 `public_origin` 一致，并确认网关已升级。也可经 SSH 转发独立本机管理端 |
 | 目录状态未知，管理台不可用 | 主页可读取静态快照。分别检查 `sudo pagehub logs manager`、`sudo pagehub logs runner` 以及 `/run/pagehub-public` 和 `/run/pagehub` 套接字权限 |

@@ -10,6 +10,8 @@ defineProps<{ jobs: Job[]; total: number; loading: boolean; failed: boolean; par
 const emit = defineEmits<{ filter: [query: string]; terminal: [job: Job] }>();
 const labels: Record<string, string> = {
   ...actionLabels,
+  "cert-setup": "配置证书",
+  "cert-import": "导入证书",
   apply: "应用托管计划",
   "portal.update": "保存展示配置",
   "portal.image": "上传展示图片",

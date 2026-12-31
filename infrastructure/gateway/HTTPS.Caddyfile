@@ -1,9 +1,0 @@
-{
-	admin off
-}
-
-{$PAGEHUB_PUBLIC_ORIGIN} {
-	reverse_proxy 127.0.0.1:{$PAGEHUB_GATEWAY_PORT} {
-		flush_interval -1
-	}
-}
