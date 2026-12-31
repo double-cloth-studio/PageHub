@@ -297,6 +297,7 @@ export function createSnakeRenderer(
     const dy = (y + 0.5) / engine.rows - 0.5;
     return Math.min(1, 0.54 + (6 * dx * dx + 3 * dy * dy) * 1.15);
   }
+  const fadedOpacity = (index: number, length: number) => 0.8 - 0.3 * index / length;
   const shades = new Map<number, string>();
   let shadeProfile = engine.isAutomatic;
 
@@ -441,7 +442,7 @@ export function createSnakeRenderer(
           ctx.globalAlpha *= 1 - progress;
           fillTile(ctx, rect, scale);
         }
-        ctx.globalAlpha = alpha * progress * (0.8 - 0.3 * index / cells.length);
+        ctx.globalAlpha = alpha * progress * fadedOpacity(index, cells.length);
         ctx.fillStyle = color("muted");
         fillTile(ctx, rect, scale);
         if (red > 0) {
@@ -540,6 +541,16 @@ export function createSnakeRenderer(
     host.classList.add("frozen");
   }
 
+  function sourceColor(point: Cell, index?: number) {
+    const base = tileColor(point.x, point.y);
+    if (index === undefined) return base;
+    const alpha = engine.isAutomatic ? autoOpacity(point) : 1;
+    if (engine.mode !== "dead") return gsap.utils.interpolate(base, ramp[index]!, alpha);
+    // 展开项目会暂停撞击动画。按结算帧的绘制顺序叠加灰色蛇身和靠近蛇头的余红。
+    const gray = gsap.utils.interpolate(base, color("muted"), alpha * fadedOpacity(index, engine.cells.length));
+    return gsap.utils.interpolate(gray, color("error"), alpha * crashWave(Infinity, index).red);
+  }
+
   function sources(count: number, bounds: DOMRectReadOnly) {
     transition?.kill();
     if (!count) {
@@ -570,14 +581,12 @@ export function createSnakeRenderer(
       const [point] = pool.splice(Math.floor(Math.random() * pool.length), 1);
       const id = key(point);
       liftedCells.add(id);
-      const index = segments.get(id);
       const tile = box(point.x, point.y);
-      const base = tileColor(point.x, point.y);
       return {
         ...tile,
         x: rect.left + tile.x - bounds.left,
         y: rect.top + tile.y - bounds.top,
-        color: index === undefined ? base : gsap.utils.interpolate(base, ramp[index]!, autoOpacity(point)),
+        color: sourceColor(point, segments.get(id)),
       };
     });
     drawGrid();
