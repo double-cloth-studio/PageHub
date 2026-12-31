@@ -262,7 +262,7 @@ function sample() {
   data.id = id;
   data.name = {
     static: "摄影作品集", image: "在线白板", compose: "团队知识库", node: "创意工作台",
-    external: "活动日历", "external-compose": "日记归档", "managed-static": "Whalgebra", "managed-compose": "Travel Diary",
+    external: "活动日历", "external-compose": "资料归档", "managed-static": "产品手册", "managed-compose": "协作看板",
   }[data.type];
   data.path = "";
   data.project = "journal";
@@ -422,7 +422,7 @@ onBeforeUnmount(() => {
               <span v-else-if="demo">仅使用演示数据，刷新后还原。请勿输入真实密码。</span>
               <span v-else>请核实来源。公开应用与门户共享站点权限。{{ !create ? "切换版本可能短暂中断服务。" : "展示前仍需满足准入要求。" }}</span>
             </p>
-            <p v-if="create && (type === 'managed-compose' || (plan.startup === 'always' && ['node','image','compose'].includes(type)))"
+            <p v-if="create && plan.startup === 'always' && ['node','image','compose','managed-compose'].includes(type)"
               class="registration-hint" style="color:var(--muted)">
               <Icon name="terminal" :size="17" />启动时如需交互，可在部署终端按提示回答。
             </p>

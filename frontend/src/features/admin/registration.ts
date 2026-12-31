@@ -70,7 +70,7 @@ export const typeSummary: Record<ApplicationType, string> = {
   external: "为运行中的 HTTP 服务添加入口",
   "external-compose": "连接原工程，沿用容器与数据卷",
   "managed-static": "从受审仓库发布静态页面",
-  "managed-compose": "部署带持久卷的日记服务",
+  "managed-compose": "部署已审核的单服务工程和持久卷",
 };
 export const checkLabels: Record<string, string> = {
   network: "共享网络", gateway_network: "网关网络", containers: "既有容器",

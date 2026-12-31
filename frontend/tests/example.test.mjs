@@ -92,17 +92,21 @@ test("静态示例在标签页内完成管理、展示和弹幕操作，刷新�
     maintenance:{backup:"test",restore_verified:false},
   }),{status:409});
   await request("/admin/api/archives/discard",auth,"POST",signal,{token:nextImage.token});
-  const diary = entries.find((app) => app.id === "travel-diary");
-  assert.equal(diary.driver, "managed-compose");
-  const plan = await request("/admin/api/apps/travel-diary/plan", auth);
-  const approval = { confirm_id: diary.id, password: "example" };
-  await assert.rejects(runAction(diary.id, "update", auth, approval), { status: 400 });
-  await runAction(diary.id, "update", auth, { ...approval, approved_plan_sha256: plan.sha256 });
+  const board = entries.find((app) => app.id === "team-board");
+  assert.equal(board.driver, "managed-compose");
+  const plan = await request("/admin/api/apps/team-board/plan", auth);
+  await runAction(board.id, "backup", auth, { confirm_id: board.id, password: "example" });
+  const history = await request("/admin/api/audit", auth);
+  const saved = history.find((job) => job.app_id === board.id && job.action === "backup");
+  assert.equal(saved.result.backup, board.id + "-example");
+  const approval = { confirm_id: board.id, password: "example" };
+  await assert.rejects(runAction(board.id, "update", auth, approval), { status: 400 });
+  await runAction(board.id, "update", auth, { ...approval, approved_plan_sha256: plan.sha256 });
   const version = async () =>
-    (await loadCatalog(auth, signal)).entries.find((app) => app.id === diary.id).commit;
+    (await loadCatalog(auth, signal)).entries.find((app) => app.id === board.id).commit;
   assert.equal(await version(), plan.changes[0].target_commit);
-  await runAction(diary.id, "rollback", auth, approval);
-  assert.equal(await version(), diary.commit);
+  await runAction(board.id, "rollback", auth, approval);
+  assert.equal(await version(), board.commit);
   const notes = apps.find((app) => app.id === "notes");
   await refreshStatuses([notes], "", signal);
   assert.equal(notes.state, "stopped");
@@ -161,10 +165,10 @@ test("静态示例在标签页内完成管理、展示和弹幕操作，刷新�
   assert.ok(audit.some((item) => item.id === job.id));
   assert.ok(audit.some((item) => item.action === "portal.update"));
   assert.ok(audit.some((item) => item.action === "social.manage"));
-  await runAction(diary.id, "uninstall", auth, approval);
-  assert.ok(!(await loadCatalog("", signal)).entries.some((app) => app.id === diary.id));
+  await runAction(board.id, "uninstall", auth, approval);
+  assert.ok(!(await loadCatalog("", signal)).entries.some((app) => app.id === board.id));
   const updated = await request("/admin/api/portal", auth);
-  assert.ok(!updated.projects.some((item) => item.appId === diary.id));
+  assert.ok(!updated.projects.some((item) => item.appId === board.id));
 
   const preview = (change) => request("/admin/api/registrations/preview", auth, "POST", signal, { change });
   for (const type of ["static", "image", "compose", "node", "external", "external-compose", "managed-static", "managed-compose"]) {
@@ -236,7 +240,7 @@ test("静态示例在标签页内完成管理、展示和弹幕操作，刷新�
   assert.deepEqual(limits.actions, []);
   assert.deepEqual(limits.reviewFields, review.reviewFields);
   await assert.rejects(request("/admin/api/registrations/preview", auth, "POST", signal, {
-    change: { ...existing, id: "web-diary", type: "managed-compose", path: "/web-diary/" }, diaryPassword: "123456",
+    change: { ...existing, id: "web-board", type: "managed-compose", path: "/web-board/" }, applicationPassword: "123456",
   }), { status: 400 });
 
   const { createDemoApi } = await vite.ssrLoadModule("/dev/demo-api.ts");

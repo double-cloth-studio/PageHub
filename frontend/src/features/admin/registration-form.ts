@@ -61,18 +61,16 @@ export function isPackage(f: Form) {
   return f.input === "package" || (f.input === "github" && !!f.github.package);
 }
 export function initialForm(type: ApplicationType, app?: AppEntry) {
-  const preset = type === "managed-static" ? ["whalgebra", "Whalgebra", "/calc/"]
-    : type === "managed-compose" ? ["travel-diary", "Travel Diary", "/diary/"] : [];
   return {
     type,
     input: (app?.github ? "github" : "form") as InputMode,
     github: app?.github ? sourceSpec(app.github) : {
       kind: type === "image" ? "ghcr" : "git", repository: "", ref: type === "image" ? "latest" : "",
     } as GitHubSource,
-    id: app?.id ?? preset[0] ?? "",
-    name: app?.name ?? preset[1] ?? "",
+    id: app?.id ?? "",
+    name: app?.name ?? "",
     description: app?.description ?? "",
-    path: app?.path ?? preset[2] ?? "",
+    path: app?.path ?? "",
     port: app ? "" : type === "node" ? "3000" : "80",
     visibility: app?.visibility ?? "public",
     startup: app?.startup ?? "always",
@@ -175,9 +173,10 @@ export function validateForm(f: Form, create: boolean, demo: boolean): Problem |
   if (!/^\/(?:[\w-]+\/)+$/.test(route(f)) || /^\/(?:admin|_pagehub|healthz)\//.test(route(f)))
     return ["path", "路径应以 / 开始和结束，例如 /docs/，并避开系统路径"];
   if (type.startsWith("managed-")) {
-    if (f.branch && (/\s|\.\.|[~^:?*\[\\]/.test(f.branch) || f.branch.startsWith("-")))
+    if (f.branch && (!/^[a-zA-Z0-9][a-zA-Z0-9._/-]{0,127}$/.test(f.branch) ||
+      /\.\.|\/\/|\/$|\/\.|\.(?:lock)?(?:\/|$)/.test(f.branch)))
       return ["branch", "请输入有效的 Git 分支名"];
-    if (type === "managed-compose" && id.startsWith("pagehub-")) return ["id", "该前缀已由平台保留"];
+    if (type === "managed-compose" && route(f).length > 257) return ["path", "托管服务基路径最多 256 个字符"];
     return;
   }
   if (type !== "node" && f.version && !/^[a-zA-Z0-9][\w.-]{0,63}$/.test(f.version))

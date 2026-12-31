@@ -69,10 +69,18 @@ test("分类型验证镜像、外部工程和 Git 来源，默认不授予容器
   assert.equal(registrationData(existing, "replace", false).directory, undefined);
   for (const kind of ["managed-static","managed-compose"]) {
     const draft = initialForm(kind);
+    assert.deepEqual([draft.id, draft.name, draft.path], ["", "", ""]);
+    assert.equal(validateForm(draft, true, false)[0], "id");
+    Object.assign(draft, { id: "team-project", name: "团队项目", path: "/team/" });
     assert.equal(validateForm(draft, true, false), undefined);
     const change = registrationData(draft, "create", false);
     assert.equal(change.type, kind);
-    assert.ok(!("diaryPassword" in change));
+    assert.deepEqual(Object.keys(change).sort(), ["branch", "description", "id", "mode", "name", "path", "startup", "type"]);
+    for (const branch of ["release//beta", ".hidden", "main.lock", "main/", "v1~2"]) {
+      draft.branch = branch;
+      assert.equal(validateForm(draft, true, false)[0], "branch");
+    }
+    draft.branch = "release/v2.0";
     draft.path = "/admin/";
     assert.equal(validateForm(draft, true, false)[0], "path");
   }

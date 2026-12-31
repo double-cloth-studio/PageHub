@@ -956,11 +956,11 @@ test("极端拖动与缩放后至少一张卡片仍有可见区域", () => {
 });
 
 test("搜索按输入即时筛选，支持全角文字、少字及相邻字符误拼", () => {
-  const diary = { name: "Travel Diary", description: "记录旅途见闻", path: "/diary/" };
-  const calculator = { name: "Whalgebra", path: "/calc/", keywords: ["数学工具"] };
-  const projects = [diary, calculator];
-  assert.deepEqual(searchProjects(projects, "ｔｒａｖｌ 见闻"), [diary]);
-  assert.deepEqual(searchProjects(projects, "whalgerba 数学"), [calculator]);
+  const board = { name: "Project Board", description: "记录团队进度", path: "/board/" };
+  const calculator = { name: "Calculator", path: "/calc/", keywords: ["数学工具"] };
+  const projects = [board, calculator];
+  assert.deepEqual(searchProjects(projects, "ｐｒｏｊｃｔ 进度"), [board]);
+  assert.deepEqual(searchProjects(projects, "calculatro 数学"), [calculator]);
   assert.deepEqual(searchProjects(projects, "暂无匹配"), []);
   assert.deepEqual(searchProjects(projects, "  "), projects);
 });

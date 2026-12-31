@@ -15,10 +15,6 @@ type Preview = Pick<AppEntry, "id" | "name" | "path" | "startup" | "description"
 const app = ref<Preview>();
 const fragment = location.hash.slice(1);
 const loading = ref(true);
-const online = new Map([
-  ["travel-diary", "https://double-cloth-studio.github.io/travel-diary/"],
-  ["whalgebra", "https://double-cloth-studio.github.io/Whalgebra/"],
-]);
 onMounted(async () => {
   if (fragment) {
     const params = new URLSearchParams(fragment);
@@ -53,9 +49,6 @@ onMounted(async () => {
           <strong>{{ app.path }}</strong>
           {{ app.kind === "static" || app.kind === "managed-static" ? "映射到站点的静态文件。" : "下的请求转发给应用服务。" }}
         </p>
-        <a target="_blank" rel="noopener noreferrer" v-if="!fragment && online.has(project)" class="button primary" :href="online.get(project)">
-          打开 {{ app.name }} 在线示例<Icon name="external" :size="16" />
-        </a>
       </template>
       <template v-else-if="fragment === 'private'">
         <h1>私有应用</h1>

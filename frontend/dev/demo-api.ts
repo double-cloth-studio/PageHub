@@ -147,10 +147,10 @@ export function createDemoApi({
   if (example) {
     apps.unshift(
       {
-        id: "travel-diary",
-        name: "Travel Diary",
-        description: "用照片和日记记录每一段旅程",
-        path: "/diary/",
+        id: "team-board",
+        name: "团队看板",
+        description: "跟进协作任务和项目进度",
+        path: "/team-board/",
         managed: true,
         driver: "managed-compose",
         commit: "c".repeat(40),
@@ -161,10 +161,10 @@ export function createDemoApi({
         offlineReady: true,
       },
       {
-        id: "whalgebra",
-        name: "Whalgebra",
-        description: "在浏览器里完成日常计算与数学运算",
-        path: "/calc/",
+        id: "design-guide",
+        name: "设计手册",
+        description: "查阅常用配色和排版规范",
+        path: "/design-guide/",
         managed: true,
         driver: "managed-static",
         commit: "d".repeat(40),
@@ -184,8 +184,6 @@ export function createDemoApi({
   const images = new Set([
     settings.profile.avatarPath,
     ...defaultBackgrounds,
-    "/assets/projects/travel-diary.svg",
-    "/assets/projects/whalgebra.svg",
   ]);
   function validImage(path: string, appId?: string, background = false) {
     if (typeof path !== "string") return false;
@@ -208,7 +206,7 @@ export function createDemoApi({
     keywords: [],
   }));
   const jobs = new Map<string, Audit>();
-  const terminals = new Map<string, { output: string; step: number; diary: boolean; first?: string; complete: () => void }>();
+  const terminals = new Map<string, { output: string; step: number; complete: () => void }>();
   function record(appId: string, action: Audit["action"], details: Partial<Job> = {}) {
     const id = crypto.randomUUID().replaceAll("-", "");
     const now = new Date().toISOString();
@@ -237,7 +235,7 @@ export function createDemoApi({
     messages.push(
       {
         id: "search",
-        content: "在项目空间按 /，试试搜索「日记」。",
+        content: "在项目空间按 /，试试搜索「看板」。",
         created_at: new Date(Date.now() - 60_000).toISOString(),
       },
       {
@@ -246,7 +244,8 @@ export function createDemoApi({
         created_at: new Date(Date.now() - 120_000).toISOString(),
       },
     );
-    record("travel-diary", "backup", { result: { backup: "diary-example" } });
+    const service = apps.find((app) => app.driver === "managed-compose");
+    if (service) record(service.id, "backup", { result: { backup: service.id + "-example" } });
   }
   const hiddenMessages = new Set<string>();
   let lastSent = 0;
@@ -437,8 +436,10 @@ export function createDemoApi({
       const sha256 = Array.from(digest, (n) => n.toString(16).padStart(2, "0")).join("");
       const reviewFields = c.type === "external-compose" && (c.project || c.actions) && !remove ? ["web.ports", "web.volumes"] : [];
       if (reviewFields.length) actions.splice(0, actions.length, ...(c.actions || []));
-      if (payload.initialInput !== undefined || payload.diaryPassword !== undefined)
-        return failure(400, "请在启动后通过部署终端回答");
+      const allowed = url.endsWith("/preview") ? ["change"] :
+        ["change", "approved_plan_sha256", "password", "confirm_id", "reviewed", "maintenance"];
+      if (Object.keys(payload).some(key => !allowed.includes(key)))
+        return failure(400, "登记参数无效，请在启动后通过部署终端回答");
       const needsMaintenance = !!github && c.mode === "replace" && (kind === "compose" || kind === "image");
       if (url.endsWith("/preview"))
         return Response.json({ id: c.id, name, path, actions, startup, visibility, sha256, github, needsMaintenance, version: c.version || "示例版本",
@@ -473,13 +474,12 @@ export function createDemoApi({
           next.publicUrl = "?project=" + c.id + "#" + preview;
         }
         // 模拟进程只保留问题和进度，输入不会写入应用或任务。
-        if (c.mode === "create" && c.startup && (c.type === "node" || c.type === "managed-compose")) {
+        if (c.mode === "create" && c.startup === "always" && ["node", "image", "compose", "managed-compose"].includes(c.type)) {
           const response = record(c.id, "register", { terminal: true, result: { plan_sha256: sha256 } });
           const job = await response.clone().json() as Job;
-          const diary = c.type === "managed-compose";
-          terminals.set(job.id, { diary, step: 0, complete: () => apps.unshift(next),
-            output: diary ? "正在检查数据卷…\n请设置 6 位数字日记访问口令 " :
-              "正在启动 " + (c.script === "start" ? "npm start" : "npm run " + c.script) + "\n设置初始用户名（回车跳过） " });
+          const command = c.type === "node" ? (c.script === "start" ? "npm start" : "npm run " + c.script) : name;
+          terminals.set(job.id, { step: 0, complete: () => apps.unshift(next),
+            output: "正在启动 " + command + "\n设置初始用户名（回车跳过） " });
           if (typeof window !== "undefined") setTimeout(() => {
             const running = jobs.get(job.id);
             if (terminals.delete(job.id) && running) running.state = "error";
@@ -677,7 +677,7 @@ export function createDemoApi({
         }
         if (operation === "backup")
           return record(id, operation, {
-            result: { backup: id === "travel-diary" ? "diary-example" : id + "-example" },
+            result: { backup: id + "-example" },
           });
         if (operation === "uninstall" && app) {
           unregister(app);
@@ -727,14 +727,8 @@ export function createDemoApi({
       if (method === "POST") {
         if (!session || session.step !== payload.seq || typeof payload.line !== "string" ||
             /[\r\n\x00]/.test(payload.line)) return failure(409, "请查看最新提示");
-        if (session.diary && !/^[0-9]{6}$/.test(payload.line)) {
-          session.output += "\n需要 6 位数字，请重新输入 ";
-        } else if (session.diary && session.first && session.first !== payload.line) {
-          session.first = undefined;
-          session.output += "\n两次输入不一致，请重新设置日记访问口令 ";
-        } else if (session.diary ? !session.first : !session.step && payload.line) {
-          if (session.diary) session.first = payload.line;
-          session.output += session.diary ? "\n请再次输入日记访问口令 " : "\n请设置访问密码 ";
+        if (!session.step && payload.line) {
+          session.output += "\n请设置访问密码 ";
         } else {
           session.complete();
           job.state = "succeeded";

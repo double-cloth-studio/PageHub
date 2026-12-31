@@ -43,7 +43,7 @@ const loading = ref(updating && !props.preview);
 const error = ref("");
 const password = ref(isExample ? "example" : "");
 const confirmation = ref("");
-const backup = ref(isExample && props.action === "restore" ? "diary-example" : "");
+const backup = ref(isExample && props.action === "restore" ? props.app.id + "-example" : "");
 const controller = new AbortController();
 const ready = computed(
   () =>
@@ -150,16 +150,16 @@ onBeforeUnmount(() => {
       将切换当前应用版本。服务可能短暂中断，请确认已核对更新计划和可用备份。
     </p>
     <p v-if="action === 'backup' && app.kind === 'compose'">
-      备份期间日记会短暂停写，原生校验通过后恢复原运行状态。
+      备份期间服务会暂停写入。完成卷归档和恢复演练后恢复原运行状态。
     </p>
     <p v-if="action === 'backup' && app.kind === 'static'">
       备份当前静态发布文件，并校验归档的完整性与恢复结果。
     </p>
-    <p v-if="action === 'restore'">恢复会替换日记、密码和回收站，执行前会备份当前数据。</p>
+    <p v-if="action === 'restore'">恢复会替换整个持久卷的数据，执行前会备份当前数据。</p>
     <p v-if="action === 'rollback'">
-      切换到上一发行版本。日记会先备份当前数据，数据格式变更需要核对备份恢复记录。
+      切换到上一发行版本。托管容器会先备份持久卷，数据格式变更需要核对备份恢复记录。
     </p>
-    <p v-if="action === 'uninstall'">移除应用、公开入口与登记，保留已有备份及日记数据卷。</p>
+    <p v-if="action === 'uninstall'">移除应用、公开入口与登记，保留已有备份和持久卷。</p>
     <p v-if="loading" role="status">正在核对远程 commit 与当前登记…</p>
     <div v-if="error" role="alert">
       <p>{{ error }}</p>

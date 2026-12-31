@@ -76,8 +76,8 @@ const portPlaceholder = computed(() => props.create ? "例如 8080" : "留空保
       </div>
       <div v-if="git" class="repo">
         <Icon name="github" :size="20" />
-        <div><strong>double-cloth-studio / {{ type === 'managed-static' ? 'Whalgebra' : 'travel-diary' }}</strong>
-          <small>{{ type === 'managed-static' ? '发布 dist/Whalgebra.html 为首页' : '使用独立日记卷，公开地址需支持 HTTPS' }}</small>
+        <div><strong>{{ demo ? '模拟 Git 托管' : '主机已审核的 Git 来源' }}</strong>
+          <small>{{ demo ? '演示使用模拟的来源与部署配置' : '请使用 pagehub.yaml 中与此类型对应的应用 ID' }}</small>
         </div>
         <Icon name="lock" :size="15" />
       </div>
@@ -98,7 +98,7 @@ const portPlaceholder = computed(() => props.create ? "例如 8080" : "留空保
       <div v-else class="fields">
         <template v-if="git">
           <label :class="{ 'span-all': type === 'managed-static' }">Git 分支
-            <input v-model.trim="f.branch" :placeholder="create ? '使用平台默认分支' : '留空保留原分支'" :aria-invalid="invalid('branch')" />
+            <input v-model.trim="f.branch" :placeholder="create ? '使用主机配置的分支' : '留空保留原分支'" :aria-invalid="invalid('branch')" />
           </label>
           <div v-if="type === 'managed-compose'" class="field">启动方式
             <SelectMenu v-model="f.startup" label="启动方式" :options="startups" />
@@ -164,7 +164,7 @@ const portPlaceholder = computed(() => props.create ? "例如 8080" : "留空保
       <section>
         <h4>应用信息</h4>
         <div class="fields">
-          <label>应用名称<input v-model.trim="f.name" maxlength="100" placeholder="例如 旅行手记" :aria-invalid="invalid('name')" /></label>
+          <label>应用名称<input v-model.trim="f.name" maxlength="100" placeholder="例如 团队看板" :aria-invalid="invalid('name')" /></label>
           <label>应用 ID
             <input v-model.trim="f.id" aria-label="应用 ID" :readonly="!create" maxlength="48" autocapitalize="off" spellcheck="false"
               placeholder="my-app" :aria-invalid="invalid('id')" />
