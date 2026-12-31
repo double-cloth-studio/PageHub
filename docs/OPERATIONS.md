@@ -7,11 +7,12 @@
 | 检查环境与实际服务状态 | `sudo pagehub doctor`、`sudo pagehub status` |
 | 只读健康检查 | `sudo bash /srv/pagehub/current/restart.sh --check` |
 | 按启动策略恢复服务 | `sudo bash /srv/pagehub/current/restart.sh` |
-| 查看日志 | `sudo pagehub logs gateway`，目标也可用 `portal`、`manager`、`runner`、`social`、`updater`、`server`、`wsl` 或容器应用 ID |
+| 查看日志 | `sudo pagehub logs gateway`，目标也可用 `portal`、`manager`、`runner`、`social`、`updater`、`server`、`tunnel`（兼容 `wsl`）或容器应用 ID。同名应用用 `sudo pagehub logs --app tunnel` |
 | 启停已授权应用 | `sudo pagehub start my-app`、`sudo pagehub stop my-app`、`sudo pagehub restart my-app` |
 | 重新生成网关路由和静态清单 | `sudo pagehub gateway reload` |
-| 核对或切换公网入口 | `sudo pagehub mode status`、`sudo pagehub mode server`、`sudo pagehub mode wsl`、`sudo pagehub mode local` |
-| 录入 SakuraFrp 凭据 | `sudo pagehub tunnel set 12345`，先退出 wsl 模式，按提示输入密钥 |
+| 核对或切换公网入口 | `sudo pagehub mode status`、`sudo pagehub mode server`、`sudo pagehub mode tunnel`、`sudo pagehub mode local` |
+| 保留原入口做[外网验收](DEPLOYMENT.md#同机热切换) | `sudo pagehub mode prepare server` 或 `sudo pagehub mode prepare tunnel`，验收后直接选择要保留的模式 |
+| 录入 SakuraFrp 凭据 | `sudo pagehub tunnel set 12345`，先切到 `server` 或 `local` 关闭隧道，按提示输入密钥 |
 | 导出整机迁移包 | `sudo pagehub export /root/pagehub.tar`，会短暂停止使用受管卷的容器，见[迁移包范围](BACKUP_AND_RECOVERY.md#整机迁移包)与[恢复步骤](RESTORE.md#空白主机整机恢复) |
 | 预检 Node.js（npm）项目 | `sudo pagehub add-node my-app /srv/uploads/my-app --port 3000 --dry-run` |
 | 预检应用包 | `sudo pagehub add-app /srv/uploads/my-app.zip --dry-run` |

@@ -7,7 +7,7 @@
 - Portal、网关和 Manager 不直接访问 Docker Socket。root Runner 通过 Docker CLI 执行有限操作。`/run/pagehub/runner.sock` 由系统用户组及文件权限保护。浏览器通过 Manager 或 Social 的 HTTP 接口访问服务。网关挂载公开 Manager 目录 `/run/pagehub-public` 和 Social 运行目录 `/run/pagehub-social`，配置仅向公开 Socket 转发。Social 管理 Socket 权限为 `0660`，需信任网关容器和宿主机管理员。
 - 公开应用接口只返回目录字段及粗粒度状态。管理代理向 Social 转发时移除 Authorization、CSRF 和管理员 Cookie，公共请求只传递访客 Cookie。公开网关覆盖 `X-PageHub-Client`，不可直接信任浏览器提交的地址。
 
-服务器模式只将 HTTPS 请求转发到本机公开网关。WSL 模式由 SakuraFrp 控制台决定实际转发目标，需在控制台核对网关地址与端口。隧道 ID 和访问密钥保存在安装目录的 `secrets/natfrp.env`，文件由 root 持有，权限为 `0600`。更换密钥时先退出 WSL 入口模式。不要在项目配置、公开目录或浏览器中传递隧道密钥。
+直连模式只将 HTTPS 请求转发到本机公开网关。Linux 和 WSL 2 的穿透模式由 SakuraFrp 控制台决定实际转发目标，需在控制台核对网关地址与端口。隧道 ID 和访问密钥保存在安装目录的 `secrets/natfrp.env`，文件由 root 持有，权限为 `0600`。预切换期间两个入口都可能接受公网请求。更换密钥前执行 `pagehub mode server` 或 `pagehub mode local` 停止隧道。不要在项目配置、公开目录或浏览器中传递隧道密钥。
 
 ## 凭据与输入
 

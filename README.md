@@ -4,7 +4,7 @@ PageHub 是一个自托管的项目门户。用一个域名就能访问静态网
 
 管理员可以在独立控制台调整头像、介绍、首页背景图集、项目图标和顺序，管理弹幕，启停应用，查看任务、审计和平台更新。命令行支持预览变更、接管已有服务、备份、回滚和整机迁移。
 
-[在线体验](https://double-cloth-studio.github.io/PageHub/) · [服务器部署](#服务器部署) · [WSL 部署](#wsl-部署) · [热切换与换机](#热切换与换机) · [接入项目](#接入项目) · [运维命令](#运维命令)
+[在线体验](https://double-cloth-studio.github.io/PageHub/) · [公网直连](#服务器部署) · [Linux 内网穿透](#linux-内网穿透) · [WSL 部署](#wsl-部署) · [热切换与换机](#热切换与换机) · [接入项目](#接入项目) · [运维命令](#运维命令)
 
 ![PageHub 首页实机截图，山峰与湖面倒影映在方格棋盘上，展示个人资料、自动贪吃蛇、项目入口和模拟服务状态](docs/images/pagehub.png)
 
@@ -22,12 +22,13 @@ npm start
 
 ## 部署准备
 
-服务器和 WSL 使用同一套 Linux 服务、应用包、镜像和配置。按访问方式选择一种入口。
+原生 Linux 和 Windows 的 WSL 2 使用同一套 Linux 服务、应用包、镜像和配置。按当前网络选择入口，同机可随时切换，换机用[导出和恢复](#跨主机导出和一键恢复)。
 
 | 环境 | 入口模式 | 需要准备 |
 | --- | --- | --- |
-| 有公网地址的 Linux 服务器 | `server` | 域名、DNS、可用的 HTTP 和 HTTPS 端口，由 Caddy 管理 TLS |
-| 局域网内的 WSL 2 | `wsl` | [SakuraFrp](https://www.natfrp.com/) 隧道、官方 Linux 客户端和与域名对应的 HTTPS 配置 |
+| Linux 有公网 IP | `server` | 域名解析到公网 IP，开放 HTTP 和 HTTPS 端口，由 Caddy 管理 TLS |
+| Linux 内网穿透 | `tunnel` | [SakuraFrp](https://www.natfrp.com/) 隧道、官方 Linux 客户端和与域名对应的 HTTPS 配置 |
+| Windows 通过 WSL 2 内网穿透 | `tunnel`（兼容 `wsl`） | 在同一 WSL 2 发行版内运行 PageHub、Docker Engine 和 Linux 版 frpc |
 | 已有反向代理或暂不开放 | `local` | 默认模式，只启动本机网关，由现有代理转发或本机验收 |
 
 **主机要求**包括 Linux amd64 或 arm64、systemd、Docker Engine、Docker Compose v2 或更高版本、Git、Bash、Python 3.11+、curl、flock、GNU tar、sha256sum 和 ss。安装目录至少留 2 GiB，另外为构建、镜像、应用数据和快照留空间。联网安装在容器内编译。完整要求见[部署指南](docs/DEPLOYMENT.md)。
@@ -42,7 +43,7 @@ cp config/pagehub.yaml.example pagehub.yaml
 
 编辑 [pagehub.yaml 示例](config/pagehub.yaml.example)，安装前核对以下三项。
 
-1. `platform.public_origin` 填浏览器最终使用的公开地址，例如 `https://hub.example.org` 或 `https://hub.example.org:63445`。只写协议、域名和实际外部端口，末尾不加斜杠。两台主机要互迁时，提前规划两端都能使用的同一地址。
+1. `platform.public_origin` 填浏览器最终使用的公开地址，例如 `https://hub.example.org` 或 `https://hub.example.org:63445`。只写协议、域名和实际外部端口，末尾不加斜杠。要热切换或换机时，提前规划两端都能使用的同一 HTTPS 地址，包括端口。
 2. 默认安装目录为 `/srv/pagehub`。网关和管理端分别绑定 `127.0.0.1:8080` 与 `127.0.0.1:8091`。两个端口要不同且未占用。平台管理的入口可以省略 `platform.tunnel`，密钥不要写入 YAML。
 3. 示例默认启用 Travel Diary 和 Whalgebra。只装门户时将整个 `apps` 列表替换成 `apps: []`。保留示例应用时，先审核仓库、分支、访问路径、Compose 工程名和数据卷。初次创建日记卷需要在终端设置日记密码。
 
@@ -59,6 +60,19 @@ sudo pagehub status
 
 安装器会列出变更计划。核对后按提示输入 JSON 最外层的 `sha256`。安装完成后从外部网络检查公开域名的 `/healthz`、首页和项目路径。首次签发证书需要 DNS 生效。若应用计划中断，先检查状态，再运行 `sudo pagehub plan` 和 `sudo pagehub apply`，核对入口模式。
 
+## Linux 内网穿透
+
+无需本机拥有公网 IP。先按 [SakuraFrp 安装说明](https://doc.natfrp.com/frpc/usage.html) 将 Linux 版客户端安装到 `/usr/local/bin/frpc`，用 `/usr/local/bin/frpc -V` 核对版本。在 [SakuraFrp 控制台](https://www.natfrp.com/) 创建一条 TCP 隧道，本地目标填 `127.0.0.1:8080`，自定义网关端口时使用实际值。按[自动 HTTPS 说明](https://doc.natfrp.com/frpc/auto-https.html)配置域名和证书，核对外部域名及端口与 `public_origin` 一致。
+
+```bash
+sudo bash install.sh --config ./pagehub.yaml --mode tunnel
+sudo pagehub mode status
+sudo pagehub logs tunnel
+curl -fsS http://127.0.0.1:8080/healthz
+```
+
+首次切入穿透时按提示录入单条隧道的 ID 和访问密钥。客户端通过[环境变量](https://doc.natfrp.com/frpc/manual)读取凭据，密钥保存在仅 root 可读的 `secrets/natfrp.env`。**只允许隧道转发公开网关。** 不要将管理端、Docker 或内网其他服务暴露到公网。从外部网络再访问实际的 HTTPS 地址，检查主页和弹幕。
+
 ## WSL 部署
 
 1. 使用 WSL 2 的 Linux 发行版，在发行版内运行 systemd 和独立的 Docker Engine。将代码和数据放在 Linux 文件系统中，例如 `~/PageHub` 和 `/srv/pagehub`。使用 `ps -p 1 -o comm=`、`docker info` 和 `docker compose version` 确认环境。若需要启用 [WSL systemd](https://learn.microsoft.com/zh-cn/windows/wsl/systemd)，将下面的配置合并到 `/etc/wsl.conf`，保存工作，在 Windows 终端用 `wsl.exe --terminate 发行版名称` 停止对应发行版后重新进入。
@@ -68,17 +82,8 @@ sudo pagehub status
    systemd=true
    ```
 
-2. 按 [SakuraFrp 官方安装说明](https://doc.natfrp.com/frpc/usage.html) 将 Linux 客户端安装到 `/usr/local/bin/frpc`，用 `/usr/local/bin/frpc -V` 核对版本。在 [SakuraFrp 控制台](https://www.natfrp.com/) 创建一条 TCP 隧道，本地目标填 `127.0.0.1:8080`，按[自动 HTTPS 说明](https://doc.natfrp.com/frpc/auto-https.html)配置域名和证书，记下隧道 ID。修改过网关端口时使用实际值。
-3. 核对外部域名和端口与 `public_origin` 完全一致。在 WSL 中根据[部署准备](#部署准备)检查源码和配置，执行安装命令。首次切入隧道时按提示录入 ID 和密钥。客户端使用[官方环境变量](https://doc.natfrp.com/frpc/manual)读取凭据，密钥保存在仅 root 可读的 `secrets/natfrp.env`。
-
-```bash
-sudo bash install.sh --config ./pagehub.yaml --mode wsl
-sudo pagehub mode status
-sudo pagehub logs wsl
-curl -fsS http://127.0.0.1:8080/healthz
-```
-
-**只允许隧道转发公开网关。** 不要将管理端、Docker 或内网其他服务暴露到公网。从外部网络再访问实际的 HTTPS 地址，检查主页和弹幕。Windows 睡眠、关机或发行版停止都会使隧道中断，恢复服务需要先启动该发行版。
+2. 在该发行版内完成[部署准备](#部署准备)和 [Linux 内网穿透](#linux-内网穿透)的全部步骤。旧命令 `sudo bash install.sh --config ./pagehub.yaml --mode wsl` 仍可用，和 `--mode tunnel` 共用同一个客户端。Windows 端无需再开一条隧道。
+3. Windows 睡眠、关机或发行版停止都会使隧道中断，恢复服务需要先启动该发行版。如需切到直连，先按 [WSL 网络说明](https://learn.microsoft.com/zh-cn/windows/wsl/networking)确认公网请求能到达发行版的 HTTP 和 HTTPS 端口。
 
 ## 登录管理端
 
@@ -94,21 +99,25 @@ sudo pagehub admin set-password
 
 ### 同机切换公网入口
 
-`pagehub mode` 会记住选择，开机先恢复本机服务，再启动对应入口。切换时先检查网关与候选服务，服务器模式还检查 HTTPS 监听端口。候选启动失败时尝试保留原入口。切换不重建应用、不改卷、不重启共享网关。外部启动的代理或隧道要自行管理。
+在原生 Linux 或 WSL 2 内运行 `pagehub mode` 即可切换。切换不重建应用、不改卷、不重启共享网关。开机先恢复本机服务，再启动已选入口。外部启动的代理或隧道要自行管理。
 
 | 操作 | 命令 |
 | --- | --- |
 | 查询当前模式、地址和服务状态 | `sudo pagehub mode` 或 `sudo pagehub mode status` |
-| 录入或更换单条隧道的密钥 | `sudo pagehub tunnel set 12345`，换成实际隧道 ID，更换前先切出 `wsl` |
-| 走 SakuraFrp | `sudo pagehub mode wsl` |
-| 走服务器 HTTPS | `sudo pagehub mode server` |
+| 录入或更换单条隧道的密钥 | `sudo pagehub tunnel set 12345`，换成实际隧道 ID，更换前先切到 `server` 或 `local` |
+| 保留直连，同时启动穿透供验收 | `sudo pagehub mode prepare tunnel` |
+| 保留穿透，同时启动直连供验收 | `sudo pagehub mode prepare server` |
+| 只保留 SakuraFrp 穿透 | `sudo pagehub mode tunnel`，旧命令 `sudo pagehub mode wsl` 也可用 |
+| 只保留 Caddy 直连 | `sudo pagehub mode server` |
 | 停用托管公网入口 | `sudo pagehub mode local` |
 
-切换后检查 `sudo pagehub logs server` 或 `sudo pagehub logs wsl`，并从外部访问 `https://你的域名及端口/healthz`。进程就绪后仍需验证 DNS、证书、隧道和实际业务路径。
+**需要更改 DNS 时，建议先预切换。** 例如从直连改为穿透，执行 `sudo pagehub mode prepare tunnel`，用 `sudo pagehub mode status` 确认两者同时运行。从外网[指定新入口验收](docs/DEPLOYMENT.md#同机热切换)，交接 DNS 并等旧流量退去后，执行 `sudo pagehub mode tunnel`。要取消，先让流量回到原入口，再执行 `sudo pagehub mode server`。反向操作只需互换 `server` 和 `tunnel`。
+
+直接选择模式会在本机检查通过后立即撤下另一个入口。预切换不会改变开机选择，完成或取消前两个入口都可能对外服务。PageHub 不自动修改 DNS，关闭旧入口时仍在使用它的连接可能断开。
 
 ### 跨主机导出和一键恢复
 
-服务器与 WSL 可以双向迁移，要求两端 CPU 架构相同，沿用原安装路径、公开地址和端口。请先完成独立备份并安排停写窗口。源机导出时会短暂停止使用受管数据卷的容器，完成或失败后尝试恢复原运行集合。
+公网 Linux、内网 Linux 与 Windows WSL 2 可以互相迁移，要求两端 CPU 架构相同，沿用原安装路径、公开地址和端口。请先完成独立备份并安排停写窗口。源机导出时会短暂停止使用受管数据卷的容器，完成或失败后尝试恢复原运行集合。
 
 ```bash
 # 在源机执行，输出必须是新文件
@@ -124,12 +133,12 @@ sudo pagehub export /root/pagehub.tar
 ```bash
 read -r -p '源机 SHA256: ' TRUSTED_SHA256
 
-# 服务器用 server，WSL 用 wsl，只在本机验收用 local
-read -r -p '目标模式 (server/wsl/local): ' TARGET_MODE
+# 公网直连用 server，Linux 和 WSL 2 穿透用 tunnel，只在本机验收用 local
+read -r -p '目标模式 (server/tunnel/local): ' TARGET_MODE
 sudo bash install.sh --restore /root/pagehub.tar --sha256 "$TRUSTED_SHA256" --mode "$TARGET_MODE"
 ```
 
-WSL 目标机先安装官方 frpc，同一隧道不能同时在两台机器使用。省略 `--mode` 时仅恢复到 `local`，便于先在本机核对数据。安装器校验归档、登记、数据库、镜像和同名资源，只向本次新建的卷写入。用 `sudo pagehub status`、`sudo pagehub doctor` 和 `sudo bash /srv/pagehub/current/restart.sh --check` 验收。核对登录、弹幕和应用数据后再交接 DNS 或隧道，保持单端写入。跨机恢复有停机窗口，旧连接不会转移。故障处理见[整机恢复](docs/RESTORE.md#空白主机整机恢复)。
+穿透目标机先安装官方 frpc，同一隧道不能同时在两台机器使用。省略 `--mode` 时仅恢复到 `local`，便于先在本机核对数据。安装器校验归档、登记、数据库、镜像和同名资源，只向本次新建的卷写入。用 `sudo pagehub status`、`sudo pagehub doctor` 和 `sudo bash /srv/pagehub/current/restart.sh --check` 验收。核对登录、弹幕和应用数据后再交接 DNS 或隧道，保持单端写入。跨机恢复有停机窗口，旧连接不会转移。故障处理见[整机恢复](docs/RESTORE.md#空白主机整机恢复)。
 
 ## 接入项目
 
@@ -225,7 +234,7 @@ PageHub 会打包源码并生成受限 Compose 配置。审核后在 Node.js 22 
 | 启动、停止、重启应用 | `sudo pagehub start my-app`、`sudo pagehub stop my-app`、`sudo pagehub restart my-app` |
 | 使用完整子命令 | `sudo pagehub app start my-app`，同样支持 `stop` 和 `restart` |
 | 查看容器应用日志 | `sudo pagehub logs my-app`，静态站点查看网关日志 |
-| 查看网关、门户和入口日志 | `sudo pagehub logs gateway`、`sudo pagehub logs portal`、`sudo pagehub logs server`、`sudo pagehub logs wsl` |
+| 查看网关、门户和入口日志 | `sudo pagehub logs gateway`、`sudo pagehub logs portal`、`sudo pagehub logs server`、`sudo pagehub logs tunnel`。同名应用用 `sudo pagehub logs --app tunnel` |
 | 查看后台服务日志 | `sudo pagehub logs manager`、`sudo pagehub logs runner`、`sudo pagehub logs social`、`sudo pagehub logs updater` |
 | 查看开机恢复任务 | `sudo systemctl status pagehub.service`、`sudo journalctl -u pagehub.service -b --no-pager` |
 | 重新生成路由及静态目录快照 | `sudo pagehub gateway reload` |

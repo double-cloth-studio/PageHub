@@ -13,7 +13,7 @@ platform:
   admin:
     bind: 127.0.0.1
     port: 8091
-  # 服务器与 WSL 共享此配置，入口另用 pagehub mode 选择。
+  # Linux 与 WSL 2 共用此配置。直连用 pagehub mode server，穿透用 pagehub mode tunnel。
   # 兼容已有的外部隧道配置，使用平台管理的入口时省略下面三项。
   # tunnel:
   #   provider: sakurafrp

@@ -92,7 +92,13 @@ case "$command" in
     runner "$command" "$@" --approved-sha256 "$digest"
     ;;
   logs)
-    case "${1:-}" in server|wsl) journalctl -u "pagehub-$1" -n 100 --no-pager ;; gateway|portal) platform_compose "$1" logs --tail 100 ;; manager|runner|social|updater) journalctl -u "pagehub-$1" -n 100 --no-pager ;; *) runner logs "$@" ;; esac
+    case "${1:-}" in
+      server|tunnel|wsl) journalctl -u "pagehub-$(entrypoint_key "$1")" -n 100 --no-pager ;;
+      gateway|portal) platform_compose "$1" logs --tail 100 ;;
+      manager|runner|social|updater) journalctl -u "pagehub-$1" -n 100 --no-pager ;;
+      --app) shift; runner logs "$@" ;;
+      *) runner logs "$@" ;;
+    esac
     ;;
   platform-update) bash "$PAGEHUB_ROOT/current/scripts/update.sh" "$@" ;;
   platform-rollback)

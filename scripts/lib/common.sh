@@ -25,6 +25,21 @@ export PAGEHUB_PORTAL_IMAGE="${PAGEHUB_PORTAL_IMAGE:-pagehub-portal:0.1.0}"
 
 log() { printf '[PageHub] %s\n' "$*"; }
 die() { printf '[PageHub] %s\n' "$*" >&2; exit 1; }
+# Linux 和 WSL 2 复用同一 frpc。磁盘、服务名及传给旧发行版的参数沿用 wsl，允许原地回滚。
+entrypoint_key() {
+  case "$1" in
+    server|local) printf '%s\n' "$1" ;;
+    tunnel|wsl) printf 'wsl\n' ;;
+    *) return 1 ;;
+  esac
+}
+entrypoint_label() {
+  if [[ "$1" == wsl ]]; then printf 'tunnel\n'; else printf '%s\n' "$1"; fi
+}
+check_tunnel_client() {
+  [[ -x /usr/local/bin/frpc ]] && /usr/local/bin/frpc -V 2>&1 | grep -qi sakura ||
+    die '请安装 SakuraFrp 官方客户端 /usr/local/bin/frpc'
+}
 check_install_endpoints() {
   local port origin_pattern='^https?://([a-zA-Z0-9.-]+|\[([a-fA-F0-9:.]+)\])(:0*([1-9][0-9]{0,4}))?$'
   for port in "$PAGEHUB_GATEWAY_PORT" "$PAGEHUB_ADMIN_PORT"; do

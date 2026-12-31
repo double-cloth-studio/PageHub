@@ -15,11 +15,10 @@ if [[ "${1:-}" == export ]]; then
   exit 0
 fi
 [[ "${1:-}" == --restore && ( $# == 4 || $# == 6 ) && "$3" == --sha256 ]] ||
-  die '用法: install.sh --restore <迁移包.tar> --sha256 <可信摘要> [--mode local|server|wsl]'
+  die '用法: install.sh --restore <迁移包.tar> --sha256 <可信摘要> [--mode local|server|tunnel|wsl]'
 mode=local
 if [[ $# == 6 ]]; then
-  [[ "$5" == --mode && "$6" =~ ^(server|wsl|local)$ ]] || die '入口模式无效'
-  mode="$6"
+  [[ "$5" == --mode ]] && mode="$(entrypoint_key "$6")" || die '入口模式无效'
 fi
 exec 8>/run/lock/pagehub-transfer.lock
 flock -n 8 || die '另一恢复任务正在执行'
@@ -44,9 +43,9 @@ if [[ -n "${PAGEHUB_CONFIG_FILE:-}" ]]; then
   "$stage/current/bin/pagehub-runner" desired bootstrap-env -c "$stage/desired.yaml" >/dev/null
 fi
 if [[ "$mode" == wsl ]]; then
-  [[ -x /usr/local/bin/frpc && ( -s "$stage/secrets/natfrp.env" || -t 0 ) ]] ||
-    die '请先准备 SakuraFrp 客户端和凭据，或用 local 恢复后再配置入口'
-  /usr/local/bin/frpc -V 2>&1 | grep -qi sakura || die '请安装 SakuraFrp 官方客户端'
+  check_tunnel_client
+  [[ -s "$stage/secrets/natfrp.env" || -t 0 ]] ||
+    die '请先准备 SakuraFrp 凭据，或用 local 恢复后再配置入口'
 fi
 if [[ "$mode" != local && "$PAGEHUB_PUBLIC_ORIGIN" != https://* ]]; then die '托管入口需要 HTTPS'; fi
 python3 -B "$PAGEHUB_SOURCE/scripts/transfer.py" check "$stage"
@@ -84,4 +83,4 @@ bash "$PAGEHUB_SOURCE/scripts/start-services.sh"
 flock -u 9
 systemctl start pagehub.service
 if [[ "$mode" != local ]]; then bash "$PAGEHUB_SOURCE/pagehub.sh" mode "$mode"; fi
-log "迁移完成，当前入口 $mode，请核对 pagehub status 和公网域名"
+log "迁移完成，当前入口 $(entrypoint_label "$mode")，请核对 pagehub status 和公网域名"

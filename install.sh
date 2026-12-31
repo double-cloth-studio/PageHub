@@ -14,15 +14,16 @@ apply_options=()
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --mode)
-      [[ $# -ge 2 && "$2" =~ ^(local|server|wsl)$ ]] || die '需要入口模式 local、server 或 wsl'
-      entry_mode="$2"; shift 2 ;;
+      entry_mode="$(entrypoint_key "${2:-}")" || die '需要入口模式 local、server、tunnel 或 wsl'
+      shift 2 ;;
     -c|--config) [[ $# -ge 2 ]] || die '需要配置文件路径'; config_file="$(realpath -- "$2")"; shift 2 ;;
     --approved-plan) [[ $# -ge 2 ]] || die '需要计划摘要'; apply_options+=(--approved-plan "$2"); shift 2 ;;
     --adopt) apply_options+=(--adopt); shift ;;
-    *) die '用法: install.sh [--mode local|server|wsl] [-c pagehub.yaml] [--approved-plan <摘要>] [--adopt]' ;;
+    *) die '用法: install.sh [--mode local|server|tunnel|wsl] [-c pagehub.yaml] [--approved-plan <摘要>] [--adopt]' ;;
   esac
 done
 if [[ -z "$config_file" && ${#apply_options[@]} -gt 0 ]]; then die '--approved-plan 和 --adopt 需要 --config'; fi
+if [[ "$entry_mode" == wsl ]]; then check_tunnel_client; fi
 if [[ -f "$PAGEHUB_SOURCE/offline.env" ]]; then
   set -a
   source "$PAGEHUB_SOURCE/offline.env"
