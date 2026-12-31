@@ -1,7 +1,9 @@
 package presentation
 
 import (
+	"encoding/json"
 	"errors"
+	"os"
 	"runtime"
 	"testing"
 	"time"
@@ -9,6 +11,21 @@ import (
 	"github.com/double-cloth-studio/PageHub/backend/internal/manifests"
 	"github.com/double-cloth-studio/PageHub/backend/internal/registry"
 )
+
+func TestDefaultProfileMatchesExample(t *testing.T) {
+	data, err := os.ReadFile("../../../config/settings.example.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var example struct{ Profile Profile }
+	if err := json.Unmarshal(data, &example); err != nil {
+		t.Fatal(err)
+	}
+	settings, err := Public(registry.Store{Root: t.TempDir()})
+	if err != nil || !sameProfile(settings.Profile, example.Profile) {
+		t.Fatalf("默认公开资料与配置示例不一致 %v %v", settings.Profile, err)
+	}
+}
 
 func TestOfflineApprovalBoundToCurrentVersion(t *testing.T) {
 	store := registry.Store{Root: t.TempDir()}

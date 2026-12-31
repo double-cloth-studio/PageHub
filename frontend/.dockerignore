@@ -1,5 +1,6 @@
 node_modules
 dist
+public/assets/avatar.webp
 .env
 .env.*
 *.log

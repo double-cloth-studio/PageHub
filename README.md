@@ -6,7 +6,7 @@ PageHub 是一个自托管的项目门户。用一个域名就能访问静态网
 
 [在线体验](https://double-cloth-studio.github.io/PageHub/) · [公网直连](#服务器部署) · [Linux 内网穿透](#linux-内网穿透) · [WSL 部署](#wsl-部署) · [热切换与换机](#热切换与换机) · [接入项目](#接入项目) · [运维命令](#运维命令)
 
-![PageHub 首页实机截图，山峰与湖面倒影映在方格棋盘上，展示个人资料、自动贪吃蛇、项目入口和模拟服务状态](docs/images/pagehub.png)
+![PageHub 首页实机截图，山峰与湖面倒影映在方格棋盘上，展示个人资料、自动贪吃蛇、项目入口和模拟服务状态](docs/images/portal.png)
 
 ## 本地体验
 
@@ -176,6 +176,12 @@ sudo bash install.sh --restore /root/pagehub.tar --sha256 "$TRUSTED_SHA256" --mo
 - **单镜像**可跟踪 `ghcr.io/owner/image:stable` 等公开标签。也可从仓库或 Release 读取声明了固定镜像的 PageHub 安装包。不会直接加载未经审核的 Docker 镜像转储。
 
 已登记 GitHub 来源的应用在部署方式下显示「一键更新」。点击后从原来源获取候选版本，核对提交或摘要并确认审批，内容相同会直接提示。来源和版本与应用一起登记，上传的应用须在编辑页改用 GitHub 来源才能跟踪上游。非卷应用可在审批页确认已验证的外部备份和维护窗口。卷应用仍需核对备份归档与恢复演练，详见[维护收据要求](docs/BACKUP_AND_RECOVERY.md#应用包的维护收据)。两种 Git 托管预设使用 [Git 托管更新流程](#git-托管与平台更新)。
+
+### 设置首页资料
+
+首次使用时，首页显示 PageHub 和像素山湖头像，GitHub 按钮指向 GitHub 首页。在「展示配置 → 个人资料」修改名称、签名和头像，点击「保存修改」即可生效。要更换 GitHub 链接，可在「配置迁移」导出个人资料，修改 `profile.githubUrl` 后再导入。
+
+正式部署将资料保存在 `state/portal/`。本地导出的配置可放在 `config/profile.local.json`，Git 会忽略该文件。需要使用时通过「配置迁移」导入。静态示例刷新后恢复默认资料。
 
 ### 设置首页背景
 

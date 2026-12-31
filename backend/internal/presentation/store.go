@@ -95,8 +95,8 @@ func Load(store registry.Store) (Settings, error) {
 
 func defaults(store registry.Store) (Settings, error) {
 	settings := Settings{SchemaVersion: 1, Projects: []Project{}, Profile: Profile{
-		Name: "Double Cloth", Signature: "Explore. Build. Create.", AvatarPath: "/assets/avatar.webp",
-		BackgroundPaths: []string{}, GithubURL: "https://github.com/double-cloth-studio",
+		Name: "PageHub", Signature: "Explore. Build. Create.", AvatarPath: "/assets/default-avatar.webp",
+		BackgroundPaths: []string{}, GithubURL: "https://github.com",
 	}}
 	apps, loadErr := store.Load()
 	if loadErr != nil {

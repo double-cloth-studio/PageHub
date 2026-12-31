@@ -15,6 +15,10 @@ __pycache__/
 /config/apps.yaml
 /config/pagehub.env
 /config/pagehub.yaml
+/config/*.local.json
+/pagehub-settings.json
+/frontend/public/assets/avatar.webp
+/docs/images/pagehub.png
 /config/offline-images.json
 /runtime.env
 /offline.env

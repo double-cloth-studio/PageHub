@@ -678,7 +678,7 @@ onBeforeUnmount(() => {
       >
         <main ref="hero" class="home-hero">
           <div class="hero-group avatar-group">
-            <button class="avatar-button" aria-label="工作室头像" @click="avatarClick">
+            <button class="avatar-button" aria-label="个人头像" @click="avatarClick">
               <img
                 :src="assetUrl(settings.profile.avatarPath)"
                 width="108"

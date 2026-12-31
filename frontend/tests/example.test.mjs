@@ -245,6 +245,9 @@ test("示例支持任意静态子路径，正式构建不包含演示模块", as
   for (const mode of ["production", "example"]) {
     const outDir = join(root, mode);
     const result = await build({ mode, logLevel: "error", build: { outDir, emptyOutDir: true } });
+    const assets = await readdir(join(outDir, "assets"));
+    assert.ok(assets.includes("default-avatar.webp"));
+    assert.ok(!assets.includes("avatar.webp"), "构建产物不应包含本地头像");
     const modules = result.output
       .filter((chunk) => chunk.type === "chunk")
       .flatMap((chunk) => chunk.moduleIds);

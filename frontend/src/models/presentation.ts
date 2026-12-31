@@ -51,11 +51,11 @@ export const defaultPresentation: Presentation = {
   schemaVersion: 1,
   revision: 0,
   profile: {
-    name: "Double Cloth",
+    name: "PageHub",
     signature: "Explore. Build. Create.",
-    avatarPath: "/assets/avatar.webp",
+    avatarPath: "/assets/default-avatar.webp",
     backgroundPaths: [],
-    githubUrl: "https://github.com/double-cloth-studio",
+    githubUrl: "https://github.com",
   },
   projects: [],
 };
