@@ -1,6 +1,7 @@
 package registry
 
 import (
+	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -134,6 +135,10 @@ func (s Store) Load() (Registry, error) {
 	}
 	if err != nil {
 		return r, err
+	}
+	// Record 较大，按清单键出现次数预留有限容量。历史版本和不同排版只影响估算。
+	if n := bytes.Count(b, []byte(`"manifest":`)); n > 1 {
+		r.Apps = make([]Record, 0, min(n, 500))
 	}
 	err = json.Unmarshal(b, &r)
 	if err == nil && r.SchemaVersion != 1 {
