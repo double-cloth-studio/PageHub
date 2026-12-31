@@ -81,6 +81,41 @@ curl() {
   [[ "$*" != *"${FAIL_PROBE:-no-failure}"* ]]
 }
 SH
+# 固定到解包副本和临时输出目录，禁止调用主机上的 systemctl。
+units="$work/units"
+commands="$work/commands"
+mkdir -p "$units" "$commands" "$PAGEHUB_ROOT/current/infrastructure"
+cp -r "$work/unpacked/infrastructure/systemd" "$PAGEHUB_ROOT/current/infrastructure/"
+sed -e "s|/etc/systemd/system|$units|g" -e "s|/usr/local/bin|$commands|g" \
+  "$scripts/enable-autostart.sh" > "$scripts/test-autostart.sh"
+if grep -Eq '/etc/systemd/system|/usr/local/bin' "$scripts/test-autostart.sh"; then die '未隔离系统安装路径'; fi
+cat >> "$scripts/lib/common.sh" <<'SH'
+systemd-analyze() {
+  [[ "$1" == verify && $# == 8 ]] || return 1
+  shift
+  for unit in "$@"; do [[ -s "$unit" ]] || return 1; done
+  [[ "${FAIL_VERIFY:-}" != true ]]
+}
+SH
+printf 'original\n' > "$units/pagehub.service"
+printf 'original\n' > "$commands/pagehub"
+if FAIL_VERIFY=true bash "$scripts/test-autostart.sh" 2>"$work/error"; then die '不应安装校验失败的单元'; fi
+grep -Fxq original "$units/pagehub.service" && grep -Fxq original "$commands/pagehub" || die '校验失败覆盖了原单元或命令'
+[[ ! -e "$PAGEHUB_ROOT/state/units" && ! -e "$units/pagehub-runner.service" ]] || die '校验失败仍启用了服务'
+mkdir "$units/pagehub-wsl.service"
+if bash "$scripts/test-autostart.sh" 2>"$work/error"; then die '拒绝覆盖异常单元路径'; fi
+[[ ! -e "$units/pagehub-manager.service" ]] || die '目标异常时单元被部分替换'
+rmdir "$units/pagehub-wsl.service"
+bash "$scripts/test-autostart.sh"
+grep -Fq "$PAGEHUB_ROOT/current/bin/pagehub-runner serve" "$units/pagehub-runner.service"
+grep -Fq "$PAGEHUB_ROOT/current/pagehub.sh" "$commands/pagehub"
+printf 'echo "$PAGEHUB_ROOT $1"\n' > "$PAGEHUB_ROOT/current/pagehub.sh"
+[[ "$(PAGEHUB_ROOT= bash "$commands/pagehub" status)" == "$PAGEHUB_ROOT status" ]] || die '命令入口没有传递根目录和参数'
+[[ -x "$commands/pagehub" && "$(find "$units" "$commands" -name '.pagehub-*' -print -quit)" == "" ]]
+grep -Fxq daemon-reload "$PAGEHUB_ROOT/state/units"
+rm -f -- "$PAGEHUB_ROOT/state/units"
+mv "$PAGEHUB_ROOT/current" "$work/verified-services"
+
 for name in current previous candidate; do
   release="$PAGEHUB_ROOT/releases/$name"
   mkdir -p "$release/"{bin,scripts}
