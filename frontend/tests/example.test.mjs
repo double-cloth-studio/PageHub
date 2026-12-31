@@ -50,10 +50,17 @@ test("静态示例在标签页内完成管理、展示和弹幕操作，刷新�
   const auth = csrf;
   const cert = await request("/admin/api/certificate", auth);
   assert.equal(cert.can_renew, true);
+  assert.deepEqual(cert.events.map(event => event.message), ["证书签发成功", "开始申请证书"]);
+  assert.equal(cert.events[0].at, cert.not_before);
   const renew = { confirm_id: "self", password: "example", approved_plan_sha256: cert.fingerprint };
   await assert.rejects(runAction("self", "cert-renew", auth, { ...renew, password: "" }), { status: 409 });
   await runAction("self", "cert-renew", auth, renew);
-  assert.equal((await request("/admin/api/certificate", auth)).can_renew, false);
+  const renewed = await request("/admin/api/certificate", auth);
+  assert.equal(renewed.can_renew, false);
+  assert.deepEqual(renewed.events.slice(2), cert.events);
+  assert.deepEqual(renewed.events.slice(0, 2).map(event => event.message), ["证书续期成功", "开始续期"]);
+  assert.deepEqual(renewed.last_renewal, renewed.events[0]);
+  assert.ok(renewed.events.every((event, i) => !i || event.at < renewed.events[i - 1].at));
   await assert.rejects(runAction("self", "cert-renew", auth, renew), { status: 409 });
   const { entries } = await loadCatalog(auth, signal);
   const gallery = entries.find(a => a.id === "gallery");

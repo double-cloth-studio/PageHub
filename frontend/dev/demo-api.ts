@@ -250,8 +250,12 @@ export function createDemoApi({
   }
   let lastSent = 0;
   let enabled = true;
-  let renewed = false;
-  let certTime = Date.now();
+  const issuedAt = Date.now() - 78 * 86400000;
+  let renewedAt = 0;
+  const certEvents = [
+    { at: new Date(issuedAt).toISOString(), message: "证书签发成功" },
+    { at: new Date(issuedAt - 42000).toISOString(), message: "开始申请证书" },
+  ];
   const platform = {
     id: "self",
     path: "/",
@@ -571,21 +575,25 @@ export function createDemoApi({
     }
 
     if (get && url === "/admin/api/certificate") {
+      const renewed = !!renewedAt;
       const days = renewed ? 89 : 12;
-      const event = { at: new Date(certTime).toISOString(), message: renewed ? "证书续期成功" : "证书签发成功" };
+      const start = renewedAt || issuedAt;
       return Response.json({
         domain: "hub.example.org", port: 63445, mode: "tunnel", method: "cloudflare",
         issuer: "演示签发机构", days, verified: true, automatic: true, can_renew: !renewed,
-        not_before: new Date(certTime - (90 - days) * 86400000).toISOString(),
-        not_after: new Date(certTime + days * 86400000).toISOString(),
-        fingerprint: (renewed ? "d" : "c").repeat(64), events: [event], last_renewal: renewed ? event : undefined,
+        not_before: new Date(start).toISOString(),
+        not_after: new Date(start + 90 * 86400000).toISOString(),
+        fingerprint: (renewed ? "d" : "c").repeat(64), events: certEvents, last_renewal: renewed ? certEvents[0] : undefined,
       });
     }
     if (method === "POST" && url === "/admin/api/apps/self/cert-renew") {
-      if (renewed || payload.confirm_id !== "self" || !payload.password || payload.approved_plan_sha256 !== "c".repeat(64))
+      if (renewedAt || payload.confirm_id !== "self" || !payload.password || payload.approved_plan_sha256 !== "c".repeat(64))
         return failure(409, "请检查证书并确认目标");
-      renewed = true;
-      certTime = Date.now();
+      renewedAt = Date.now();
+      certEvents.unshift(
+        { at: new Date(renewedAt).toISOString(), message: "证书续期成功" },
+        { at: new Date(renewedAt - 18000).toISOString(), message: "开始续期" },
+      );
       return record("self", "cert-renew");
     }
     const match = url.match(/^\/(?:admin|_pagehub)\/api\/apps\/([^/]+)\/([^/]+)$/);
