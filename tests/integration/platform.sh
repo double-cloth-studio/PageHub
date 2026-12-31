@@ -28,7 +28,8 @@ mkdir "$work/src" "$work/unpacked"
 copy_release_source "$work/src"
 export PAGEHUB_SOURCE="$work/src"
 mkdir -p "$work/src/"{images,bin,frontend/dist,frontend/node_modules}
-for path in config/settings.local.json config/certificate.json frontend/public/assets/avatar.webp docs/images/pagehub.png \
+for path in config/settings.local.json config/profile.local.json config/managed-apps.yaml config/certificate.json \
+  frontend/public/assets/avatar.webp docs/images/pagehub.png \
   pagehub.yaml .env frontend/.env.local config/apps.yaml config/pagehub.env backend/dev.key frontend/private.pem scripts/local.pyc \
   runtime.env offline.env images/runtime.tar bin/other frontend/dist/index.html frontend/node_modules/local; do
   printf 'fixture\n' > "$work/src/$path"
@@ -36,16 +37,19 @@ done
 bash "$work/src/scripts/package-release.sh" source
 (cd "$work/src/dist" && sha256sum --check ./*.sha256)
 tar -C "$work/unpacked" -xzf "$work/src"/dist/*.tar.gz
-for path in config/settings.local.json config/certificate.json frontend/public/assets/avatar.webp docs/images/pagehub.png \
+for path in config/settings.local.json config/profile.local.json config/managed-apps.yaml config/certificate.json \
+  frontend/public/assets/avatar.webp docs/images/pagehub.png \
   pagehub.yaml .env frontend/.env.local config/apps.yaml config/pagehub.env backend/dev.key frontend/private.pem scripts/local.pyc \
   runtime.env offline.env images bin frontend/dist frontend/node_modules; do
   [[ ! -e "$work/unpacked/$path" ]] || die "源码包泄露本机文件 $path"
 done
-for path in .env.example apps/_template/.env.example apps/examples/static-site/dist/index.html \
+for path in VERSION .env.example apps/_template/.env.example apps/examples/static-site/dist/index.html \
+  config/pagehub.yaml.example config/managed-apps.yaml.example config/schema/pagehub.schema.json \
   scripts/lib/release.sh scripts/go-version.sh install.sh source-version.json backend/go.mod \
   infrastructure/https/go.mod infrastructure/https/go.sum config/certificate.json.example config/schema/certificate.schema.json \
   scripts/https.sh scripts/cert.sh package.json frontend/dev/example.mjs config/settings.example.json frontend/public/assets/default-avatar.webp; do
   [[ -f "$work/unpacked/$path" ]] || die "源码包缺少 $path"
+  cmp -- "$work/src/$path" "$work/unpacked/$path" || die "源码包内容不一致 $path"
 done
 version="$(bash "$work/unpacked/scripts/go-version.sh")"
 grep -Fxq "toolchain go$version" "$work/unpacked/backend/go.mod"
