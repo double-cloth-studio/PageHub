@@ -18,6 +18,7 @@ import (
 const MaxArchive = 64 << 20
 const MaxExpanded = 256 << 20
 const MaxFiles = 10000
+const MaxCompressionRatio = 200
 
 type extractor struct {
 	root        *os.Root
@@ -164,7 +165,7 @@ func extract(ctx context.Context, archive, destination string, source bool) (str
 			if file.Mode()&os.ModeType != 0 && !file.FileInfo().IsDir() {
 				return "", errors.New("归档禁止链接与特殊文件")
 			}
-			if file.UncompressedSize64 > uint64(MaxExpanded) || file.UncompressedSize64 > max(file.CompressedSize64, 1)*200 {
+			if file.UncompressedSize64 > uint64(MaxExpanded) || file.UncompressedSize64 > max(file.CompressedSize64, 1)*MaxCompressionRatio {
 				return "", errors.New("归档压缩比过高")
 			}
 			r, err := file.Open()
@@ -205,7 +206,7 @@ func extract(ctx context.Context, archive, destination string, source bool) (str
 			if err = e.add(ctx, header.Name, header.Size, header.Typeflag == tar.TypeDir, header.Mode&0111 != 0, tr); err != nil {
 				return "", err
 			}
-			if e.bytes > st.Size()*200 {
+			if e.bytes > st.Size()*MaxCompressionRatio {
 				return "", errors.New("归档压缩比过高")
 			}
 		}

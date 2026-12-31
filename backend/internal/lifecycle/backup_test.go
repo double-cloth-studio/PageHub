@@ -41,6 +41,8 @@ func TestStaticBackupAndVerify(t *testing.T) {
 	}
 	write("app.yaml", manifest)
 	write("dist/index.html", "demo")
+	repeated := strings.Repeat("abcd", 1<<18)
+	write("dist/repeated.txt", repeated)
 	if err = os.Mkdir(filepath.Join(a.Directory, "dist", "empty"), 0755); err != nil {
 		t.Fatal(err)
 	}
@@ -71,6 +73,9 @@ func TestStaticBackupAndVerify(t *testing.T) {
 	}
 	if info, err := os.Stat(filepath.Join(stage, "dist", "empty")); err != nil || !info.IsDir() {
 		t.Fatalf("空目录在备份恢复后丢失 %v", err)
+	}
+	if data, err := os.ReadFile(filepath.Join(stage, "dist", "repeated.txt")); err != nil || string(data) != repeated {
+		t.Fatalf("高重复内容未正确恢复 %v", err)
 	}
 	write("app.yaml", strings.Replace(manifest, "id: demo", "id: other", 1))
 	otherDir, err := service.backupLocked(t.Context(), a, false)

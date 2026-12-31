@@ -2,6 +2,7 @@ package lifecycle
 
 import (
 	"archive/zip"
+	"compress/flate"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -69,14 +70,50 @@ func (s Service) backupLocked(ctx context.Context, a registry.Record, requireSto
 	return dest, err
 }
 
-func backupStatic(ctx context.Context, content, destination string) (string, error) {
+func backupStatic(ctx context.Context, content, destination string) (digest string, err error) {
 	file, err := os.OpenFile(destination, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
 	if err != nil {
 		return "", err
 	}
+	defer func() { err = errors.Join(err, file.Close()) }()
 	h := sha256.New()
-	writer := zip.NewWriter(io.MultiWriter(file, h))
-	err = filepath.WalkDir(content, func(path string, entry os.DirEntry, walkErr error) error {
+	var limited map[string]bool
+	for {
+		retry, err := writeStaticZip(ctx, content, io.MultiWriter(file, h), limited)
+		if err != nil {
+			return "", err
+		}
+		if len(retry) == 0 {
+			break
+		}
+		if limited != nil {
+			return "", errors.New("静态备份超过恢复压缩比限制")
+		}
+		// 在应用锁内仅重试一次，改用纯 Huffman 编码限制高重复文件的压缩比。
+		limited = retry
+		if _, err = file.Seek(0, io.SeekStart); err != nil {
+			return "", err
+		}
+		if err = file.Truncate(0); err != nil {
+			return "", err
+		}
+		h.Reset()
+	}
+	info, err := file.Stat()
+	if err != nil {
+		return "", err
+	}
+	if info.Size() > importer.MaxArchive {
+		return "", errors.New("静态备份超过恢复包大小限制")
+	}
+	return hex.EncodeToString(h.Sum(nil)), nil
+}
+
+func writeStaticZip(ctx context.Context, content string, dest io.Writer, limited map[string]bool) (map[string]bool, error) {
+	writer := zip.NewWriter(dest)
+	var headers []*zip.FileHeader
+	remaining := int64(importer.MaxExpanded)
+	err := filepath.WalkDir(content, func(path string, entry os.DirEntry, walkErr error) error {
 		if walkErr != nil {
 			return walkErr
 		}
@@ -93,34 +130,55 @@ func backupStatic(ctx context.Context, content, destination string) (string, err
 		if strings.HasPrefix(rel, "pagehub.") {
 			return nil
 		}
+		header := &zip.FileHeader{Name: filepath.ToSlash(rel), Method: zip.Deflate}
 		if entry.IsDir() {
 			// 非空目录可由子项重建，避免显式目录项挤占归档文件数限额。
 			children, err := os.ReadDir(path)
 			if err != nil || len(children) != 0 {
 				return err
 			}
-			_, err = writer.Create(filepath.ToSlash(rel) + "/")
-			return err
-		}
-		if !entry.Type().IsRegular() {
+			header.Name += "/"
+		} else if !entry.Type().IsRegular() {
 			return errors.New("备份目录含特殊文件")
 		}
-		output, err := writer.Create(filepath.ToSlash(rel))
-		if err != nil {
+		if len(headers) >= importer.MaxFiles {
+			return errors.New("静态备份超过恢复包文件数限制")
+		}
+		headers = append(headers, header)
+		if limited[header.Name] {
+			writer.RegisterCompressor(zip.Deflate, func(w io.Writer) (io.WriteCloser, error) {
+				return flate.NewWriter(w, flate.HuffmanOnly)
+			})
+			defer writer.RegisterCompressor(zip.Deflate, nil)
+		}
+		output, err := writer.CreateHeader(header)
+		if err != nil || entry.IsDir() {
 			return err
 		}
 		input, err := os.Open(path)
 		if err != nil {
 			return err
 		}
-		defer input.Close()
-		_, err = io.Copy(output, input)
-		return err
+		n, copyErr := io.Copy(output, io.LimitReader(input, remaining+1))
+		if err := errors.Join(copyErr, input.Close()); err != nil {
+			return err
+		}
+		remaining -= n
+		if remaining < 0 {
+			return errors.New("静态备份超过恢复包展开大小限制")
+		}
+		return ctx.Err()
 	})
-	if err = errors.Join(err, writer.Close(), file.Close()); err != nil {
-		return "", err
+	if err = errors.Join(err, writer.Close()); err != nil {
+		return nil, err
 	}
-	return hex.EncodeToString(h.Sum(nil)), nil
+	retry := make(map[string]bool)
+	for _, header := range headers {
+		if header.UncompressedSize64 > max(header.CompressedSize64, 1)*importer.MaxCompressionRatio {
+			retry[header.Name] = true
+		}
+	}
+	return retry, nil
 }
 
 var volumePattern = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9_.-]*$`)
