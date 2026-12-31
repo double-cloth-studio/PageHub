@@ -113,9 +113,16 @@ def check_member(item):
 
 def check_volume(file):
     with tarfile.open(file, "r:") as volume:
+        size = os.fstat(volume.fileobj.fileno()).st_size
         for entry in volume:
             check_member(entry)
-            require(entry.offset_data + entry.size <= file.stat().st_size, "数据卷归档损坏")
+            require(entry.offset_data + entry.size <= size, "数据卷归档损坏")
+        # tarfile 遇到第一个空块或文件末尾就结束。卷导出必须写完两个结束块，之后只允许填充。
+        require(size % tarfile.BLOCKSIZE == 0 and size - volume.offset >= 2 * tarfile.BLOCKSIZE,
+                "数据卷归档缺少完整结束标记")
+        volume.fileobj.seek(volume.offset)
+        while tail := volume.fileobj.read(65536):
+            require(not tail.strip(b"\0"), "数据卷归档尾部无效")
 
 
 def volume_tar(inventory, name, file, restore=False):
@@ -129,7 +136,6 @@ def volume_tar(inventory, name, file, restore=False):
     else:
         with file.open("xb") as stream:
             docker(*args, "-cpf", "-", ".", stdout=stream)
-        check_volume(file)
 
 
 def snapshot_volumes(stage, info):
@@ -158,6 +164,8 @@ def snapshot_volumes(stage, info):
     finally:
         if running:
             docker("start", *sorted(running))
+    for name in info["volumes"]:
+        check_volume(stage / (name + ".tar"))
 
 
 def certificate_snapshot(root):
@@ -189,13 +197,16 @@ def bundle(root, output, stage, canonical):
         require(registry.read_bytes() == snapshot, "应用登记已变化，请重试")
         portal_images(root / "state/portal")
         paths, info = inventory(root, origin, records)
+        # 在停写前排除证书与数据库故障，打包结束前仍须复核证书材料。
+        certificates = certificate_snapshot(root)
+        database = root / "state/social/messages.db"
+        require(database.is_file() and not database.is_symlink() and database.stat().st_size, "原弹幕库缺失或无效")
+        subprocess.run([root / "current/bin/pagehub-social", "backup", stage / "messages.db"], check=True)
+        database_check(stage / "messages.db")
         info.update(version=1, root=origin, machine=platform.machine(), canonical=bool(canonical))
         (stage / "transfer.json").write_text(json.dumps(info), encoding="utf-8")
         docker("image", "save", "--output", str(stage / "images.tar"), *info["images"])
         snapshot_volumes(stage, info)
-        require((root / "state/social/messages.db").is_file(), "原弹幕库缺失")
-        subprocess.run([root / "current/bin/pagehub-social", "backup", stage / "messages.db"], check=True)
-        database_check(stage / "messages.db")
 
         def safe(item):
             if item.name == "secrets/admin.token":
@@ -215,7 +226,6 @@ def bundle(root, output, stage, canonical):
             for relative in ["config", "secrets", "state/portal", "state/offline", "state/install-state.json"]:
                 add(root / relative, relative)
             # 只迁移 CertMagic 的账户和证书，不复制活动套接字、锁及 OCSP 缓存。
-            certificates = certificate_snapshot(root)
             for relative in ["state/https/caddy/acme", "state/https/caddy/certificates"]:
                 source = root / relative
                 if source.is_dir():

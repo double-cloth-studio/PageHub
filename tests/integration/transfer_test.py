@@ -111,6 +111,37 @@ class TransferTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "签发或续期"):
             self.pack()
         self.assertFalse(self.archive.exists())
+        self.assertFalse(self.calls)
+
+    def test_invalid_database_before_stop(self):
+        with patch.object(transfer, "database_check", side_effect=ValueError("弹幕快照损坏")), \
+             self.assertRaisesRegex(ValueError, "弹幕快照损坏"):
+            self.pack()
+        self.assertFalse(self.calls)
+        self.assertFalse(self.archive.exists())
+
+    def test_check_volume_after_restart(self):
+        checked = []
+
+        def check(file):
+            self.assertIn(("start", "demo-container"), self.calls)
+            checked.append(file.name)
+            raise ValueError("数据卷归档损坏")
+
+        with patch.object(transfer, "check_volume", check), self.assertRaisesRegex(ValueError, "数据卷归档损坏"):
+            self.pack()
+        self.assertEqual(checked, ["pagehub-demo_db.tar"])
+        self.assertFalse(self.archive.exists())
+
+    def test_check_volume_end(self):
+        with tarfile.open(self.archive, "w") as archive:
+            archive.addfile(tarfile.TarInfo("empty"))
+        valid = self.archive.read_bytes()
+        transfer.check_volume(self.archive)
+        for invalid in (valid[:512], valid[:1024], valid + b"unexpected"):
+            self.archive.write_bytes(invalid)
+            with self.assertRaisesRegex(ValueError, "数据卷归档"):
+                transfer.check_volume(self.archive)
 
     def test_refuse_changed_key(self):
         snapshot = transfer.certificate_snapshot
