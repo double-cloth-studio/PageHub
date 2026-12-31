@@ -19,7 +19,6 @@ type Service struct {
 	ExpectedFingerprint string
 	ConfigPath          string
 	terminal            *docker.Terminal
-	fromManager         bool
 }
 
 func (s Service) checkRecord(a registry.Record) error {
@@ -104,7 +103,7 @@ func (s Service) plan(ctx context.Context, c desired.Config, opts planOptions) (
 			}
 			if existing != nil {
 				if !opts.adopt {
-					return p, errors.New("发现现有日记项目，必须用 --adopt 审核原镜像和真实 runtime 卷")
+					return p, errors.New("发现现有 Compose 项目，必须用 --adopt 审核原镜像和实际数据卷")
 				}
 				change.AdoptionSHA256 = desired.Digest(existing)
 				change.CurrentImage = existing.Image
@@ -161,7 +160,7 @@ func (s Service) localChanges(c desired.Config, adopt bool) ([]Change, error) {
 			change.Action = "noop"
 		}
 		if a.Deployment.Driver == "managed-compose" {
-			change.Volume = a.Deployment.Project + "_" + a.Persistence.Volume
+			change.Volume = a.VolumeName()
 		}
 		for _, old := range r.Apps {
 			// 禁用项只协调自身已托管的部署，不接管或停用其他已有项目。
@@ -185,8 +184,12 @@ func (s Service) localChanges(c desired.Config, adopt bool) ([]Change, error) {
 				change.Action = "adopt"
 				continue
 			}
-			if old.Managed.Config.Deployment.Driver != a.Deployment.Driver || old.Project != expectedProject || old.Managed.Config.Source.Repository != a.Source.Repository {
-				return nil, errors.New("驱动、项目名或仓库变更需要独立迁移")
+			frozen, err := old.FrozenConfig()
+			if err != nil {
+				return nil, err
+			}
+			if frozen.Deployment.Driver != a.Deployment.Driver || old.Project != expectedProject || frozen.Source.Repository != a.Source.Repository || frozen.Deployment.Service != a.Deployment.Service || frozen.Persistence != a.Persistence {
+				return nil, errors.New("驱动、项目名、服务、持久卷或仓库变更需要独立迁移")
 			}
 			change.CurrentCommit = old.Managed.Commit
 			change.TargetCommit = change.CurrentCommit

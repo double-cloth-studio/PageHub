@@ -91,11 +91,11 @@ func TestRunnerResponseBoundary(t *testing.T) {
 
 func TestCatalogAppLinksOnAdminPort(t *testing.T) {
 	store := registry.Store{Root: t.TempDir()}
-	app := registry.Record{Manifest: manifests.Manifest{ID: "travel-diary", Path: "/family/diary/", Visibility: "public"}}
+	app := registry.Record{Manifest: manifests.Manifest{ID: "team-board", Path: "/family/board/", Visibility: "public"}}
 	if err := store.Save(registry.Registry{SchemaVersion: 1, Apps: []registry.Record{app}}); err != nil {
 		t.Fatal(err)
 	}
-	m := Manager{Store: store, PublicOrigin: "https://diary.example:63445"}
+	m := Manager{Store: store, PublicOrigin: "https://board.example:63445"}
 	authorize := testSession(t, &m)
 	admin := m.Admin()
 	for _, tc := range []struct {
@@ -103,8 +103,8 @@ func TestCatalogAppLinksOnAdminPort(t *testing.T) {
 		path    string
 		wantURL string
 	}{
-		{admin, "/admin/api/apps", "https://diary.example:63445/family/diary/"},
-		{admin, "/_pagehub/api/apps", "https://diary.example:63445/family/diary/"},
+		{admin, "/admin/api/apps", "https://board.example:63445/family/board/"},
+		{admin, "/_pagehub/api/apps", "https://board.example:63445/family/board/"},
 		{m.Public(), "/_pagehub/api/apps", ""},
 	} {
 		r := httptest.NewRequest(http.MethodGet, "http://localhost"+tc.path, nil)

@@ -183,7 +183,7 @@ func (m *Manager) registrationRoutes(mux *http.ServeMux) {
 		}
 		payload, _ := json.Marshal(approval.registrationRequest)
 		c := approval.Change
-		interactive := c.Mode == "create" && (c.Type == "managed-compose" || c.Startup != "manual" && slices.Contains([]string{"node", "compose", "image"}, c.Type))
+		interactive := c.Mode == "create" && c.Startup != "manual" && slices.Contains([]string{"node", "compose", "image", "managed-compose"}, c.Type)
 		m.queueJob(w, c.ID, c.action(), "/registrations/apply", payload, interactive)
 	})
 }
@@ -268,9 +268,9 @@ func (s *archiveStore) run(ctx context.Context, service lifecycle.Service, req r
 			return plan, errors.New("托管项目请使用托管卸载或编辑入口")
 		}
 		svc := managed.Service{Legacy: service}
-		candidate, e := svc.PreviewApp(ctx, managed.AppEdit{ID: c.ID, Driver: c.Type, Name: c.Name, Description: c.Description, Path: c.Path, Startup: c.Startup, Branch: c.Branch, Create: c.Mode == "create"})
+		candidate, e := svc.PreviewApp(ctx, managed.AppEdit{ID: c.ID, Driver: c.Type, Name: c.Name, Description: c.Description, Path: c.Path, Startup: c.Startup, Branch: c.Branch})
 		if e != nil {
-			return plan, errors.New("无法生成托管计划，请核对来源分支、应用路径、现有工程和平台配置")
+			return plan, errors.New("请先在主机配置中审核此 ID 的 Git 来源，再核对分支、路径和工程")
 		}
 		for _, change := range candidate.Plan.Changes {
 			if change.ID == c.ID {

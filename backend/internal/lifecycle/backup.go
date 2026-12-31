@@ -258,10 +258,18 @@ func (s Service) backupVolumes(ctx context.Context, a registry.Record, dest stri
 		}
 	}
 	for _, volume := range volumes {
-		_, err = s.Adapter.Docker.Run(ctx, "", "run", "--rm", "--pull", "never", "--network", "none", "--mount", "type=volume,src="+volume+",dst=/data,readonly", "--mount", "type=bind,src="+dest+",dst=/backup", "--entrypoint", "tar", s.Gateway.Image, "-C", "/data", "-czf", "/backup/"+volume+".tar.gz", ".")
+		err = s.BackupVolume(ctx, dest, volume)
 		if err != nil {
 			return nil, err
 		}
 	}
 	return volumes, nil
+}
+
+func (s Service) BackupVolume(ctx context.Context, dest, volume string) error {
+	if !volumePattern.MatchString(volume) {
+		return errors.New("卷名无效")
+	}
+	_, err := s.Adapter.Docker.Run(ctx, "", "run", "--rm", "--pull", "never", "--network", "none", "--mount", "type=volume,src="+volume+",dst=/data,readonly,volume-nocopy", "--mount", "type=bind,src="+dest+",dst=/backup", "--entrypoint", "tar", s.Gateway.Image, "-C", "/data", "-czf", "/backup/"+volume+".tar.gz", ".")
+	return err
 }

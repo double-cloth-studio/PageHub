@@ -6,7 +6,7 @@ platform:
   branch: main
   root: /srv/pagehub
   source_dir: /srv/pagehub/sources/pagehub
-  public_origin: https://example.com:63445  # 只填协议、域名或公网 IP 和可选端口，日记要求 HTTPS
+  public_origin: https://example.com:63445  # 只填协议、域名或公网 IP 和可选端口
   gateway:
     bind: 127.0.0.1
     port: 8080
@@ -29,59 +29,5 @@ update:
   retain_releases: 3
   backup_before_update: true
 
-# 暂无托管应用时写 apps: []。已有托管应用请保留条目，停用时设置 enabled: false。
-apps:
-  - id: travel-diary
-    name: Travel Diary
-    description: 记录旅行中的见闻、照片与日记。
-    icon_path: /assets/projects/travel-diary.svg
-    enabled: true
-    path: /diary/
-    source:
-      type: git
-      repository: https://github.com/double-cloth-studio/travel-diary.git
-      branch: main
-    deployment:
-      driver: managed-compose
-      project: travel-diary
-      compose_files:
-        - compose.yaml
-        - compose.build.yaml
-        - compose.portal.yaml
-      service: app
-      upstream_port: 9000
-      ingress_alias: travel-diary
-      route_mode: strip_prefix
-    settings:
-      # Runner 根据平台地址、path 和 ingress_alias 派生 Origin、基路径和门户网络配置。
-      # settings 的值必须是字符串。请勿在此写入密码或 Token。
-      TRAVEL_WRITE_MODE: local
-      TRAVEL_MEDIA_PREVIEWS_ENABLED: 'true'
-    persistence:
-      kind: compose-volume
-      volume: runtime
-      backup_driver: travel-diary-native
-      retain_on_uninstall: true
-    startup: always
-
-  - id: whalgebra
-    name: Whalgebra
-    description: 在浏览器里完成日常计算与数学运算。
-    icon_path: /assets/projects/whalgebra.svg
-    enabled: true
-    path: /calc/
-    source:
-      type: git
-      repository: https://github.com/double-cloth-studio/Whalgebra.git
-      branch: main
-      sparse_paths:
-        - dist/Whalgebra.html
-    deployment:
-      driver: managed-static
-      publish:
-        source_file: dist/Whalgebra.html
-        target_file: index.html
-      route_mode: strip_prefix
-    persistence:
-      kind: none
-    startup: always
+# 托管 Git 项目时，参照 managed-apps.yaml.example 配置审核过的仓库与应用。
+apps: []

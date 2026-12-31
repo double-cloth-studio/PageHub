@@ -6,7 +6,7 @@ copy_release_source() {
   local -a entries=(
     LICENSE README.md VERSION install.sh pagehub.sh restart.sh uninstall.sh
     .dockerignore apps backend config/policies config/schema
-    config/apps.yaml.example config/pagehub.yaml.example config/certificate.json.example config/settings.example.json
+    config/apps.yaml.example config/pagehub.yaml.example config/managed-apps.yaml.example config/certificate.json.example config/settings.example.json
     docs frontend infrastructure scripts tests
   )
   for name in AGENTS.md DESIGN.md CLAUDE.md .github .gitattributes .gitignore package.json; do

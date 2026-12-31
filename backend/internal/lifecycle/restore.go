@@ -58,18 +58,8 @@ func (s Service) verifyBackup(ctx context.Context, a registry.Record, directory 
 		}
 	} else {
 		for file := range receipt.Files {
-			if err := validateVolumeArchive(ctx, filepath.Join(directory, file)); err != nil {
-				return nil, err
-			}
-			volume := fmt.Sprintf("pagehub-verify-%d", time.Now().UnixNano())
-			if _, err := s.Adapter.Docker.Run(ctx, "", "volume", "create", volume); err != nil {
-				return nil, err
-			}
-			result, restoreErr := s.restoreVolume(ctx, directory, file, volume)
-			cleanupCtx, cancel := context.WithTimeout(context.Background(), time.Minute)
-			_, cleanupErr := s.Adapter.Docker.Run(cleanupCtx, "", "volume", "rm", volume)
-			cancel()
-			if err := errors.Join(restoreErr, cleanupErr); err != nil {
+			result, err := s.VerifyVolumeArchive(ctx, directory, file)
+			if err != nil {
 				return nil, err
 			}
 			if err := registry.AtomicWrite(filepath.Join(directory, file+".verified-files"), result, 0600); err != nil {
@@ -79,6 +69,29 @@ func (s Service) verifyBackup(ctx context.Context, a registry.Record, directory 
 		}
 	}
 	return checksums, registry.WriteJSON(filepath.Join(directory, "verification.json"), map[string]any{"id": receipt.ID, "digest": receipt.Digest, "files": receipt.Files, "restore_verified": true, "verified_at": time.Now().UTC()}, 0600)
+}
+
+// VerifyVolumeArchive 在独立临时卷解包，返回按路径排序的文件摘要清单。
+func (s Service) VerifyVolumeArchive(ctx context.Context, directory, file string) ([]byte, error) {
+	if !volumePattern.MatchString(file) || !strings.HasSuffix(file, ".tar.gz") {
+		return nil, errors.New("卷归档文件名无效")
+	}
+	if err := validateVolumeArchive(ctx, filepath.Join(directory, file)); err != nil {
+		return nil, err
+	}
+	out, err := s.Adapter.Docker.Run(ctx, "", "volume", "create")
+	if err != nil {
+		return nil, err
+	}
+	volume := strings.TrimSpace(string(out))
+	if !volumePattern.MatchString(volume) {
+		return nil, errors.New("无法识别临时卷")
+	}
+	result, restoreErr := s.RestoreVolume(ctx, directory, file, volume)
+	cleanupCtx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
+	_, cleanupErr := s.Adapter.Docker.Run(cleanupCtx, "", "volume", "rm", volume)
+	return result, errors.Join(restoreErr, cleanupErr)
 }
 
 func (s Service) extractStatic(ctx context.Context, a registry.Record, directory, stage, expected string) error {
@@ -153,9 +166,9 @@ tar -xzf "$2"
 find . -type f -print0 | xargs -0 -r sha256sum | LC_ALL=C sort
 `
 
-func (s Service) restoreVolume(ctx context.Context, directory, file, volume string) ([]byte, error) {
+func (s Service) RestoreVolume(ctx context.Context, directory, file, volume string) ([]byte, error) {
 	return s.Adapter.Docker.Run(ctx, "", "run", "--rm", "--pull", "never", "--network", "none",
-		"--mount", "type=volume,src="+volume+",dst=/data",
+		"--mount", "type=volume,src="+volume+",dst=/data,volume-nocopy",
 		"--mount", "type=bind,src="+directory+",dst=/backup,readonly",
 		"--entrypoint", "sh", s.Gateway.Image, "-ec", restoreVolumeScript, "restore", "/data", "/backup/"+file)
 }
@@ -218,7 +231,7 @@ func (s Service) Restore(ctx context.Context, id, directory string, dry bool) (e
 		return err
 	}
 	for file := range receipt.Files {
-		result, restoreErr := s.restoreVolume(ctx, directory, file, strings.TrimSuffix(file, ".tar.gz"))
+		result, restoreErr := s.RestoreVolume(ctx, directory, file, strings.TrimSuffix(file, ".tar.gz"))
 		if restoreErr != nil {
 			return restoreErr
 		}

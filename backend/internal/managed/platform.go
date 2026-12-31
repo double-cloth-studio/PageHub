@@ -289,8 +289,8 @@ func (s Service) Doctor(ctx context.Context) error {
 	}
 	for _, a := range r.Apps {
 		if a.Managed != nil && a.Manifest.Kind == "compose" {
-			if _, err = s.Legacy.Adapter.Docker.Run(ctx, "", "volume", "inspect", a.Project+"_runtime"); err != nil {
-				return errors.New("托管 runtime 数据卷缺失，请检查备份恢复")
+			if err = s.Legacy.Adapter.CheckManagedVolume(ctx, a); err != nil {
+				return err
 			}
 		}
 	}

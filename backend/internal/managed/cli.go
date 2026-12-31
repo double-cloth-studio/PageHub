@@ -149,7 +149,7 @@ func (s Service) CLI(ctx context.Context, args []string) error {
 		}
 		s.ExpectedFingerprint = registry.Fingerprint(a)
 		if opts.Purge {
-			fmt.Fprintf(os.Stderr, "将永久删除数据卷 %s_runtime。输入应用 ID，再输入实际卷名确认\n", a.Project)
+			fmt.Fprintf(os.Stderr, "将永久删除数据卷 %s。输入应用 ID，再输入实际卷名确认\n", a.Managed.Config.VolumeName())
 			reader := bufio.NewReader(os.Stdin)
 			id, err := reader.ReadString('\n')
 			if err != nil || strings.TrimSpace(id) != opts.Target {
@@ -174,7 +174,7 @@ func (s Service) CLI(ctx context.Context, args []string) error {
 		return err
 	}
 	if command == "restore" {
-		fmt.Fprintf(os.Stderr, "将恢复 %s 的数据和密码。输入应用 ID 与 RESTORE 确认\n", opts.Target)
+		fmt.Fprintf(os.Stderr, "将恢复 %s 的持久卷数据。输入应用 ID 与 RESTORE 确认\n", opts.Target)
 		reader := bufio.NewReader(os.Stdin)
 		id, err := reader.ReadString('\n')
 		if err != nil || strings.TrimSpace(id) != opts.Target {

@@ -148,16 +148,6 @@ func (t *Terminal) connect(cmd *exec.Cmd, private bool) (<-chan error, error) {
 	return done, nil
 }
 
-func (t *Terminal) Initialize(ctx context.Context, dir string, args ...string) error {
-	session, cancel := context.WithTimeout(ctx, 5*time.Minute)
-	defer cancel()
-	done, err := t.connect(command(session, dir, args...), false)
-	if err != nil || <-done != nil {
-		return ErrTerminal
-	}
-	return nil
-}
-
 // 单服务先创建再附加启动，保留首个不带换行符的提问。多服务保留 Compose 依赖调度，并补读启动日志。
 func (t *Terminal) Start(ctx context.Context, a registry.Record, service string) (func(), error) {
 	d := Client{}

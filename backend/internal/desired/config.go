@@ -20,10 +20,11 @@ import (
 )
 
 type Config struct {
-	SchemaVersion int      `yaml:"schema_version" json:"schema_version"`
-	Platform      Platform `yaml:"platform" json:"platform"`
-	Update        Update   `yaml:"update" json:"update"`
-	Apps          []App    `yaml:"apps" json:"apps"`
+	SchemaVersion        int      `yaml:"schema_version" json:"schema_version"`
+	Platform             Platform `yaml:"platform" json:"platform"`
+	Update               Update   `yaml:"update" json:"update"`
+	ApprovedRepositories []string `yaml:"approved_repositories,omitempty" json:"approved_repositories,omitempty"`
+	Apps                 []App    `yaml:"apps" json:"apps"`
 }
 
 type Platform struct {
@@ -83,6 +84,7 @@ type Deployment struct {
 	Project      string   `yaml:"project" json:"project,omitempty"`
 	ComposeFiles []string `yaml:"compose_files" json:"compose_files,omitempty"`
 	Service      string   `yaml:"service" json:"service,omitempty"`
+	HealthPath   string   `yaml:"health_path,omitempty" json:"health_path,omitempty"`
 	UpstreamPort int      `yaml:"upstream_port" json:"upstream_port,omitempty"`
 	IngressAlias string   `yaml:"ingress_alias" json:"ingress_alias,omitempty"`
 	RouteMode    string   `yaml:"route_mode" json:"route_mode"`
@@ -97,13 +99,14 @@ type Publish struct {
 type Persistence struct {
 	Kind              string `yaml:"kind" json:"kind"`
 	Volume            string `yaml:"volume" json:"volume,omitempty"`
+	Mount             string `yaml:"mount,omitempty" json:"mount,omitempty"`
 	BackupDriver      string `yaml:"backup_driver" json:"backup_driver,omitempty"`
 	RetainOnUninstall bool   `yaml:"retain_on_uninstall" json:"retain_on_uninstall"`
 }
 
 const PlatformRepository = "https://github.com/double-cloth-studio/PageHub.git"
-const DiaryRepository = "https://github.com/double-cloth-studio/travel-diary.git"
-const StaticRepository = "https://github.com/double-cloth-studio/Whalgebra.git"
+
+var repositoryPattern = regexp.MustCompile(`^https://github\.com/[a-zA-Z0-9][a-zA-Z0-9-]{0,38}/[a-zA-Z0-9_][a-zA-Z0-9_.-]{0,99}\.git$`)
 
 var branchPattern = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9._/-]{0,127}$`)
 var rootPattern = regexp.MustCompile(`^/[a-zA-Z0-9/_-]+$`)
@@ -249,6 +252,13 @@ func (c Config) Validate() error {
 	if c.Update.Mode != "manual" || !c.Update.VerifyHealth || !c.Update.BackupBeforeUpdate || c.Update.RetainReleases < 2 || c.Update.RetainReleases > 100 {
 		return errors.New("更新必须为 manual、验证健康且更新前备份，保留版本数为 2..100")
 	}
+	approved := make(map[string]bool, len(c.ApprovedRepositories))
+	for _, repo := range c.ApprovedRepositories {
+		if !validRepository(repo) || approved[repo] {
+			return errors.New("已审核仓库列表含重复或无效的 GitHub HTTPS 地址")
+		}
+		approved[repo] = true
+	}
 	projects := map[string]bool{}
 	aliases := map[string]bool{}
 	ids := make(map[string]bool, len(c.Apps))
@@ -256,6 +266,9 @@ func (c Config) Validate() error {
 	for i, a := range c.Apps {
 		if err := a.Validate(p.PublicOrigin); err != nil {
 			return fmt.Errorf("应用 %d: %w", i+1, err)
+		}
+		if !approved[a.Source.Repository] {
+			return fmt.Errorf("应用 %s 的仓库未列入 approved_repositories", a.ID)
 		}
 		if ids[a.ID] {
 			return errors.New("应用 ID 重复")
@@ -279,13 +292,33 @@ func (c Config) Validate() error {
 	return nil
 }
 
+func validRepository(repository string) bool {
+	return repositoryPattern.MatchString(repository) && !strings.Contains(repository, "..")
+}
+
+func (a App) VolumeName() string {
+	return a.Deployment.Project + "_" + a.Persistence.Volume
+}
+
+func (a App) HealthPath() string {
+	if a.Deployment.HealthPath == "" {
+		return "/"
+	}
+	return a.Deployment.HealthPath
+}
+
 func (a App) Validate(origin string) error {
 	m := manifests.Manifest{SchemaVersion: 1, ID: a.ID, Name: a.Name, Description: a.Description, IconPath: a.IconPath, Version: "config", Kind: "static", Path: a.Path, Startup: "always", Visibility: "public", RouteMode: a.Deployment.RouteMode, Source: manifests.Source{StaticDir: "dist"}, Health: manifests.Health{Path: "/", TimeoutSeconds: 5, IntervalSeconds: 15}}
 	m.Backup.Mode = "none"
+	if a.Deployment.Driver == "managed-compose" {
+		m.Kind = "compose"
+		m.Source = manifests.Source{ComposeFile: "pagehub.runtime.json", WebService: a.Deployment.Service, ContainerPort: a.Deployment.UpstreamPort}
+		m.Health.Path = a.HealthPath()
+	}
 	if err := m.Validate(false); err != nil {
 		return err
 	}
-	if a.ID == "self" || a.ID == "pagehub" || a.Source.Type != "git" || !validBranch(a.Source.Branch) || (a.Startup != "always" && a.Startup != "manual") {
+	if a.ID == "self" || a.ID == "pagehub" || a.Source.Type != "git" || !validRepository(a.Source.Repository) || !validBranch(a.Source.Branch) || (a.Startup != "always" && a.Startup != "manual") {
 		return errors.New("应用 ID、Git 来源、分支或 startup 无效")
 	}
 	for _, file := range a.Source.SparsePaths {
@@ -299,7 +332,7 @@ func (a App) Validate(origin string) error {
 		if a.Startup != "always" {
 			return errors.New("静态应用 startup 须为 always，启停通过公开路由控制")
 		}
-		if a.Source.Repository != StaticRepository || !manifests.RelativeFile(d.Publish.SourceFile) || !manifests.RelativeFile(d.Publish.TargetFile) || d.Project != "" || len(d.ComposeFiles) > 0 || d.Service != "" || d.UpstreamPort != 0 || d.IngressAlias != "" || len(a.Settings) > 0 || a.Persistence.Kind != "none" || a.Persistence.Volume != "" || a.Persistence.BackupDriver != "" {
+		if d.HealthPath != "" || a.Persistence.Mount != "" || !manifests.RelativeFile(d.Publish.SourceFile) || !manifests.RelativeFile(d.Publish.TargetFile) || d.Project != "" || len(d.ComposeFiles) > 0 || d.Service != "" || d.UpstreamPort != 0 || d.IngressAlias != "" || len(a.Settings) > 0 || a.Persistence.Kind != "none" || a.Persistence.Volume != "" || a.Persistence.BackupDriver != "" {
 			return errors.New("managed-static 来源或发布字段无效")
 		}
 		if len(a.Source.SparsePaths) > 0 && (len(a.Source.SparsePaths) != 1 || a.Source.SparsePaths[0] != d.Publish.SourceFile) {
@@ -309,33 +342,32 @@ func (a App) Validate(origin string) error {
 		if strings.HasPrefix(d.IngressAlias, "pagehub-") {
 			return errors.New("ingress_alias 不能占用 pagehub- 平台保留前缀")
 		}
-		if !strings.HasPrefix(origin, "https://") {
-			return errors.New("Travel Diary Portal 运行时要求 HTTPS public_origin")
+		if !strings.HasPrefix(origin, "https://") || !manifests.ValidHTTPOrigin(origin) {
+			return errors.New("托管 Compose 要求 HTTPS public_origin")
 		}
 		if len(strings.TrimSuffix(a.Path, "/")) > 256 {
-			return errors.New("Travel Diary 的公开基路径最长为 256 个字符")
+			return errors.New("托管应用的公开基路径最长为 256 个字符")
 		}
-		if a.Source.Repository != DiaryRepository || !manifests.ValidProject(d.Project) || strings.HasPrefix(d.Project, "pagehub-") || d.Service != "app" || d.UpstreamPort != 9000 || !manifests.IDPattern.MatchString(d.IngressAlias) || len(a.Source.SparsePaths) > 0 || d.Publish.SourceFile != "" || d.Publish.TargetFile != "" {
-			return errors.New("managed-compose 只支持受审核的 Travel Diary app/9000 适配器")
+		if !manifests.ValidProject(d.Project) || strings.HasPrefix(d.Project, "pagehub-") || !manifests.IDPattern.MatchString(d.IngressAlias) || len(a.Source.SparsePaths) > 0 || d.Publish.SourceFile != "" || d.Publish.TargetFile != "" {
+			return errors.New("managed-compose 项目、别名或来源字段无效")
 		}
-		if !slices.Equal(d.ComposeFiles, []string{"compose.yaml", "compose.build.yaml", "compose.portal.yaml"}) || a.Persistence.Kind != "compose-volume" || a.Persistence.Volume != "runtime" || a.Persistence.BackupDriver != "travel-diary-native" || !a.Persistence.RetainOnUninstall {
-			return errors.New("日记必须使用 Portal Compose、稳定 runtime 卷及原生备份并保留数据")
+		if len(d.ComposeFiles) == 0 {
+			return errors.New("托管 Compose 需要源码中的配置文件")
 		}
-		allowed := a.portalSettings()
+		for i, file := range d.ComposeFiles {
+			if !manifests.RelativeFile(file) || slices.Contains(d.ComposeFiles[:i], file) {
+				return errors.New("compose_files 必须是不重复的仓库内路径")
+			}
+		}
+		p := a.Persistence
+		if p.Kind != "compose-volume" || !manifests.ValidProject(p.Volume) || !strings.HasPrefix(p.Mount, "/") || !manifests.RelativeFile(strings.TrimPrefix(p.Mount, "/")) || strings.Contains(p.Mount, "docker.sock") || p.BackupDriver != "volume" || !p.RetainOnUninstall {
+			return errors.New("托管 Compose 须声明稳定的具名卷、容器内绝对挂载路径、卷备份和卸载保留")
+		}
+		allowed := a.Environment(origin)
 		for key, value := range a.Settings {
-			if fixed, ok := allowed[key]; ok {
-				if value != fixed {
-					return errors.New("日记 Portal 设置与派生配置冲突")
-				}
-				continue
+			if derived, ok := allowed[key]; !ok || value != derived {
+				return errors.New("settings 只允许与平台派生值一致的公开设置")
 			}
-			if key == "TRAVEL_MEDIA_PREVIEWS_ENABLED" && (value == "true" || value == "false") {
-				continue
-			}
-			if key == "TRAVEL_WRITE_MODE" && (value == "local" || value == "remote" && strings.HasPrefix(origin, "https://")) {
-				continue
-			}
-			return errors.New("settings 包含未授权字段或值，密码和 Token 必须使用 Secret，远程写入须单独验收")
 		}
 	default:
 		return errors.New("deployment.driver 无效")
@@ -349,26 +381,15 @@ func Digest(value any) string {
 	return hex.EncodeToString(sum[:])
 }
 
-func (a App) portalSettings() map[string]string {
-	return map[string]string{
-		"TRAVEL_DEPLOYMENT_MODE": "portal",
-		"TRAVEL_BASE_PATH":       strings.TrimSuffix(a.Path, "/"),
-		"TRAVEL_PORTAL_NETWORK":  "pagehub-ingress",
-		"TRAVEL_PORTAL_ALIAS":    a.Deployment.IngressAlias,
-	}
-}
-
 func (a App) Environment(origin string) map[string]string {
 	u, _ := url.Parse(origin)
-	env := a.portalSettings()
-	env["COMPOSE_PROJECT_NAME"] = a.Deployment.Project
-	env["SITE_DOMAIN"] = u.Hostname()
-	env["SITE_SCHEME"] = u.Scheme
-	env["TRAVEL_PUBLIC_ORIGIN"] = origin
-	env["TRAVEL_WRITE_MODE"] = "local"
-	env["TRAVEL_MEDIA_PREVIEWS_ENABLED"] = "true"
-	for key, value := range a.Settings {
-		env[key] = value
+	return map[string]string{
+		"COMPOSE_PROJECT_NAME":    a.Deployment.Project,
+		"SITE_DOMAIN":             u.Hostname(),
+		"SITE_SCHEME":             u.Scheme,
+		"PAGEHUB_PUBLIC_ORIGIN":   origin,
+		"PAGEHUB_BASE_PATH":       strings.TrimSuffix(a.Path, "/"),
+		"PAGEHUB_INGRESS_NETWORK": "pagehub-ingress",
+		"PAGEHUB_INGRESS_ALIAS":   a.Deployment.IngressAlias,
 	}
-	return env
 }

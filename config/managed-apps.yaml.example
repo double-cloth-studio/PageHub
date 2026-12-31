@@ -1,0 +1,54 @@
+# 用此片段替换 pagehub.yaml 中的 apps: []，替换示例地址并核对源码后再启用。
+approved_repositories:
+  - https://github.com/example-org/board.git
+  - https://github.com/example-org/site.git
+apps:
+  - id: board
+    name: 团队看板
+    description: 查看团队工作进度。
+    icon_path: /assets/avatar.webp
+    enabled: false
+    path: /board/
+    source:
+      type: git
+      repository: https://github.com/example-org/board.git
+      branch: main
+    deployment:
+      driver: managed-compose
+      project: team-board
+      compose_files:
+        - compose.yaml
+      service: web
+      upstream_port: 8080
+      health_path: /healthz
+      ingress_alias: board
+      route_mode: strip_prefix
+    persistence:
+      kind: compose-volume
+      volume: data
+      mount: /srv/data
+      backup_driver: volume
+      retain_on_uninstall: true
+    startup: always
+
+  - id: site
+    name: 站点导航
+    description: 常用站点入口。
+    icon_path: /assets/default-avatar.webp
+    enabled: false
+    path: /site/
+    source:
+      type: git
+      repository: https://github.com/example-org/site.git
+      branch: main
+      sparse_paths:
+        - dist/index.html
+    deployment:
+      driver: managed-static
+      publish:
+        source_file: dist/index.html
+        target_file: index.html
+      route_mode: strip_prefix
+    persistence:
+      kind: none
+    startup: always

@@ -15,9 +15,22 @@ import (
 	"github.com/double-cloth-studio/PageHub/backend/internal/registry"
 )
 
+func managedExample(t *testing.T) (desired.Config, error) {
+	t.Helper()
+	base, err := os.ReadFile("../../../config/pagehub.yaml.example")
+	if err != nil {
+		return desired.Config{}, err
+	}
+	snippet, err := os.ReadFile("../../../config/managed-apps.yaml.example")
+	if err != nil {
+		return desired.Config{}, err
+	}
+	return desired.Decode([]byte(strings.Replace(string(base), "\napps: []", "\n"+strings.ReplaceAll(string(snippet), "enabled: false", "enabled: true"), 1)))
+}
+
 func configuration(t *testing.T) desired.Config {
 	t.Helper()
-	c, err := desired.Load("../../../config/pagehub.yaml.example")
+	c, err := managedExample(t)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -205,10 +218,10 @@ func TestCLIRejectsUnknownOptions(t *testing.T) {
 
 func TestCommandOptionsCannotSilentlyChangeScope(t *testing.T) {
 	for _, args := range [][]string{
-		{"uninstall", "diary", "--check"}, {"rollback", "diary", "--check"},
-		{"uninstall", "diary", "--purge-data"}, {"update", "self", "--all"},
-		{"apply", "diary"}, {"plan", "--all"}, {"update", "--purge-data"},
-		{"restore", "diary"}, {"uninstall", "diary", "--backup", "/backup"},
+		{"uninstall", "board", "--check"}, {"rollback", "board", "--check"},
+		{"uninstall", "board", "--purge-data"}, {"update", "self", "--all"},
+		{"apply", "board"}, {"plan", "--all"}, {"update", "--purge-data"},
+		{"restore", "board"}, {"uninstall", "board", "--backup", "/backup"},
 	} {
 		opts, err := parse(args[1:])
 		if err == nil && opts.validate(args[0]) == nil {
@@ -217,8 +230,8 @@ func TestCommandOptionsCannotSilentlyChangeScope(t *testing.T) {
 	}
 	for _, args := range [][]string{
 		{"plan", "--adopt"}, {"apply", "--approved-plan", "digest"},
-		{"update", "diary", "--check"}, {"update", "--all"}, {"update", "--check"},
-		{"restore", "diary", "--backup", "/backup"}, {"uninstall", "diary", "--purge-data", "--backup", "/backup"},
+		{"update", "board", "--check"}, {"update", "--all"}, {"update", "--check"},
+		{"restore", "board", "--backup", "/backup"}, {"uninstall", "board", "--purge-data", "--backup", "/backup"},
 	} {
 		opts, err := parse(args[1:])
 		if err != nil || opts.validate(args[0]) != nil {
@@ -231,7 +244,7 @@ func TestPlanOnlyResolvesSelectedRepositories(t *testing.T) {
 	if filepath.Separator == '\\' {
 		t.Skip("使用 Linux 路径和 Git、Docker 命令夹具")
 	}
-	c, err := desired.Load("../../../config/pagehub.yaml.example")
+	c, err := managedExample(t)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -272,7 +285,7 @@ func TestPlanOnlyResolvesSelectedRepositories(t *testing.T) {
 		t.Fatal(err)
 	}
 	log, err := os.ReadFile(filepath.Join(commands, "git.log"))
-	if err != nil || string(log) != strings.Repeat(desired.StaticRepository+" refs/heads/main\n", 2) {
+	if err != nil || string(log) != strings.Repeat(c.Apps[1].Source.Repository+" refs/heads/main\n", 2) {
 		t.Fatalf("两个计划各应只解析一次相同分支，实际记录 %q，错误 %v", log, err)
 	}
 }
@@ -281,7 +294,7 @@ func TestMissingAdoptionCannotFallBackToInstall(t *testing.T) {
 	if filepath.Separator == '\\' {
 		t.Skip("使用 Linux Docker 命令夹具")
 	}
-	c, err := desired.Load("../../../config/pagehub.yaml.example")
+	c, err := managedExample(t)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -300,11 +313,11 @@ func TestMissingAdoptionCannotFallBackToInstall(t *testing.T) {
 	}
 }
 
-func TestPlanSkipsDisabledUnmanagedDiary(t *testing.T) {
+func TestPlanSkipsDisabledUnmanagedCompose(t *testing.T) {
 	if filepath.Separator == '\\' {
 		t.Skip("部署计划使用 Linux 路径和命令")
 	}
-	c, err := desired.Load("../../../config/pagehub.yaml.example")
+	c, err := managedExample(t)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -329,12 +342,12 @@ func TestPlanSkipsDisabledUnmanagedDiary(t *testing.T) {
 		}
 		if len(plan.Changes) != 2 || plan.Changes[0].Action != "install" ||
 			plan.Changes[1].ID != c.Apps[0].ID || plan.Changes[1].Action != "noop" || plan.Changes[1].TargetCommit != "" {
-			t.Fatalf("禁用的日记影响了静态应用的安装计划：%+v", plan.Changes)
+			t.Fatalf("禁用的容器应用影响了静态应用的安装计划：%+v", plan.Changes)
 		}
 	}
 	c.Apps[0].Enabled = true
-	if _, err := s.Plan(context.Background(), c, false, false); err == nil || !strings.Contains(err.Error(), "原工程只有一个 app 容器") {
-		t.Fatal("启用日记时应检查原工程的接管条件", err)
+	if _, err := s.Plan(context.Background(), c, false, false); err == nil || !strings.Contains(err.Error(), "原工程只有一个服务容器") {
+		t.Fatal("启用容器应用时应检查原工程的接管条件", err)
 	}
 }
 
@@ -362,5 +375,18 @@ func TestAdminManagedCandidate(t *testing.T) {
 	}
 	if err = s.ApplyApp(t.Context(), candidate, candidate.Plan.SHA256, nil); err == nil || !strings.Contains(err.Error(), "配置已变更") {
 		t.Fatalf("未拒绝过期计划 %v", err)
+	}
+}
+
+func TestWebRequiresConfiguredSource(t *testing.T) {
+	s, c, _ := staticInstallation(t)
+	if err := s.SaveConfig(c); err != nil {
+		t.Fatal(err)
+	}
+	for _, driver := range []string{"managed-static", "managed-compose"} {
+		_, err := s.PreviewApp(t.Context(), AppEdit{ID: "unlisted", Driver: driver, Name: "未审核", Path: "/unlisted/", Startup: "always"})
+		if err == nil || !strings.Contains(err.Error(), "主机配置") {
+			t.Fatal("网页绕过主机来源审核", err)
+		}
 	}
 }

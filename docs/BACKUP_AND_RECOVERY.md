@@ -7,7 +7,7 @@
 | `static` 且 `backup.mode=external` | `sudo pagehub backup my-app` | 将生效目录中的清单、静态文件和空目录打包为 `bundle.zip`，包括 `static_restore` 指向的内容 |
 | `image` 或 `compose` 且 `backup.mode=volume` | `sudo pagehub backup my-app` | 按 Compose 工程标签导出全部具名卷，每卷一份 `.tar.gz` |
 | 其他容器的 `external` 模式和[外部接入](EXTERNAL_APPS.md) | 原应用的业务备份工具 | 由原部署流程管理 |
-| 托管日记 | `sudo pagehub backup travel-diary` | 通过固定镜像的原生工具备份业务数据、回收站与密码，见[统一部署](UNIFIED_DEPLOYMENT.md) |
+| Git 托管 Compose | `sudo pagehub backup my-app` | 停写并导出已审核的数据卷，在临时卷演练恢复，见[统一部署](UNIFIED_DEPLOYMENT.md#备份恢复与回滚) |
 | 门户 | `sudo pagehub backup portal` | 弹幕数据库、现有展示配置与离线审核记录，使用 `SHA256SUMS` 校验 |
 
 `backup.mode=none` 不生成应用备份。应用备份保存在 `$PAGEHUB_ROOT/backups/<id>/` 下，根目录默认是 `/srv/pagehub`。记录命令输出的完整路径，连同收据和演练结果复制到受控异机。备份可能含凭据，请限制读写权限。散列能检测文件变化，不能证明备份来源。

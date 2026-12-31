@@ -4,12 +4,12 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"net/http"
 	"os"
 	"strings"
 	"time"
 
 	"github.com/double-cloth-studio/PageHub/backend/internal/desired"
+	"github.com/double-cloth-studio/PageHub/backend/internal/docker"
 	"github.com/double-cloth-studio/PageHub/backend/internal/importer"
 	"github.com/double-cloth-studio/PageHub/backend/internal/manifests"
 	"github.com/double-cloth-studio/PageHub/backend/internal/registry"
@@ -222,28 +222,13 @@ func (s Service) applyApp(ctx context.Context, app desired.App, origin string, c
 		candidate.StaticRestore = old.StaticRestore
 	}
 	if candidate.Manifest.Kind == "compose" {
-		if app.Settings["TRAVEL_WRITE_MODE"] == "remote" {
-			request, err := http.NewRequestWithContext(ctx, "GET", origin+"/healthz", nil)
-			if err != nil {
-				return err
-			}
-			client := http.Client{Timeout: 15 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
-			response, err := client.Do(request)
-			if err != nil {
-				return errors.New("启用远程写入前 HTTPS 入口须通过证书验证")
-			}
-			response.Body.Close()
-			if response.StatusCode != http.StatusOK {
-				return errors.New("公开 HTTPS 网关健康检查未通过")
-			}
-		}
 		if old == nil {
 			if err = s.initialize(ctx, candidate); err != nil {
 				return err
 			}
 		} else {
 			if candidate.BackupReceipt, err = s.backupLocked(ctx, *old, false); err != nil {
-				return fmt.Errorf("升级前原生备份失败，未切换日记版本: %w", err)
+				return fmt.Errorf("升级前卷备份失败，未切换应用版本: %w", err)
 			}
 		}
 	}
@@ -287,6 +272,7 @@ func (s Service) switchRelease(ctx context.Context, candidate registry.Record, o
 	if err = s.Legacy.Gateway.Validate(ctx, next); err != nil {
 		return err
 	}
+	var terminal *docker.Terminal
 	switching = true
 	defer func() {
 		if err == nil {
@@ -296,13 +282,10 @@ func (s Service) switchRelease(ctx context.Context, candidate registry.Record, o
 		defer cancel()
 		if candidate.Manifest.Kind == "compose" {
 			stopErr := s.Legacy.Adapter.Stop(recovery, candidate)
-			if old != nil && old.Managed != nil && candidate.Managed.Image != old.Managed.Image {
+			if old != nil && old.Managed != nil && candidate.BackupReceipt != "" && candidate.Digest != old.Digest {
 				restoreErr := stopErr
 				if restoreErr == nil {
-					restoreErr = s.verifyBackupFor(recovery, *old, candidate.BackupReceipt)
-				}
-				if restoreErr == nil {
-					restoreErr = s.native(recovery, *old, candidate.BackupReceipt, "restore", "/var/lib/travel-diary", "/backups/data", fmt.Sprintf("/backups/pre-recovery-%d", time.Now().UnixNano()), "--confirm")
+					restoreErr = s.restoreBackup(recovery, *old, candidate.BackupReceipt)
 				}
 				if restoreErr != nil {
 					for i := range r.Apps {
@@ -330,6 +313,13 @@ func (s Service) switchRelease(ctx context.Context, candidate registry.Record, o
 			if err == nil && old != nil && old.Digest != candidate.Digest {
 				err = s.Legacy.Adapter.PrepareManagedContainer(ctx, candidate, false)
 			}
+		} else if old == nil && s.terminal != nil {
+			terminal = s.terminal
+			var detach func()
+			detach, err = terminal.Start(ctx, candidate, candidate.Manifest.Source.WebService)
+			if err == nil {
+				defer detach()
+			}
 		} else {
 			err = s.Legacy.Adapter.Start(ctx, candidate)
 		}
@@ -341,7 +331,7 @@ func (s Service) switchRelease(ctx context.Context, candidate registry.Record, o
 		return err
 	}
 	if !candidate.Disabled {
-		if err = (importer.Importer{Store: s.Legacy.Store, Adapter: s.Legacy.Adapter, Gateway: s.Legacy.Gateway}).WaitHealthy(ctx, candidate); err != nil {
+		if err = (importer.Importer{Store: s.Legacy.Store, Adapter: s.Legacy.Adapter, Gateway: s.Legacy.Gateway}).WaitHealthyWithTerminal(ctx, candidate, terminal); err != nil {
 			return err
 		}
 	}
@@ -393,6 +383,17 @@ func (s Service) Rollback(ctx context.Context, id string) error {
 		return err
 	}
 	if a.Manifest.Kind == "compose" {
+		prior, err := previous.FrozenConfig()
+		if err != nil {
+			return err
+		}
+		current, err := a.FrozenConfig()
+		if err != nil {
+			return err
+		}
+		if prior.Persistence != current.Persistence || prior.Deployment.Service != current.Deployment.Service {
+			return errors.New("历史版本的服务或持久卷与当前登记不一致")
+		}
 		if previous.BackupReceipt, err = s.backupLocked(ctx, a, false); err != nil {
 			return err
 		}
@@ -429,8 +430,11 @@ func (s Service) uninstall(ctx context.Context, id string, purge *purgeRequest) 
 	}
 	defer unlock()
 	if purge != nil {
-		if a.Manifest.Kind != "compose" || purge.volume != a.Project+"_runtime" {
+		if a.Manifest.Kind != "compose" || purge.volume != a.Managed.Config.VolumeName() {
 			return errors.New("确认的卷名与应用不一致")
+		}
+		if err = s.Legacy.Adapter.CheckManagedVolume(ctx, a); err != nil {
+			return err
 		}
 		if err = s.verifyBackupFor(ctx, a, purge.backup); err != nil {
 			return err

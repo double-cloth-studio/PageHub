@@ -95,7 +95,7 @@ func (b Builtin) Validate(ctx context.Context, a registry.Record) error {
 		if err != nil {
 			return err
 		}
-		if err = validateComposeYAML(data); err != nil {
+		if err = ValidateComposeYAML(data); err != nil {
 			return err
 		}
 		out, err := b.Docker.Run(ctx, a.Directory, "compose", "--project-name", a.Project, "--project-directory", a.Directory, "-f", file, "config", "--format", "json")
@@ -144,7 +144,7 @@ func (b Builtin) Validate(ctx context.Context, a registry.Record) error {
 	return registry.WriteJSON(filepath.Join(a.Directory, "pagehub.runtime.json"), config, 0600)
 }
 
-func validateComposeYAML(data []byte) error {
+func ValidateComposeYAML(data []byte) error {
 	decoder := yaml.NewDecoder(bytes.NewReader(data))
 	// 逐份检查多文档配置，避免只校验首段而将其余内容直接传给 Compose。
 	for first := true; ; first = false {

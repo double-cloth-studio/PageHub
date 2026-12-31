@@ -99,7 +99,7 @@ func (m *Manager) startJob(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		if action == "restore" && (a.Manifest.Kind != "compose" || approval.Backup == "") {
-			httpapi.Fail(w, 400, "管理端恢复需要托管日记和已验证的备份目录")
+			httpapi.Fail(w, 400, "管理端恢复需要托管 Compose 应用和已验证的备份目录")
 			return
 		}
 		if (action == "update" || action == "update-self") && !validPlanDigest(approval.ApprovedPlan) {

@@ -8,12 +8,34 @@ import (
 	"github.com/double-cloth-studio/PageHub/backend/internal/registry"
 )
 
+func (b Builtin) CheckManagedVolume(ctx context.Context, a registry.Record) error {
+	cfg := a.Managed.Config
+	out, err := b.Docker.Run(ctx, "", "volume", "inspect", cfg.VolumeName())
+	if err != nil {
+		return errors.New("托管持久卷缺失，拒绝创建空卷替代，请检查备份恢复")
+	}
+	var volumes []struct {
+		Driver  string
+		Name    string
+		Options map[string]string
+		Labels  map[string]string
+	}
+	if json.Unmarshal(out, &volumes) != nil || len(volumes) != 1 {
+		return errors.New("无法确认托管卷归属")
+	}
+	v := volumes[0]
+	if v.Driver != "local" || len(v.Options) != 0 || v.Name != cfg.VolumeName() || v.Labels["com.docker.compose.project"] != a.Project || v.Labels["com.docker.compose.volume"] != cfg.Persistence.Volume {
+		return errors.New("数据卷归属或存储驱动与登记不一致")
+	}
+	return nil
+}
+
 // PrepareManagedContainer 在切换镜像前确认原卷仍存在，停用的版本只创建容器。
 func (b Builtin) PrepareManagedContainer(ctx context.Context, a registry.Record, start bool) error {
-	if _, err := b.Docker.Run(ctx, "", "volume", "inspect", a.Project+"_runtime"); err != nil {
-		return errors.New("托管 runtime 卷缺失，拒绝创建空卷替代，请检查备份恢复")
+	if err := b.CheckManagedVolume(ctx, a); err != nil {
+		return err
 	}
-	args := []string{"create", "--no-build", "--pull", "never", "app"}
+	args := []string{"create", "--no-build", "--pull", "never", a.Manifest.Source.WebService}
 	if start {
 		args = []string{"up", "-d", "--no-build", "--pull", "never"}
 	}
@@ -59,7 +81,8 @@ func (b Builtin) inspectManaged(ctx context.Context, a registry.Record, status S
 	}
 	c := containers[0]
 	status.Image = c.Image
-	if c.Image != a.Managed.Image || len(c.Mounts) != 1 || c.Mounts[0].Type != "volume" || c.Mounts[0].Name != a.Project+"_runtime" || c.Mounts[0].Destination != "/var/lib/travel-diary" || !c.Mounts[0].RW || c.HostConfig.Privileged || c.HostConfig.NetworkMode == "host" || len(c.HostConfig.PortBindings) > 0 || len(c.HostConfig.CapAdd) > 0 || len(c.HostConfig.Devices) > 0 {
+	cfg, err := a.FrozenConfig()
+	if err != nil || c.Image != a.Managed.Image || len(c.Mounts) != 1 || c.Mounts[0].Type != "volume" || c.Mounts[0].Name != a.Managed.Config.VolumeName() || c.Mounts[0].Destination != cfg.Persistence.Mount || !c.Mounts[0].RW || c.HostConfig.Privileged || c.HostConfig.NetworkMode == "host" || len(c.HostConfig.PortBindings) > 0 || len(c.HostConfig.CapAdd) > 0 || len(c.HostConfig.Devices) > 0 {
 		status.State = "error"
 		status.Message = "实际容器镜像、权限或数据卷与托管登记不一致"
 	}

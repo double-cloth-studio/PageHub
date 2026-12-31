@@ -32,7 +32,7 @@ esac
 		}
 	}
 	docker("7701")
-	req := registrationRequest{Change: registration{Type: "external-compose", Mode: "create", ID: "journal", Name: "日记", Path: "/journal/", Health: "/", Visibility: "public", Project: "journal-legacy", Directory: dir, ComposeFile: "compose.yaml", Upstream: "http://journal-legacy:7100", Actions: []string{"stop"}}}
+	req := registrationRequest{Change: registration{Type: "external-compose", Mode: "create", ID: "journal", Name: "归档", Path: "/journal/", Health: "/", Visibility: "public", Project: "journal-legacy", Directory: dir, ComposeFile: "compose.yaml", Upstream: "http://journal-legacy:7100", Actions: []string{"stop"}}}
 	s := archiveStore{}
 	plan, err := s.run(t.Context(), service, req)
 	if err != nil {

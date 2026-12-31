@@ -337,7 +337,7 @@ func (i Importer) Import(ctx context.Context, archive string, opts Options) (pla
 		return plan, err
 	}
 	if opts.Terminal != nil || (m.Startup == "always" || adoptionOriginal != nil) && m.Visibility == "public" {
-		if err = i.waitHealthy(ctx, a, opts.Terminal); err != nil {
+		if err = i.WaitHealthyWithTerminal(ctx, a, opts.Terminal); err != nil {
 			return plan, err
 		}
 	}
@@ -350,9 +350,9 @@ func (i Importer) Import(ctx context.Context, archive string, opts Options) (pla
 }
 
 func (i Importer) WaitHealthy(ctx context.Context, a registry.Record) error {
-	return i.waitHealthy(ctx, a, nil)
+	return i.WaitHealthyWithTerminal(ctx, a, nil)
 }
-func (i Importer) waitHealthy(ctx context.Context, a registry.Record, terminal *docker.Terminal) error {
+func (i Importer) WaitHealthyWithTerminal(ctx context.Context, a registry.Record, terminal *docker.Terminal) error {
 	ticker := time.NewTicker(time.Second)
 	defer ticker.Stop()
 	duration := 60 * time.Second

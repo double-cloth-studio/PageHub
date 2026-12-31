@@ -27,7 +27,7 @@ func (s Service) prepare(ctx context.Context, app desired.App, origin, commit st
 	}
 	digest := desired.Digest(inputs)
 	dir := s.Legacy.Store.Path("apps", app.ID, "releases", digest)
-	m := manifests.Manifest{SchemaVersion: 1, ID: app.ID, Name: app.Name, Description: app.Description, IconPath: app.IconPath, Version: commit, Kind: "static", Path: app.Path, Startup: "always", Visibility: "public", RouteMode: "strip_prefix", Health: manifests.Health{Path: "/", IntervalSeconds: 15, TimeoutSeconds: 5}}
+	m := manifests.Manifest{SchemaVersion: 1, ID: app.ID, Name: app.Name, Description: app.Description, IconPath: app.IconPath, Version: commit, Kind: "static", Path: app.Path, Startup: "always", Visibility: "public", RouteMode: app.Deployment.RouteMode, Health: manifests.Health{Path: "/", IntervalSeconds: 15, TimeoutSeconds: 5}}
 	m.Source.StaticDir = "dist"
 	m.Backup.Mode = "external"
 	a := registry.Record{Manifest: m, Digest: digest, Directory: dir, Project: project(app), UpdatedAt: time.Now().UTC(), Managed: &registry.Managed{Config: app, Origin: origin, Commit: commit, ConfigSHA256: configDigest(app, origin)}}
@@ -80,7 +80,7 @@ func (s Service) prepare(ctx context.Context, app desired.App, origin, commit st
 		a.Manifest.Kind = "compose"
 		a.Manifest.Startup = app.Startup
 		a.Manifest.Source = manifests.Source{ComposeFile: "pagehub.runtime.json", WebService: app.Deployment.Service, ContainerPort: app.Deployment.UpstreamPort}
-		a.Manifest.Health.Path = "/readyz"
+		a.Manifest.Health.Path = app.HealthPath()
 		a.Manifest.Lifecycle.Allow = []string{"start", "stop", "restart"}
 		a.Adopted = true
 		if err = s.prepareCompose(ctx, &a, stage, source); err != nil {
@@ -107,7 +107,7 @@ func (s Service) prepareCompose(ctx context.Context, a *registry.Record, stage, 
 	app := a.Managed.Config
 	env := app.Environment(a.Managed.Origin)
 	tag := "pagehub-managed-" + app.ID + ":" + a.Managed.Commit
-	env["TRAVEL_IMAGE"] = tag
+	env["PAGEHUB_IMAGE"] = tag
 	env["VCS_REF"] = a.Managed.Commit
 	keys := make([]string, 0, len(env))
 	for key := range env {
@@ -124,7 +124,15 @@ func (s Service) prepareCompose(ctx context.Context, a *registry.Record, stage, 
 	}
 	args := []string{"compose", "--project-name", a.Project, "--project-directory", source, "--env-file", envFile}
 	for _, file := range app.Deployment.ComposeFiles {
-		args = append(args, "-f", filepath.Join(source, file))
+		name := filepath.Join(source, file)
+		data, err := os.ReadFile(name)
+		if err != nil {
+			return err
+		}
+		if err = adapters.ValidateComposeYAML(data); err != nil {
+			return fmt.Errorf("托管 Compose 文件 %s 不符合权限要求: %w", file, err)
+		}
+		args = append(args, "-f", name)
 	}
 	out, err := s.Legacy.Adapter.Docker.Run(ctx, source, append(args, "config", "--format", "json")...)
 	if err != nil {
@@ -136,10 +144,10 @@ func (s Service) prepareCompose(ctx context.Context, a *registry.Record, stage, 
 	}
 	services, _ := resolved["services"].(map[string]any)
 	web, ok := services[app.Deployment.Service].(map[string]any)
-	if !ok {
-		return errors.New("Compose 缺少已授权 Web 服务")
+	if !ok || len(services) != 1 {
+		return errors.New("托管 Compose 只允许已审核的单个服务")
 	}
-	// 只构建和运行 app，原项目独立 Caddy 与维护宿主挂载不进入托管配置。
+	// 构建标签和网络归平台管理，运行时仅使用已核对的镜像 ID。
 	delete(web, "image")
 	web["networks"] = map[string]any{"default": nil}
 	web["restart"] = "no"
@@ -148,11 +156,11 @@ func (s Service) prepareCompose(ctx context.Context, a *registry.Record, stage, 
 	}
 	volumes, _ := resolved["volumes"].(map[string]any)
 	volume, ok := volumes[app.Persistence.Volume].(map[string]any)
-	if !ok || volume["name"] != a.Project+"_runtime" {
-		return errors.New("runtime 卷名不匹配，拒绝隐式创建替代卷")
+	if !ok || len(volumes) != 1 || volume["name"] != app.VolumeName() {
+		return errors.New("持久卷名不匹配，拒绝隐式创建替代卷")
 	}
-	config := map[string]any{"services": map[string]any{app.Deployment.Service: web}, "volumes": map[string]any{"runtime": volume}, "networks": map[string]any{"default": map[string]any{"name": a.Project + "_default"}}}
-	if err = checkDiaryCompose(config, source, a.Project); err != nil {
+	config := map[string]any{"services": map[string]any{app.Deployment.Service: web}, "volumes": map[string]any{app.Persistence.Volume: volume}, "networks": map[string]any{"default": map[string]any{"name": a.Project + "_default"}}}
+	if err = checkManagedCompose(config, source, app); err != nil {
 		return err
 	}
 	buildFile := filepath.Join(stage, "build.json")
@@ -170,14 +178,15 @@ func (s Service) prepareCompose(ctx context.Context, a *registry.Record, stage, 
 	}
 	fields := strings.Fields(string(out))
 	if len(fields) != 2 || !manifests.ValidImage(fields[0], false) || fields[1] != a.Managed.Commit {
-		return errors.New("日记镜像 ID 无效或 revision 标签与计划锁定的 Git 提交不一致")
+		return errors.New("托管镜像 ID 无效或 revision 标签与计划锁定的 Git 提交不一致")
 	}
 	a.Managed.Image = fields[0]
 	delete(web, "build")
 	web["image"] = a.Managed.Image
-	if err = checkDiaryCompose(config, source, a.Project); err != nil {
+	if err = checkManagedCompose(config, source, app); err != nil {
 		return err
 	}
+	web["stdin_open"] = true
 	web["networks"] = map[string]any{"default": nil, "pagehub-ingress": map[string]any{"aliases": []string{"pagehub-" + app.ID + "-web", app.Deployment.IngressAlias}}}
 	config["networks"].(map[string]any)["pagehub-ingress"] = map[string]any{"external": true, "name": "pagehub-ingress"}
 	a.Managed.RuntimeSHA256 = desired.Digest(config)
@@ -190,43 +199,22 @@ func (s Service) prepareCompose(ctx context.Context, a *registry.Record, stage, 
 	return nil
 }
 
-func checkDiaryCompose(config map[string]any, source, project string) error {
-	services := config["services"].(map[string]any)
-	for _, value := range services {
-		web := value.(map[string]any)
-		// logging 仅允许 Docker 的本地 json-file 驱动及大小限制。
-		if logging, exists := web["logging"]; exists {
-			b, _ := json.Marshal(logging)
-			var spec struct {
-				Driver  string            `json:"driver"`
-				Options map[string]string `json:"options"`
-			}
-			if json.Unmarshal(b, &spec) != nil || spec.Driver != "json-file" {
-				return errors.New("日志驱动未授权")
-			}
-			for key := range spec.Options {
-				if key != "max-size" && key != "max-file" {
-					return errors.New("日志选项未授权")
-				}
-			}
-			delete(web, "logging")
-			defer func() { web["logging"] = logging }()
-		}
-	}
+func checkManagedCompose(config map[string]any, source string, app desired.App) error {
 	if err := adapters.CheckRaw(config); err != nil {
 		return err
 	}
-	if err := adapters.CheckResolved(config, source, project, false); err != nil {
+	if err := adapters.CheckResolved(config, source, app.Deployment.Project, false); err != nil {
 		return err
 	}
-	web := services["app"].(map[string]any)
+	services, _ := config["services"].(map[string]any)
+	web, _ := services[app.Deployment.Service].(map[string]any)
 	mounts, _ := web["volumes"].([]any)
 	if len(mounts) != 1 {
-		return errors.New("日记只允许 runtime 数据卷")
+		return errors.New("托管服务只允许挂载一个具名卷")
 	}
 	mount, _ := mounts[0].(map[string]any)
-	if mount["type"] != "volume" || mount["source"] != "runtime" || mount["target"] != "/var/lib/travel-diary" {
-		return errors.New("日记数据卷挂载不匹配")
+	if mount["type"] != "volume" || mount["source"] != app.Persistence.Volume || mount["target"] != app.Persistence.Mount || mount["read_only"] == true {
+		return errors.New("数据卷名称、挂载点或读写权限不匹配")
 	}
 	return nil
 }

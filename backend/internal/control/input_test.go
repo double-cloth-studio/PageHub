@@ -75,6 +75,13 @@ func TestManagerTerminal(t *testing.T) {
 	// 路径只指向本次测试的替身，不能接触实际 Docker 守护进程。
 	t.Setenv("PATH", root)
 	stub := `#!/bin/sh
+case "$*" in
+ *"config --services") echo web; exit 0;;
+ *"create --no-build"*) exit 0;;
+ *"ps --all"*) printf '%064d' 1; exit 0;;
+ "start --attach --interactive "*) ;;
+ *) exit 2;;
+esac
 printf '用户名？'
 IFS= read -r user || exit 1
 case "$user" in
@@ -92,7 +99,24 @@ test "$answer" = "editor-demo-only"
 	ctx, cancel := context.WithTimeout(t.Context(), 8*time.Second)
 	defer cancel()
 	done := make(chan error, 1)
-	go func() { done <- term.Initialize(ctx, root, "run", "test-only") }()
+	go func() {
+		detach, err := term.Start(ctx, registry.Record{Directory: root, Project: "demo"}, "web")
+		if err == nil {
+			defer detach()
+			for {
+				_, closed := term.Status()
+				if closed {
+					break
+				}
+				if ctx.Err() != nil {
+					err = ctx.Err()
+					break
+				}
+				time.Sleep(10 * time.Millisecond)
+			}
+		}
+		done <- err
+	}()
 	waitPrompt := func(message string, seq int) {
 		t.Helper()
 		for {

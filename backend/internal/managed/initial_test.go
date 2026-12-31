@@ -1,69 +1,83 @@
 package managed
 
 import (
+	"encoding/json"
 	"os"
 	"path/filepath"
-	"runtime"
 	"strings"
 	"testing"
-	"time"
 
-	"github.com/double-cloth-studio/PageHub/backend/internal/docker"
+	"github.com/double-cloth-studio/PageHub/backend/internal/desired"
+	"github.com/double-cloth-studio/PageHub/backend/internal/manifests"
 	"github.com/double-cloth-studio/PageHub/backend/internal/registry"
 )
 
-func TestInitializeDiaryFromManager(t *testing.T) {
-	if runtime.GOOS != "linux" {
-		t.Skip("使用 Linux 模拟日记镜像")
+func TestInitializeManagedVolume(t *testing.T) {
+	if filepath.Separator == '\\' {
+		t.Skip("需要 Linux 命令夹具")
 	}
-	dir := t.TempDir()
-	t.Setenv("PATH", dir)
-	stub := `#!/bin/sh
-case "$*" in
- *"019625"*) exit 1;;
- *"ensureDataStructure"*) exit 0;;
- *"existsSync"*) test -f existing;;
- *"initializeAuthConfig"*)
-   printf '初始化日记'
-   read -r pin
-   test "$pin" = "019625" || exit 1
-   echo created > "$5/marker";;
- *) exit 1;;
-esac
-`
-	if err := os.WriteFile(filepath.Join(dir, "docker"), []byte(stub), 0700); err != nil {
-		t.Fatal(err)
-	}
-	terminal := &docker.Terminal{}
-	s := Service{terminal: terminal, fromManager: true}
-	a := registry.Record{Directory: dir, Project: "demo"}
-	marker := filepath.Join(dir, "marker")
-	done := make(chan error, 1)
-	go func() { done <- s.initialize(t.Context(), a) }()
-	deadline := time.Now().Add(4 * time.Second)
-	for !strings.Contains(terminal.Screen().Output, "初始化日记") {
-		if time.Now().After(deadline) {
-			t.Fatal("未进入终端")
+	root := t.TempDir()
+	t.Setenv("PATH", root)
+	cmd := filepath.Join(root, "docker")
+	cfg := mockCompose(t, cmd, "demo")
+	a := registry.Record{Directory: root, Project: "demo", Managed: &registry.Managed{Config: cfg}, Manifest: manifests.Manifest{Kind: "compose", Source: manifests.Source{WebService: "worker"}}}
+	for range 2 {
+		if err := (Service{}).initialize(t.Context(), a); err != nil {
+			t.Fatal(err)
 		}
-		time.Sleep(10 * time.Millisecond)
 	}
-	if !terminal.Answer(0, "019625", false) {
-		t.Fatal("发送失败")
-	}
-	if err := <-done; err != nil {
+	data, err := os.ReadFile(cmd + ".log")
+	if err != nil {
 		t.Fatal(err)
 	}
-	if err := os.Remove(marker); err != nil {
+	calls := strings.Split(strings.TrimSpace(string(data)), "\n")
+	if len(calls) != 4 || !strings.HasSuffix(calls[0], " create --no-build --pull never worker") || calls[1] != "volume inspect demo_files" || calls[0] != calls[2] || calls[1] != calls[3] {
+		t.Fatalf("初次创建和重试不得向卷写入应用数据 %v", calls)
+	}
+	mockCompose(t, cmd, "another")
+	if err := (Service{}).initialize(t.Context(), a); err == nil {
+		t.Fatal("未拒绝归属不符的持久卷")
+	}
+}
+
+func TestComposeDeploymentUsesDeclaredVolume(t *testing.T) {
+	root := t.TempDir()
+	cfg := desired.App{Deployment: desired.Deployment{Project: "sample", Service: "backend"}, Persistence: desired.Persistence{Volume: "files", Mount: "/app/content"}}
+	mount := map[string]any{"type": "volume", "source": "files", "target": "/app/content"}
+	service := map[string]any{"build": map[string]any{"context": root}, "volumes": []any{mount}}
+	raw := map[string]any{"services": map[string]any{"backend": service}}
+	if err := checkManagedCompose(raw, root, cfg); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(dir, "existing"), nil, 0600); err != nil {
+	for key, bad := range map[string]any{"type": "bind", "source": "other", "target": "/data", "read_only": true} {
+		old := mount[key]
+		mount[key] = bad
+		if err := checkManagedCompose(raw, root, cfg); err == nil {
+			t.Fatal("接受不符合声明的挂载", key)
+		}
+		mount[key] = old
+	}
+}
+
+func TestFrozenConfigRetainsVerifiedMount(t *testing.T) {
+	cfg, err := managedExample(t)
+	if err != nil {
 		t.Fatal(err)
 	}
-	s.terminal = nil
-	if err := s.initialize(t.Context(), a); err != nil {
+	app := cfg.Apps[0]
+	app.Persistence.Mount = ""
+	app.Settings = map[string]string{"APP_OPTION": "value"}
+	data := []byte(`{"services":{"web":{"image":"fixed","volumes":[{"type":"volume","source":"data","target":"/app/files"}]}},"volumes":{"data":{"name":"team-board_data"}}}`)
+	a := registry.Record{Directory: t.TempDir(), Managed: &registry.Managed{Image: "fixed", Config: app, RuntimeSHA256: desired.Digest(json.RawMessage(data))}}
+	if err = os.WriteFile(filepath.Join(a.Directory, "pagehub.runtime.json"), data, 0600); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := os.Stat(marker); !os.IsNotExist(err) {
-		t.Fatal("覆盖既有访问口令")
+	frozen, err := a.FrozenConfig()
+	if err != nil || frozen.Persistence.Mount != "/app/files" || len(frozen.Settings) != 0 || a.Managed.Config.Persistence.Mount != "" || a.Managed.Config.Settings["APP_OPTION"] != "value" {
+		t.Fatal("冻结配置被改写或未正确读取", err)
+	}
+	a.Managed.RuntimeSHA256 = strings.Repeat("0", 64)
+	if _, err = a.FrozenConfig(); err == nil {
+		t.Fatal("摘要不匹配的挂载被采用")
 	}
 }

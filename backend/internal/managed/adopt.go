@@ -79,7 +79,7 @@ func (s Service) inspectAdoption(ctx context.Context, app desired.App) (*adoptio
 		return nil, nil
 	}
 	if len(ids) != 1 {
-		return nil, errors.New("接管要求原工程只有一个 app 容器，请先独立迁移原网关")
+		return nil, errors.New("接管要求原工程只有一个服务容器")
 	}
 	out, err = s.Legacy.Adapter.Docker.Run(ctx, "", "inspect", ids[0])
 	if err != nil {
@@ -93,15 +93,15 @@ func (s Service) inspectAdoption(ctx context.Context, app desired.App) (*adoptio
 	switch a.State.Status {
 	case "running", "exited", "created":
 	default:
-		return nil, fmt.Errorf("当前容器状态为 %s，请在日记运行或停止后接管", a.State.Status)
+		return nil, fmt.Errorf("当前容器状态为 %s，请在服务运行或停止后接管", a.State.Status)
 	}
-	if !manifests.ValidImage(a.Image, false) || a.Config.Labels["com.docker.compose.project"] != project(app) || a.Config.Labels["com.docker.compose.service"] != "app" {
+	if !manifests.ValidImage(a.Image, false) || a.Config.Labels["com.docker.compose.project"] != project(app) || a.Config.Labels["com.docker.compose.service"] != app.Deployment.Service {
 		return nil, errors.New("原项目或服务标签不匹配")
 	}
 	h := a.HostConfig
 	for _, option := range h.SecurityOpt {
 		if option != "no-new-privileges" && option != "no-new-privileges:true" && option != "no-new-privileges=true" {
-			return nil, errors.New("原容器的 security_opt 超出日记适配器支持范围")
+			return nil, errors.New("原容器的 security_opt 超出托管适配器支持范围")
 		}
 	}
 	if h.LogConfig.Type != "" && h.LogConfig.Type != "json-file" && h.LogConfig.Type != "local" && h.LogConfig.Type != "none" {
@@ -110,8 +110,8 @@ func (s Service) inspectAdoption(ctx context.Context, app desired.App) (*adoptio
 	if h.Privileged || h.NetworkMode == "host" || h.PidMode != "" || h.IpcMode == "host" || len(h.PortBindings) > 0 || len(h.CapAdd) > 0 || len(h.Devices) > 0 || len(h.DeviceRequests) > 0 {
 		return nil, errors.New("现有容器权限超出接管白名单")
 	}
-	if len(a.Mounts) != 1 || a.Mounts[0].Type != "volume" || a.Mounts[0].Name != project(app)+"_runtime" || a.Mounts[0].Destination != "/var/lib/travel-diary" || !a.Mounts[0].RW {
-		return nil, errors.New("原 runtime 卷名或挂载不匹配，禁止创建空卷替代")
+	if len(a.Mounts) != 1 || a.Mounts[0].Type != "volume" || a.Mounts[0].Name != app.VolumeName() || a.Mounts[0].Destination != app.Persistence.Mount || !a.Mounts[0].RW {
+		return nil, errors.New("原持久卷名或挂载不匹配，禁止创建空卷替代")
 	}
 	return &a, nil
 }
@@ -133,7 +133,7 @@ func (s Service) approvedAdoption(ctx context.Context, app desired.App, change C
 func (s Service) captureAdoption(app desired.App, origin string, existing adoption) (registry.Record, error) {
 	digest := desired.Digest(existing)
 	dir := s.Legacy.Store.Path("apps", app.ID, "releases", digest)
-	m := manifests.Manifest{SchemaVersion: 1, ID: app.ID, Name: app.Name, Description: app.Description, IconPath: app.IconPath, Version: "adopted", Kind: "compose", Path: app.Path, Startup: app.Startup, Visibility: "public", RouteMode: "strip_prefix", Source: manifests.Source{ComposeFile: "pagehub.runtime.json", WebService: "app", ContainerPort: 9000}, Health: manifests.Health{Path: "/readyz", TimeoutSeconds: 5, IntervalSeconds: 15}}
+	m := manifests.Manifest{SchemaVersion: 1, ID: app.ID, Name: app.Name, Description: app.Description, IconPath: app.IconPath, Version: "adopted", Kind: "compose", Path: app.Path, Startup: app.Startup, Visibility: "public", RouteMode: app.Deployment.RouteMode, Source: manifests.Source{ComposeFile: "pagehub.runtime.json", WebService: app.Deployment.Service, ContainerPort: app.Deployment.UpstreamPort}, Health: manifests.Health{Path: app.HealthPath(), TimeoutSeconds: 5, IntervalSeconds: 15}}
 	m.Backup.Mode = "external"
 	m.Lifecycle.Allow = []string{"start", "stop", "restart"}
 	networks := map[string]any{}
@@ -142,7 +142,7 @@ func (s Service) captureAdoption(app desired.App, origin string, existing adopti
 		networks[name] = map[string]any{"external": true, "name": name}
 		serviceNetworks[name] = map[string]any{"aliases": network.Aliases}
 	}
-	web := map[string]any{"image": existing.Image, "environment": existing.Config.Env, "command": existing.Config.Cmd, "entrypoint": existing.Config.Entrypoint, "working_dir": existing.Config.WorkingDir, "user": existing.Config.User, "restart": existing.HostConfig.RestartPolicy.Name, "volumes": []any{map[string]any{"type": "volume", "source": "runtime", "target": "/var/lib/travel-diary"}}, "networks": serviceNetworks}
+	web := map[string]any{"image": existing.Image, "environment": existing.Config.Env, "command": existing.Config.Cmd, "entrypoint": existing.Config.Entrypoint, "working_dir": existing.Config.WorkingDir, "user": existing.Config.User, "restart": existing.HostConfig.RestartPolicy.Name, "volumes": []any{map[string]any{"type": "volume", "source": app.Persistence.Volume, "target": app.Persistence.Mount}}, "networks": serviceNetworks}
 	h := existing.HostConfig
 	if h.Init != nil {
 		web["init"] = *h.Init
@@ -174,7 +174,7 @@ func (s Service) captureAdoption(app desired.App, origin string, existing adopti
 		}
 		web["healthcheck"] = health
 	}
-	runtime := map[string]any{"services": map[string]any{"app": web}, "networks": networks, "volumes": map[string]any{"runtime": map[string]any{"external": true, "name": project(app) + "_runtime"}}}
+	runtime := map[string]any{"services": map[string]any{app.Deployment.Service: web}, "networks": networks, "volumes": map[string]any{app.Persistence.Volume: map[string]any{"external": true, "name": app.VolumeName()}}}
 	a := registry.Record{Manifest: m, Digest: digest, Directory: dir, Project: project(app), Adopted: true, Disabled: existing.State.Status != "running", UpdatedAt: time.Now().UTC(), Managed: &registry.Managed{Config: app, Origin: origin, SourceUnknown: true, Image: existing.Image, ConfigSHA256: desired.Digest(existing), RuntimeSHA256: desired.Digest(runtime)}}
 	if _, err := os.Stat(dir); err == nil {
 		return a, s.Legacy.Store.Validate(a)

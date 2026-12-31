@@ -12,7 +12,6 @@ import (
 // 管理页面只能改已审核来源的公开资料和分支，不能提供工程配置或挂载。
 type AppEdit struct {
 	ID, Driver, Name, Description, Path, Branch, Startup string
-	Create                                               bool
 }
 
 type AppCandidate struct {
@@ -37,34 +36,11 @@ func (s Service) PreviewApp(ctx context.Context, edit AppEdit) (AppCandidate, er
 			break
 		}
 	}
-	if !edit.Create && app.ID == "" {
-		return AppCandidate{}, errors.New("未找到托管条目")
-	}
-	if app.ID != "" && app.Deployment.Driver != edit.Driver {
-		return AppCandidate{}, errors.New("不允许切换托管驱动")
-	}
 	if app.ID == "" {
-		app.ID = edit.ID
-		app.Source = desired.Source{Type: "git", Branch: config.Update.DefaultBranch}
-		app.Deployment = desired.Deployment{Driver: edit.Driver, RouteMode: "strip_prefix"}
-		switch edit.Driver {
-		case "managed-static":
-			app.Source.Repository = desired.StaticRepository
-			app.Source.SparsePaths = []string{"dist/Whalgebra.html"}
-			app.Deployment.Publish = desired.Publish{SourceFile: "dist/Whalgebra.html", TargetFile: "index.html"}
-			app.Persistence.Kind = "none"
-		case "managed-compose":
-			app.Source.Repository = desired.DiaryRepository
-			app.Deployment.Project = edit.ID
-			app.Deployment.IngressAlias = edit.ID
-			app.Deployment.ComposeFiles = []string{"compose.yaml", "compose.build.yaml", "compose.portal.yaml"}
-			app.Deployment.Service = "app"
-			app.Deployment.UpstreamPort = 9000
-			app.Settings = map[string]string{"TRAVEL_WRITE_MODE": "local"}
-			app.Persistence = desired.Persistence{Kind: "compose-volume", Volume: "runtime", BackupDriver: "travel-diary-native", RetainOnUninstall: true}
-		default:
-			return AppCandidate{}, errors.New("未知托管驱动")
-		}
+		return AppCandidate{}, errors.New("请先在主机配置中审核该应用的 Git 来源和部署参数")
+	}
+	if app.Deployment.Driver != edit.Driver {
+		return AppCandidate{}, errors.New("不允许切换托管驱动")
 	}
 	app.Name, app.Description, app.Path, app.Enabled, app.Startup = edit.Name, edit.Description, edit.Path, true, edit.Startup
 	refresh := edit.Branch != "" && app.Source.Branch != edit.Branch
@@ -85,7 +61,6 @@ func (s Service) PreviewApp(ctx context.Context, edit AppEdit) (AppCandidate, er
 func (c AppCandidate) Base() string { return c.base }
 
 func (s Service) ApplyApp(ctx context.Context, candidate AppCandidate, approved string, terminal *docker.Terminal) error {
-	s.fromManager = true
 	s.terminal = terminal
 	return s.apply(ctx, candidate.Plan, approved, "", &candidate)
 }

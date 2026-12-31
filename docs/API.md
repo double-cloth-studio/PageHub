@@ -60,7 +60,7 @@ Manager 复核管理密码，申领与切换通过 Runner 的 `POST /certificate
 | `GET /admin/api/portal/images/{name}` | 已保存配置中包含的图片，含隐藏项目。返回 `{"png":"…"}`，内容为 Base64 |
 | `PUT /admin/api/portal` | 提交完整展示配置，最大 256 KiB。`projects` 必须是数组，最多 500 项。清空时提交 `[]`，省略或传 `null` 返回 400。校验准入和连续排序，内容有变化时 `revision` 加一并记录审计，原样提交不写盘。修订冲突返回 409，客户端保留草稿，重新加载前提示确认 |
 
-上传头像传 `{"png":"…"}`，背景图传 `{"background":true,"png":"…"}`，项目图标传 `{"appId":"travel-diary","png":"…"}`。背景图不能指定项目。`png` 是不带 Data URL 前缀的 Base64。服务端限制头像最长边 512 像素，背景图和图标最长边 256 像素。图片解码后重新编码为 PNG，背景图统一转为不透明灰度图。文件名包含用途、图标对应的应用 ID 和内容摘要。将返回路径填入 `profile.avatarPath`、`profile.backgroundPaths` 数组或对应项目的 `iconPath`，随配置一起保存。不能跨项目或跨用途引用托管图片。原有 `/assets/` 路径继续有效。
+上传头像传 `{"png":"…"}`，背景图传 `{"background":true,"png":"…"}`，项目图标传 `{"appId":"my-app","png":"…"}`。背景图不能指定项目。`png` 是不带 Data URL 前缀的 Base64。服务端限制头像最长边 512 像素，背景图和图标最长边 256 像素。图片解码后重新编码为 PNG，背景图统一转为不透明灰度图。文件名包含用途、图标对应的应用 ID 和内容摘要。将返回路径填入 `profile.avatarPath`、`profile.backgroundPaths` 数组或对应项目的 `iconPath`，随配置一起保存。不能跨项目或跨用途引用托管图片。原有 `/assets/` 路径继续有效。
 
 `profile.backgroundPaths` 按播放顺序列出最多 8 条不重复的路径，每条最长 300 字节。允许站内 `/assets/` 图片和已上传的 `/_pagehub/api/portal/images/background-<摘要>.png`。空数组恢复内置图集，单张固定显示。读取配置时缺少该字段则使用内置图集，提交修改时省略该字段则保留当前图集。保存前上传的文件不可公开读取，撤下后也不再公开。
 
@@ -68,8 +68,8 @@ Manager 复核管理密码，申领与切换通过 Runner 的 `POST /certificate
 
 | 动作 | 附加参数或限制 |
 | --- | --- |
-| `backup`、`rollback`、`uninstall` | 卸载默认保留日记数据，永久清卷仅支持本机 CLI |
-| `restore` | 仅托管日记，提供已验证目录 `backup`。静态恢复见[恢复演练](RESTORE.md) |
+| `backup`、`rollback`、`uninstall` | 卸载默认保留数据卷，永久清卷仅支持本机 CLI |
+| `restore` | 仅托管 Compose 应用，提供已验证目录 `backup`。静态恢复见[恢复演练](RESTORE.md) |
 | `update` | 提供目标计划的 `approved_plan_sha256` |
 | `update-self` | 仅 `/admin/api/apps/self/update-self`，确认值为 `self`，提供平台计划摘要 |
 
@@ -120,8 +120,8 @@ Runner 仅通过受限 Unix Socket 提供以下接口。执行请求使用结构
 - `node` 使用源码归档，加上 `name`、`path`、`port`、`health` 和 `script`（默认 `start`）。上传时加 `?node=1` 可获取归档中可选的 `scripts` 名称列表。按 pack-node 生成公开的 Compose 包。更新自有容器时，先在服务器的 `state/maintenance/<id>.json` 准备符合 CLI 要求的有效维护收据，备份目录不得由网页指定。
 - `external` 和 `image` 还可直接提供 `name`、`description`、`path`、`health`、`startup`、`visibility`、`routeMode`，分别填写 `upstream` 或固定摘要的 `image` 和 `port`。编辑表单中省略上游、镜像、端口、健康路径和转发方式将保留原设置。需要自定义生命周期、备份等清单字段时请使用完整应用包。
 - `external-compose` 可直接提供主机上的 `directory`、`composeFile`、`project` 和 `upstream`。可选 `actions` 指定允许的启停操作，默认不授予。编辑沿用原有工程身份。Runner 按既有白名单提取须审批的准确值，预览仅返回字段名 `reviewFields` 和完整配置摘要 `configSha256`。逐项核对后将相同顺序的字段名放入提交顶层 `reviewed`。配置改变需重新审批。
-- `managed-static` 和 `managed-compose` 使用已审核的 Git 预设，填写 `name`、`description`、`path`、`startup` 和可选 `branch`。平台须已初始化。首次创建日记时按实际卷状态在部署终端设置口令。已有工程的接管仍需由 CLI 审核。托管移除走原有的 uninstall 确认流程。
-- 首次新增常驻单镜像、Compose、Node.js 或托管日记，若任务带 `terminal: true`，从 `GET /admin/api/jobs/{id}/terminal` 读取 `{state, ready, seq, output?, private?}`。仅在 ready 时，通过同路径 POST `{seq, line}` 发送一行。空字符串表示回车，拒绝行内回车、换行、NUL、过期序号、单行超过 4095 字节和超过 128 次输入。私有容器完成初始化时发送 `{seq, finish: true}`。输出限制 16 KiB，序号以返回值为准，发送失败不可无条件重放。完成后仅返回任务状态。预览及确认请求均不接受问答内容。
+- `managed-static` 和 `managed-compose` 使用[主机配置](UNIFIED_DEPLOYMENT.md#配置约束)中已审核的相同 ID 和驱动。填写 `name`、`description`、`path`、`startup` 和可选 `branch`。仓库、构建参数和卷挂载由主机配置决定。已有工程的接管仍需由 CLI 审核。托管移除走原有的 uninstall 确认流程。
+- 首次新增常驻单镜像、Compose、Node.js 或托管 Compose 应用，若任务带 `terminal: true`，从 `GET /admin/api/jobs/{id}/terminal` 读取 `{state, ready, seq, output?, private?}`。仅在 ready 时，通过同路径 POST `{seq, line}` 发送一行。空字符串表示回车，拒绝行内回车、换行、NUL、过期序号、单行超过 4095 字节和超过 128 次输入。私有容器完成初始化时发送 `{seq, finish: true}`。输出限制 16 KiB，序号以返回值为准，发送失败不可无条件重放。完成后仅返回任务状态。预览及确认请求均不接受问答内容。
 - 非托管 remove 只需三个必填字段。移除应用路由和登记，保留数据卷和外部部署。门户展示仍须通过准入审核。
 
 ### GitHub 来源和一键更新

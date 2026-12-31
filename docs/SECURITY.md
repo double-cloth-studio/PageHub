@@ -29,9 +29,9 @@ TCP 原样透传时，只能指向回环 Caddy 的 TLS 端口，并关闭 frpc �
 
 前端只在内存中使用会话的 CSRF 值，会话 ID 由浏览器以 HttpOnly Cookie 发送。托管维护操作另需管理员密码和目标 ID。请勿在 URL、日志、命令历史、截图或版本库中保留凭据。配置、快照、Compose 审批内容与备份可能含敏感值，按需授权并单独保管。
 
-部署终端只在管理端提供，须按管理会话和 CSRF 规则访问。Manager 核对运行中的新增任务，Runner 只连接该任务新建的 Web 容器或日记初始化进程。单服务使用 [Docker start 的交互模式](https://docs.docker.com/reference/cli/docker/container/start/)，多服务保留 Compose 依赖启动并通过 [Docker attach](https://docs.docker.com/reference/cli/docker/container/attach/) 附加。服务运行配置只增加 `stdin_open`。终端只能回答目标进程，不接受主机命令、容器 ID 或路径。
+部署终端只在管理端提供，须按管理会话和 CSRF 规则访问。Manager 核对运行中的新增任务，Runner 只连接该任务新建的 Web 容器。单服务使用 [Docker start 的交互模式](https://docs.docker.com/reference/cli/docker/container/start/)，多服务保留 Compose 依赖启动并通过 [Docker attach](https://docs.docker.com/reference/cli/docker/container/attach/) 附加。服务运行配置只增加 `stdin_open`。终端只能回答目标进程，不接受主机命令、容器 ID 或路径。
 
-终端只在内存中保留有限输出，任务结束后销毁。页面以纯文本渲染，输入默认遮挡，服务端过滤常见控制序列并屏蔽完整的输入回显。第三方程序仍可能自行记录或变换输入，输出也可能含敏感值。请核对应用来源及提示，切勿在终端填写平台管理密码。输入不进入登记配置、命令参数、任务快照和审计。新增托管日记时，仅在卷中缺少口令时由容器询问两次，日记原生初始化接口排他创建，已有口令不会被替换。
+终端只在内存中保留有限输出，任务结束后销毁。页面以纯文本渲染，输入默认遮挡，服务端过滤常见控制序列并屏蔽完整的输入回显。第三方程序仍可能自行记录或变换输入，输出也可能含敏感值。请核对应用来源及提示，切勿在终端填写平台管理密码。输入不进入登记配置、命令参数、任务快照和审计。
 
 应用包导入时核对来源、完整归档 SHA-256、Dockerfile 和挂载权限。计划摘要只授权已核对的目标版本。对会覆盖数据的操作先做[备份](BACKUP_AND_RECOVERY.md)及[恢复演练](RESTORE.md)。生产环境保持 `PAGEHUB_DEV_IMAGES=false`。`state/offline` 由 root 管理，目录组继承使 Manager 可读取 CLI 写入的审核记录。`state/social` 只供 Social 用户和授权的本机管理员访问。
 
@@ -42,6 +42,8 @@ TCP 原样透传时，只能指向回环 Caddy 的 TLS 端口，并关闭 frpc �
 按[测试指南](TESTING.md#环境与日常检查)运行模块完整性校验、`govulncheck` 和 `npm audit`。依赖扫描范围取决于构建目标、锁定版本及可用公告库。自定义镜像、外部应用、代理、宿主机和离线介质需在发布环境单独审查。使用可信渠道取得发布包及摘要。
 
 ### 公开 GitHub 来源
+
+托管 Git 仓库须由主机管理员列入 `approved_repositories` 并配置应用 ID 与驱动。项目与门户同源，启用前须审核脚本、容器构建和入口行为。
 
 GitHub 读取只在已鉴权的 Manager 和 Runner 间开放。Git 使用一次性浅克隆，禁用交互凭据、重定向、其他协议和递归子模块，归档不带仓库历史。Release 从 GitHub API 按附件编号读取，重定向仅允许 GitHub 附件域名，检查声明长度和上游提供的 SHA-256。GHCR 使用匿名只读令牌，令牌不离开 Runner。不要将私有仓库凭据放入来源字段。来源请求限时，文件暂存和人工上传共用 8 个名额、64 MiB 归档上限和 20 分钟有效期。
 

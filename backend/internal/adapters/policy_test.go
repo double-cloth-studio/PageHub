@@ -39,12 +39,12 @@ func TestNormalizedEntrypointDefault(t *testing.T) {
 func TestComposeValidatesEveryDocument(t *testing.T) {
 	const first = "services:\n  web:\n    image: demo\n---\n"
 	for _, doc := range []string{"services:\n  web:\n    read_only: true", "networks:\n  local: {}"} {
-		if err := validateComposeYAML([]byte(first + doc)); err != nil {
+		if err := ValidateComposeYAML([]byte(first + doc)); err != nil {
 			t.Fatal(err)
 		}
 	}
 	for _, doc := range []string{"include: []", "services:\n  web:\n    privileged: true", "services: ["} {
-		if err := validateComposeYAML([]byte(first + doc)); err == nil {
+		if err := ValidateComposeYAML([]byte(first + doc)); err == nil {
 			t.Fatal("未检查第二份 Compose 文档")
 		}
 	}

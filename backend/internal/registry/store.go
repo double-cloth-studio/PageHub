@@ -45,6 +45,47 @@ type Managed struct {
 	ConfigSHA256  string      `json:"config_sha256"`
 }
 
+// FrozenConfig 只从摘要匹配的发行文件补齐缺失挂载点。冻结产物沿用原环境，不把其中的应用设置带入新构建。
+func (a Record) FrozenConfig() (desired.App, error) {
+	if a.Managed == nil {
+		return desired.App{}, errors.New("应用未托管")
+	}
+	cfg := a.Managed.Config
+	if cfg.Deployment.Driver != "managed-compose" || cfg.Persistence.Mount != "" {
+		return cfg, nil
+	}
+	data, err := os.ReadFile(filepath.Join(a.Directory, "pagehub.runtime.json"))
+	if err != nil {
+		return cfg, err
+	}
+	var spec struct {
+		Services map[string]struct {
+			Image   string
+			Volumes []struct {
+				Source, Target, Type string
+				ReadOnly             bool `json:"read_only"`
+			}
+		}
+		Volumes map[string]struct{ Name string }
+	}
+	if desired.Digest(json.RawMessage(data)) != a.Managed.RuntimeSHA256 || json.Unmarshal(data, &spec) != nil {
+		return cfg, errors.New("冻结 Compose 配置摘要不匹配")
+	}
+	service := spec.Services[cfg.Deployment.Service]
+	if len(spec.Services) != 1 || service.Image != a.Managed.Image || len(service.Volumes) != 1 || len(spec.Volumes) != 1 || spec.Volumes[cfg.Persistence.Volume].Name != cfg.VolumeName() {
+		return cfg, errors.New("冻结服务、镜像或卷与登记不一致")
+	}
+	v := service.Volumes[0]
+	if v.Type != "volume" || v.Source != cfg.Persistence.Volume || v.ReadOnly {
+		return cfg, errors.New("冻结卷挂载不匹配")
+	}
+	cfg.Persistence.Mount = v.Target
+	cfg.Persistence.BackupDriver = "volume"
+	cfg.Deployment.HealthPath = a.Manifest.Health.Path
+	cfg.Settings = nil
+	return cfg, nil
+}
+
 func (a Record) ApplicationType() string {
 	if a.Managed != nil {
 		return a.Managed.Config.Deployment.Driver
@@ -150,14 +191,18 @@ func (s Store) Validate(a Record) error {
 	}
 	if a.Managed != nil {
 		m := a.Managed
-		if err := m.Config.Validate(m.Origin); err != nil {
+		cfg, err := a.FrozenConfig()
+		if err != nil {
+			return err
+		}
+		if err := cfg.Validate(m.Origin); err != nil {
 			return err
 		}
 		if (!commitPattern.MatchString(m.Commit) && !(m.SourceUnknown && m.Commit == "")) || a.Manifest.ID != m.Config.ID || a.Manifest.Path != m.Config.Path {
 			return errors.New("托管版本元数据无效")
 		}
 		if m.Config.Deployment.Driver == "managed-compose" {
-			if !a.Adopted || a.Project != m.Config.Deployment.Project || a.Manifest.Kind != "compose" || !imageIDPattern.MatchString(m.Image) {
+			if !a.Adopted || a.Manifest.Source.WebService != cfg.Deployment.Service || a.Manifest.Source.ContainerPort != cfg.Deployment.UpstreamPort || a.Manifest.Health.Path != cfg.HealthPath() || a.Project != m.Config.Deployment.Project || a.Manifest.Kind != "compose" || !imageIDPattern.MatchString(m.Image) {
 				return errors.New("托管 Compose 项目或镜像无效")
 			}
 			data, err := os.ReadFile(filepath.Join(a.Directory, "pagehub.runtime.json"))

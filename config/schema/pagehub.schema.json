@@ -14,11 +14,22 @@
       "$ref": "#/$defs/update"
     },
     "apps": {
-      "type": ["array", "null"],
+      "type": [
+        "array",
+        "null"
+      ],
       "description": "没有托管应用时使用 []，兼容旧版空快照 null。Runner 会检查跨条目冲突。",
       "items": {
         "$ref": "#/$defs/app"
       }
+    },
+    "approved_repositories": {
+      "type": "array",
+      "uniqueItems": true,
+      "items": {
+        "$ref": "#/$defs/repository"
+      },
+      "description": "主机审核的 GitHub 仓库。Runner 逐项核对应用来源。"
     }
   },
   "required": [
@@ -30,12 +41,16 @@
     "branch": {
       "type": "string",
       "pattern": "^[a-zA-Z0-9][a-zA-Z0-9._/-]{0,127}$",
-      "not": { "pattern": "\\.\\.|//|/$|/\\.|\\.(lock)?(/|$)" }
+      "not": {
+        "pattern": "\\.\\.|//|/$|/\\.|\\.(lock)?(/|$)"
+      }
     },
     "file": {
       "type": "string",
       "pattern": "^[a-zA-Z0-9_.-]+(?:/[a-zA-Z0-9_.-]+)*$",
-      "not": { "pattern": "(^|/)\\.{1,2}(/|$)" }
+      "not": {
+        "pattern": "(^|/)\\.{1,2}(/|$)"
+      }
     },
     "endpoint": {
       "type": "object",
@@ -63,10 +78,7 @@
           "const": "git"
         },
         "repository": {
-          "enum": [
-            "https://github.com/double-cloth-studio/travel-diary.git",
-            "https://github.com/double-cloth-studio/Whalgebra.git"
-          ]
+          "$ref": "#/$defs/repository"
         },
         "branch": {
           "$ref": "#/$defs/branch",
@@ -74,9 +86,11 @@
         },
         "sparse_paths": {
           "type": "array",
-          "description": "静态应用可指定唯一的 publish.source_file。日记需要完整源码。",
+          "description": "静态应用可指定唯一的 publish.source_file。Compose 需要完整源码。",
           "maxItems": 1,
-          "items": { "$ref": "#/$defs/file" }
+          "items": {
+            "$ref": "#/$defs/file"
+          }
         }
       },
       "required": [
@@ -115,7 +129,10 @@
           "type": "string"
         },
         "route_mode": {
-          "const": "strip_prefix"
+          "enum": [
+            "strip_prefix",
+            "preserve_prefix"
+          ]
         },
         "publish": {
           "type": "object",
@@ -128,6 +145,11 @@
               "type": "string"
             }
           }
+        },
+        "health_path": {
+          "type": "string",
+          "pattern": "^/(?!/)[^?#\\\\\\r\\n]*$",
+          "default": "/"
         }
       },
       "required": [
@@ -148,20 +170,36 @@
               "publish"
             ],
             "properties": {
-              "project": { "const": "" },
-              "compose_files": { "maxItems": 0 },
-              "service": { "const": "" },
+              "project": {
+                "const": ""
+              },
+              "compose_files": {
+                "maxItems": 0
+              },
+              "service": {
+                "const": ""
+              },
               "upstream_port": false,
-              "ingress_alias": { "const": "" },
+              "ingress_alias": {
+                "const": ""
+              },
               "publish": {
                 "properties": {
-                  "source_file": { "$ref": "#/$defs/file" },
-                  "target_file": { "$ref": "#/$defs/file" }
+                  "source_file": {
+                    "$ref": "#/$defs/file"
+                  },
+                  "target_file": {
+                    "$ref": "#/$defs/file"
+                  }
                 },
                 "required": [
                   "source_file",
                   "target_file"
                 ]
+              },
+              "health_path": false,
+              "route_mode": {
+                "const": "strip_prefix"
               }
             }
           },
@@ -176,30 +214,35 @@
             "properties": {
               "project": {
                 "pattern": "^[a-z0-9][a-z0-9_-]{0,62}$",
-                "not": { "pattern": "^pagehub-" }
+                "not": {
+                  "pattern": "^pagehub-"
+                }
               },
               "ingress_alias": {
                 "pattern": "^[a-z][a-z0-9-]{1,47}$",
-                "not": { "pattern": "^pagehub-" }
+                "not": {
+                  "pattern": "^pagehub-"
+                }
               },
               "publish": {
                 "properties": {
-                  "source_file": { "const": "" },
-                  "target_file": { "const": "" }
+                  "source_file": {
+                    "const": ""
+                  },
+                  "target_file": {
+                    "const": ""
+                  }
                 }
               },
               "service": {
-                "const": "app"
-              },
-              "upstream_port": {
-                "const": 9000
+                "pattern": "^[a-zA-Z0-9][a-zA-Z0-9_-]{0,62}$"
               },
               "compose_files": {
-                "const": [
-                  "compose.yaml",
-                  "compose.build.yaml",
-                  "compose.portal.yaml"
-                ]
+                "minItems": 1,
+                "uniqueItems": true,
+                "items": {
+                  "$ref": "#/$defs/file"
+                }
               }
             }
           }
@@ -220,10 +263,17 @@
           "type": "string"
         },
         "backup_driver": {
-          "const": "travel-diary-native"
+          "const": "volume"
         },
         "retain_on_uninstall": {
           "type": "boolean"
+        },
+        "mount": {
+          "type": "string",
+          "pattern": "^/(?:[a-zA-Z0-9_.-]+/)*[a-zA-Z0-9_.-]+$",
+          "not": {
+            "pattern": "(^|/)\\.{1,2}(/|$)|docker\\.sock"
+          }
         }
       },
       "required": [
@@ -231,33 +281,32 @@
       ]
     },
     "settings": {
-      "type": ["object", "null"],
+      "type": [
+        "object",
+        "null"
+      ],
       "additionalProperties": false,
       "properties": {
-        "TRAVEL_DEPLOYMENT_MODE": {
-          "const": "portal"
-        },
-        "TRAVEL_BASE_PATH": {
-          "type": "string",
-          "maxLength": 256
-        },
-        "TRAVEL_PORTAL_NETWORK": {
-          "const": "pagehub-ingress"
-        },
-        "TRAVEL_PORTAL_ALIAS": {
+        "PAGEHUB_PUBLIC_ORIGIN": {
           "type": "string"
         },
-        "TRAVEL_WRITE_MODE": {
-          "enum": [
-            "local",
-            "remote"
-          ]
+        "PAGEHUB_BASE_PATH": {
+          "type": "string"
         },
-        "TRAVEL_MEDIA_PREVIEWS_ENABLED": {
-          "enum": [
-            "true",
-            "false"
-          ]
+        "PAGEHUB_INGRESS_NETWORK": {
+          "type": "string"
+        },
+        "PAGEHUB_INGRESS_ALIAS": {
+          "type": "string"
+        },
+        "COMPOSE_PROJECT_NAME": {
+          "type": "string"
+        },
+        "SITE_DOMAIN": {
+          "type": "string"
+        },
+        "SITE_SCHEME": {
+          "type": "string"
         }
       }
     },
@@ -268,7 +317,12 @@
         "id": {
           "type": "string",
           "pattern": "^[a-z][a-z0-9-]{1,47}$",
-          "not": { "enum": ["self", "pagehub"] }
+          "not": {
+            "enum": [
+              "self",
+              "pagehub"
+            ]
+          }
         },
         "name": {
           "type": "string",
@@ -289,7 +343,9 @@
         "path": {
           "type": "string",
           "pattern": "^/[a-zA-Z0-9_-]+(?:/[a-zA-Z0-9_-]+)*/$",
-          "not": { "pattern": "^/(?:_pagehub/|admin/|healthz/$)" }
+          "not": {
+            "pattern": "^/(?:_pagehub/|admin/|healthz/$)"
+          }
         },
         "source": {
           "$ref": "#/$defs/source"
@@ -340,9 +396,8 @@
               },
               "source": {
                 "properties": {
-                  "sparse_paths": { "maxItems": 0 },
-                  "repository": {
-                    "const": "https://github.com/double-cloth-studio/travel-diary.git"
+                  "sparse_paths": {
+                    "maxItems": 0
                   }
                 }
               },
@@ -350,14 +405,21 @@
                 "required": [
                   "volume",
                   "backup_driver",
-                  "retain_on_uninstall"
+                  "retain_on_uninstall",
+                  "mount"
                 ],
                 "properties": {
                   "kind": {
                     "const": "compose-volume"
                   },
                   "volume": {
-                    "const": "runtime"
+                    "pattern": "^[a-z0-9][a-z0-9_-]{0,62}$",
+                    "not": {
+                      "enum": [
+                        "pagehub-gateway",
+                        "pagehub-portal"
+                      ]
+                    }
                   },
                   "retain_on_uninstall": {
                     "const": true
@@ -368,22 +430,22 @@
           },
           "else": {
             "properties": {
-              "settings": { "maxProperties": 0 },
-              "startup": { "const": "always" },
-              "source": {
-                "properties": {
-                  "repository": {
-                    "const": "https://github.com/double-cloth-studio/Whalgebra.git"
-                  }
-                }
+              "settings": {
+                "maxProperties": 0
+              },
+              "startup": {
+                "const": "always"
               },
               "persistence": {
                 "properties": {
-                  "volume": { "const": "" },
+                  "volume": {
+                    "const": ""
+                  },
                   "backup_driver": false,
                   "kind": {
                     "const": "none"
-                  }
+                  },
+                  "mount": false
                 }
               }
             }
@@ -486,6 +548,13 @@
           "default": true
         }
       }
+    },
+    "repository": {
+      "type": "string",
+      "pattern": "^https://github\\.com/[a-zA-Z0-9][a-zA-Z0-9-]{0,38}/[a-zA-Z0-9_][a-zA-Z0-9_.-]{0,99}\\.git$",
+      "not": {
+        "pattern": "\\.\\."
+      }
     }
   },
   "allOf": [
@@ -516,6 +585,26 @@
                 "pattern": "^https://"
               }
             }
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "apps": {
+            "type": "array",
+            "minItems": 1
+          }
+        }
+      },
+      "then": {
+        "required": [
+          "approved_repositories"
+        ],
+        "properties": {
+          "approved_repositories": {
+            "minItems": 1
           }
         }
       }

@@ -51,7 +51,7 @@ if [[ -n "$config_file" ]]; then
     chown root:root /etc/pagehub/pagehub.yaml
     chmod 0600 /etc/pagehub/pagehub.yaml
   elif [[ ! -f "$PAGEHUB_ROOT/state/install-state.json" ]]; then
-    # 首装保留配置，便于日记初始化中断后用 pagehub apply 继续。
+    # 首装保留配置，便于应用部署中断后用 pagehub apply 继续。
     install -m 0600 -o root -g root "$config_file" /etc/pagehub/pagehub.yaml
   fi
 fi
