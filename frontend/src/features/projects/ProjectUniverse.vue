@@ -40,13 +40,7 @@ const width = ref(window.innerWidth);
 const height = ref(window.innerHeight);
 const matches = computed(() => searchProjects(props.apps, query.value));
 const layout = computed(() =>
-  projectLayout(
-    matches.value.length,
-    width.value,
-    height.value,
-    { top: 0, bottom: 0 },
-    window.innerHeight,
-  ),
+  projectLayout(matches.value.length, width.value, height.value, { top: 0, bottom: 0 }),
 );
 const camera = { x: 0, y: 0, k: 1 };
 let observer: ResizeObserver;
@@ -309,6 +303,18 @@ function prepare() {
 function tiles() {
   return Array.from(plane.value?.querySelectorAll<HTMLElement>(".project-slot") ?? []);
 }
+// 进入和筛选重排时镜头已回中，边缘只露出一部分的卡片也要一起过渡。
+function visibleTiles() {
+  const { points, size, centerY } = layout.value;
+  const midY = surface.value!.getBoundingClientRect().top + centerY;
+  const maxX = (width.value + size) / 2;
+  const top = -midY - size / 2;
+  const bottom = window.innerHeight - midY + size / 2;
+  return tiles().filter((_, index) => {
+    const { x, y } = points[index]!;
+    return Math.abs(x) < maxX && y > top && y < bottom;
+  });
+}
 function finishOpening() {
   if (opening && !leaving) {
     opening = false;
@@ -322,7 +328,7 @@ function finishMotion() {
 }
 function enter() {
   if (motion.matches || list.value || !matches.value.length) return finishOpening();
-  const visible = tiles().slice(0, layout.value.initialCount);
+  const visible = visibleTiles();
   const timeline = gsap.timeline({ onComplete: finishOpening });
   const styles = getComputedStyle(root.value!);
   const token = (name: string) => styles.getPropertyValue("--" + name).trim();
@@ -491,7 +497,7 @@ watch([query, list, () => matches.value.map((a) => a.id).join(",")], async () =>
   if (!root.value || leaving || list.value || version !== revision || motion.matches) return;
   const timeline = gsap.timeline();
   animation = timeline;
-  for (const slot of tiles().slice(0, layout.value.initialCount)) {
+  for (const slot of visibleTiles()) {
     const rect = slot.getBoundingClientRect();
     const prev = before.get(slot.dataset.id);
     const from = prev?.width

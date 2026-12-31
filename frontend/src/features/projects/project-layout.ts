@@ -56,7 +56,6 @@ export function projectLayout(
   width: number,
   height: number,
   inset = { top: width < 600 ? 128 : 100, bottom: 68 },
-  viewportHeight = height,
 ) {
   const compact = width < 600 || height < 340;
   const gap = compact ? 12 : 20;
@@ -98,22 +97,24 @@ export function projectLayout(
       points.push({ x: (col - (length - 1) / 2) * pitch, y: (row - (rows - 1) / 2) * pitch });
     }
   }
-  // 首屏容量随视口变化，其余项目按确定顺序在外围扩展。
-  let ring = 1;
-  while (points.length < count) {
-    const radiusX = width / 2 + pitch * (ring - 0.2);
-    // 画布可延伸到工具栏下方，外围项目须从整个视口之外开始。
-    const radiusY = Math.max(viewportHeight / 2, pitch * 2) + pitch * (ring - 0.2);
-    for (let side = 0; side < 4 && points.length < count; side++) {
-      for (let step = -ring; step <= ring && points.length < count; step++) {
-        points.push(
-          side % 2 === 0
-            ? { x: side === 0 ? radiusX : -radiusX, y: step * pitch }
-            : { x: step * pitch, y: side === 1 ? radiusY : -radiusY },
-        );
-      }
+  // 首屏排满后沿同一网格扩展，先补左右两侧和上下两行，再填四角。
+  function append(x: number, y: number) {
+    if (points.length < count) points.push({ x: x * pitch, y: y * pitch });
+  }
+  for (let ring = 1; points.length < count; ring++) {
+    const right = (columns - 1) / 2 + ring;
+    const bottom = (rows - 1) / 2 + ring;
+    for (let y = 1 - bottom; y < bottom; y++) {
+      append(right, y);
+      append(-right, y);
     }
-    ring++;
+    for (const y of [bottom, -bottom]) {
+      for (let x = 1 - right; x < right; x++) append(x, y);
+    }
+    for (const y of [bottom, -bottom]) {
+      append(right, y);
+      append(-right, y);
+    }
   }
   return { size, points, initialCount, centerY, inset };
 }

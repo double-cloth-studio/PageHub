@@ -52,7 +52,7 @@ const emit = defineEmits<{ close: []; pause: []; reset: [] }>();
         </button>
       </div>
     </div>
-    <p v-if="!desktop" class="game-help">轻触棋盘转向</p>
+    <p v-if="!desktop" class="game-help">在棋盘上滑动手指转向</p>
     <p v-else class="game-help">
       方向键或点击棋盘转向　 Shift + <Icon name="arrowUp" :size="16" /> /
       <Icon name="arrowDown" :size="16" /> 调速　 空格暂停　 Esc 退出

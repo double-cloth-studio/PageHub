@@ -394,16 +394,18 @@ export class SnakeEngine {
       this.food = { ...point };
       return { type: "feed" } as const;
     }
-    if (this.mode !== "manual") return;
     const head = this.cells[0]!;
-    const dx = point.x - head.x;
-    const dy = point.y - head.y;
+    this.turnToward(point.x - head.x, point.y - head.y);
+  }
+
+  turnToward(dx: number, dy: number) {
+    if (this.mode !== "manual") return;
     if (Math.abs(dx) > Math.abs(dy)) this.turn(dx > 0 ? "right" : "left");
     else if (dy) this.turn(dy > 0 ? "down" : "up");
   }
 
   turn(direction: Direction) {
-    if (this.turned) return;
+    if (this.turned || direction === this.direction) return;
     const current = vectors[this.direction];
     const next = vectors[direction];
     if (current.x + next.x === 0 && current.y + next.y === 0) return;

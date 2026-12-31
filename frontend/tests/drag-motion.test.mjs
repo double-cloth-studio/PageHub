@@ -193,7 +193,7 @@ test("按钮缩放时中心卡片收放回弹，外围跟随，停稳后不残�
 
 test("大幅缩放回正时外圈卡片平滑减速，不会突然追上镜头", () => {
   for (const count of [10, 100]) {
-    const { points, size } = projectLayout(count, 1440, 732, { top: 0, bottom: 0 }, 900);
+    const { points, size } = projectLayout(count, 1440, 732, { top: 0, bottom: 0 });
     for (const scale of [0.6, 2.2]) {
       const motion = createDragMotion(points, size, 0, 0, scale);
       motion.grab({ x: 0, y: 0 }, () => 0.82);

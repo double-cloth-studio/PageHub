@@ -544,6 +544,31 @@ test("手动点击与键盘共用转向限制，暂停和终局忽略点击", ()
     assert.deepEqual(engine.food, food);
   }
 });
+test("滑动按位移主轴转向，直行不占用转向机会，单步禁止掉头和双转", () => {
+  const engine = new SnakeEngine(12, 10, () => 0.5);
+  engine.cells = [{ x: 4, y: 5 }, { x: 3, y: 5 }];
+  engine.direction = "right";
+  engine.manual();
+  for (const [dx, dy, direction] of [
+    [5, -32, "up"],
+    [-24, 3, "left"],
+    [-6, 40, "down"],
+    [48, -20, "right"],
+  ]) {
+    engine.turnToward(dx, dy);
+    engine.turnToward(dy, dx);
+    assert.equal(engine.direction, direction);
+    engine.tick();
+    engine.turnToward(-dx, -dy);
+    assert.equal(engine.direction, direction);
+    engine.turnToward(dx, dy);
+  }
+  for (const mode of ["auto", "paused", "dead", "won"]) {
+    engine.mode = mode;
+    engine.turnToward(0, 30);
+    assert.equal(engine.direction, "right");
+  }
+});
 test("鼠标轨迹比邻格更亮，400 毫秒内消退", () => {
   for (const direct of [true, false]) {
     assert.equal(rippleOpacity(-10, direct), 0);
@@ -744,13 +769,6 @@ test("不同视口按实际首屏容量布局，外围坐标保持确定", () =>
         assert.ok(Math.abs(point.x) + first.size / 2 < width / 2);
         assert.ok(Math.abs(point.y) + first.size / 2 < height / 2);
       });
-      first.points
-        .slice(first.initialCount)
-        .forEach((point) =>
-          assert.ok(
-            Math.abs(point.x) > width / 2 || Math.abs(point.y) > height / 2,
-          ),
-        );
     }
   }
 });

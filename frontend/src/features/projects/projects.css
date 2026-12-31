@@ -76,7 +76,7 @@
 }
 .project-surface {
   position: relative;
-  /* 首屏避开工具栏，拖动后卡片可以继续显示在工具之间的空白处。 */
+  /* 卡片可延伸到工具栏下方，直到视口边缘才裁切。 */
   overflow: visible;
   cursor: grab;
   touch-action: none;
@@ -220,6 +220,11 @@
   display: flex;
   align-items: center;
   gap: 6px;
+}
+.pan-hint:has(span) {
+  padding: 4px 8px;
+  background: var(--surface);
+  border-radius: 8px;
 }
 .pan-hint span {
   padding-left: 8px;

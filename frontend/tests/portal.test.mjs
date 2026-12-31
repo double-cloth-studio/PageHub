@@ -130,16 +130,28 @@ test("项目分行保持均衡、首屏不越界，外围与中心不重叠", ()
   }
 });
 
-test("工具栏之间的首屏只显示完整行，外围项目位于整个手机视口之外", () => {
-  const width = 390;
-  const height = 844;
-  const header = 116;
-  const footer = 140;
-  const layout = projectLayout(20, width, height - header - footer, { top: 0, bottom: 0 }, height);
-  const half = layout.size / 2;
-  for (const point of layout.points.slice(layout.initialCount)) {
-    const y = header + layout.centerY + point.y;
-    assert.ok(Math.abs(point.x) - half > width / 2 || y + half < 0 || y - half > height);
+test("超出首屏的项目沿同一网格延伸，横竖相邻卡片间不留空位", () => {
+  for (const [width, height, count, gap] of [
+    [375, 404, 10, 12],
+    [390, 588, 20, 12],
+    [844, 252, 48, 12],
+    [1440, 716, 125, 20],
+  ]) {
+    const { points, size, initialCount } = projectLayout(count, width, height, { top: 0, bottom: 0 });
+    assert.ok(initialCount < count);
+    const pitch = size + gap;
+    for (const [axis, cross] of [["x", "y"], ["y", "x"]]) {
+      const lines = new Map();
+      for (const point of points) {
+        assert.ok(Number.isInteger((point[axis] - points[0][axis]) / pitch));
+        if (!lines.has(point[cross])) lines.set(point[cross], []);
+        lines.get(point[cross]).push(point[axis]);
+      }
+      for (const line of lines.values()) {
+        line.sort((a, b) => a - b);
+        for (let i = 1; i < line.length; i++) assert.equal(line[i] - line[i - 1], pitch);
+      }
+    }
   }
 });
 

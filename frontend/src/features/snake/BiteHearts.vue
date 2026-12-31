@@ -126,6 +126,8 @@ function collect({ bites, from }: HeartProgress) {
 }
 
 watch([() => props.progress, () => props.score, () => props.broken], ([progress], [previous]) => {
+  // 退出游戏时棋盘可能在首页计数栏挂载前同步进度，由 onMounted 统一落位。
+  if (!bar.value) return;
   if (props.broken || progress === previous) settle();
   else collect(progress);
 });

@@ -21,6 +21,7 @@ let timer = 0;
 let interval = 0;
 let due = 0;
 let remaining = 1;
+let swipe: Touch | undefined;
 const reducedMotion = matchMedia("(prefers-reduced-motion: reduce)");
 const coarsePointer = matchMedia("(pointer: coarse)");
 
@@ -101,6 +102,7 @@ function syncClock() {
     props.active &&
     !document.hidden &&
     (engine.isAutomatic || engine.mode === "manual");
+  if (!active || engine.isAutomatic) swipe = undefined;
   const next = active ? 1000 / (engine.isAutomatic ? automaticSpeed : engine.speed) : 0;
   if (interval === next) {
     if (engine?.mode === "dead" && (!props.active || document.hidden)) renderer?.stop();
@@ -118,6 +120,28 @@ function syncClock() {
 }
 function interact(x: number, y: number) {
   if (interval) renderer?.interact(x, y);
+}
+function startSwipe(event: TouchEvent) {
+  if (!engine || engine.isAutomatic) return;
+  // 阻止触屏合成点击，避免抬手后又按落点相对蛇头的位置转向。
+  if (event.cancelable) event.preventDefault();
+  swipe = engine.mode === "manual" && event.touches.length === 1 ? event.touches[0] : undefined;
+}
+function moveSwipe(event: TouchEvent) {
+  if (event.touches.length > 1) {
+    swipe = undefined;
+    return;
+  }
+  const from = swipe;
+  const to = event.changedTouches[0];
+  if (event.type === "touchend") swipe = undefined;
+  if (!from || !to || from.identifier !== to.identifier) return;
+  const dx = to.clientX - from.clientX;
+  const dy = to.clientY - from.clientY;
+  if (Math.max(Math.abs(dx), Math.abs(dy)) < 16) return;
+  engine.turnToward(dx, dy);
+  // 从本次转向处重新计量，手指不离开棋盘也可以连续拐弯。
+  if (event.type === "touchmove") swipe = to;
 }
 function ripple(event: PointerEvent) {
   if (interval) renderer?.ripple(event);
@@ -191,5 +215,13 @@ onUnmounted(() => {
 });
 </script>
 <template>
-  <div ref="host" class="snake-world static-grid" aria-hidden="true"></div>
+  <div
+    ref="host"
+    class="snake-world static-grid"
+    aria-hidden="true"
+    @touchstart="startSwipe"
+    @touchmove.passive="moveSwipe"
+    @touchend.passive="moveSwipe"
+    @touchcancel="swipe = undefined"
+  ></div>
 </template>

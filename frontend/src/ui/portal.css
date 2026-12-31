@@ -401,6 +401,7 @@
 .game-active .snake-world {
   transform: translateY(12px) scale(var(--game-scale));
   outline: 1px solid var(--control);
+  touch-action: none;
 }
 .game-interface {
   position: absolute;
