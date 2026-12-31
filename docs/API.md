@@ -67,9 +67,11 @@
 | `GET /_pagehub/social/messages` | 返回最近 50 条可见 `messages` 与 `enabled`，`before` 为可选 RFC 3339 时间，排除游标本身 |
 | `POST /_pagehub/social/messages` | 必须同源。`{"content":"你好"}` 最多 2 KiB，清理控制字符及首尾空白后允许 1–100 个 Unicode 码点。成功返回 201 |
 | `GET /_pagehub/social/events` | `text/event-stream`，事件 `message` 为消息对象，`delete` 为纯文本 ID，`settings` 含 `enabled`。每 20 秒心跳，重连需重新读取历史 |
-| `GET /admin/api/social/messages` | 仅管理员可查保留期内可见消息，返回 `{messages,total,enabled}`。按 `q` 搜索内容或 ID，`order=new/old` 选择新旧顺序，默认最新优先 |
+| `GET /admin/api/social/messages` | 仅管理员可查全部可见消息，返回 `{messages,total,enabled}`。按 `q` 搜索内容或 ID，`order=new/old` 选择新旧顺序，默认最新优先 |
 | `POST /admin/api/social/messages/{id}/delete` | 经认证隐藏消息并广播删除 |
 | `PUT /admin/api/social/settings` | `{"enabled":false}` 暂停发布，布尔字段必填，上限 1 KiB |
+
+弹幕不按时间过期。数据库最多保留 100000 条记录，含管理员已隐藏的消息。超过上限时，按创建时间从旧到新移除多出的记录，同一时间先移除 ID 较小的记录。
 
 管理弹幕与审计查询共用 `page`（从 1 开始）、`limit`（默认 20，最多 100）、`days`（最近天数，0 表示全部可用记录）、`q`（最多 200 字符）。按时间和 ID 稳定排序，先筛选再分页。读取不会生成新的管理审计。
 

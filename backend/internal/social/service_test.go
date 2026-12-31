@@ -217,27 +217,66 @@ func TestSettingsWriteRequiresExistingRow(t *testing.T) {
 	}
 }
 
+func TestHistoryHasNoExpiry(t *testing.T) {
+	s, err := Open(filepath.Join(t.TempDir(), "messages.db"), "http://pagehub")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	old := time.Now().UTC().AddDate(0, 0, -45).Format(time.RFC3339Nano)
+	if _, err = s.db.Exec("INSERT INTO messages(id,content,created_at,sender_hash) VALUES('old','以前的消息',?,'test')", old); err != nil {
+		t.Fatal(err)
+	}
+	if response := post(s, "最新消息", nil); response.Code != 201 {
+		t.Fatal(response.Body)
+	}
+	for _, tc := range []struct {
+		handler http.Handler
+		path    string
+		count   int
+	}{
+		{s.Public(), "/_pagehub/social/messages", 2},
+		{s.Admin(), "/admin/api/social/messages", 2},
+		{s.Admin(), "/admin/api/social/messages?days=0", 2},
+		{s.Admin(), "/admin/api/social/messages?days=30", 1},
+		{s.Admin(), "/admin/api/social/messages?days=60&q=消息", 2},
+	} {
+		w := httptest.NewRecorder()
+		tc.handler.ServeHTTP(w, httptest.NewRequest("GET", tc.path, nil))
+		var page messagePage
+		if w.Code != 200 || json.Unmarshal(w.Body.Bytes(), &page) != nil || len(page.Messages) != tc.count ||
+			(tc.count == 2 && page.Messages[1].ID != "old") {
+			t.Fatalf("%s 返回 %d %s", tc.path, w.Code, w.Body)
+		}
+	}
+}
+
 func TestHistoryRetentionOnSend(t *testing.T) {
 	s, err := Open(filepath.Join(t.TempDir(), "messages.db"), "http://pagehub")
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer s.Close()
-	now := time.Now().UTC()
-	_, err = s.db.Exec(`WITH RECURSIVE n(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM n WHERE i < 5000)
-		INSERT INTO messages(id,content,created_at,sender_hash) SELECT i, 'test', ?, 'test' FROM n`, now.Add(-time.Hour).Format(time.RFC3339Nano))
+	_, err = s.db.Exec(`WITH RECURSIVE n(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM n WHERE i < 99998)
+		INSERT INTO messages(id,content,created_at,sender_hash) SELECT i, 'test', '2020-01-01T00:00:00.1Z', 'test' FROM n`)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err = s.db.Exec("INSERT INTO messages(id,content,created_at,sender_hash) VALUES('old','old',?,'test')", now.Add(-31*24*time.Hour).Format(time.RFC3339Nano)); err != nil {
-		t.Fatal(err)
+	for _, id := range []string{"b", "a"} {
+		if _, err = s.db.Exec("INSERT INTO messages(id,content,created_at,sender_hash) VALUES(?, 'old', '2020-01-01T00:00:00Z', 'test')", id); err != nil {
+			t.Fatal(err)
+		}
 	}
 	if response := post(s, "最新消息", nil); response.Code != 201 {
 		t.Fatal(response.Body.String())
 	}
 	var total, old, latest int
-	if err = s.db.QueryRow("SELECT count(*), sum(id='old'), sum(content='最新消息') FROM messages").Scan(&total, &old, &latest); err != nil || total != 5000 || old != 0 || latest != 1 {
+	if err = s.db.QueryRow("SELECT count(*), sum(id='a'), sum(content='最新消息') FROM messages").Scan(&total, &old, &latest); err != nil || total != 100_000 || old != 0 || latest != 1 {
 		t.Fatalf("清理后消息数量错误 %d %d %d %v", total, old, latest, err)
+	}
+	var oldest string
+	if err = s.db.QueryRow("SELECT id FROM messages ORDER BY rtrim(created_at,'Z'),id LIMIT 1").Scan(&oldest); err != nil || oldest != "b" {
+		t.Fatalf("应保留同一秒内 ID 较大的记录 %q %v", oldest, err)
 	}
 }
 

@@ -22,6 +22,8 @@ import (
 	_ "modernc.org/sqlite"
 )
 
+const messageLimit = 100_000
+
 type Message struct {
 	ID        string `json:"id"`
 	Content   string `json:"content"`
@@ -55,7 +57,8 @@ func Open(path, origin string) (*Service, error) {
 	// 整秒与其后的小数秒可按前缀正确排序，旧数据库无需改写历史行。
 	_, err = db.Exec(`PRAGMA journal_mode=WAL; PRAGMA busy_timeout=5000;
  CREATE TABLE IF NOT EXISTS messages (id TEXT PRIMARY KEY, content TEXT NOT NULL, created_at TEXT NOT NULL, sender_hash TEXT NOT NULL, visible INTEGER NOT NULL DEFAULT 1);
- CREATE INDEX IF NOT EXISTS messages_utc ON messages(rtrim(created_at,'Z'));
+ CREATE INDEX IF NOT EXISTS messages_utc_id ON messages(rtrim(created_at,'Z'),id);
+ DROP INDEX IF EXISTS messages_utc;
  CREATE TABLE IF NOT EXISTS settings (id INTEGER PRIMARY KEY, enabled INTEGER NOT NULL);
  INSERT OR IGNORE INTO settings(id,enabled) VALUES(1,1);`)
 	if err != nil {
@@ -167,8 +170,8 @@ func (s *Service) history(w http.ResponseWriter, r *http.Request) {
 		}
 		before = cursor.UTC().Format(time.RFC3339Nano)
 	}
-	const where = " FROM messages WHERE visible=1 AND rtrim(created_at,'Z') < rtrim(?,'Z') AND rtrim(created_at,'Z') > rtrim(?,'Z')"
-	page, err := s.readMessages(r.Context(), where, " DESC", nil, before, time.Now().Add(-30*24*time.Hour).UTC().Format(time.RFC3339Nano))
+	const where = " FROM messages WHERE visible=1 AND rtrim(created_at,'Z') < rtrim(?,'Z')"
+	page, err := s.readMessages(r.Context(), where, " DESC", nil, before)
 	if err != nil {
 		httpapi.Fail(w, 503, "弹幕历史暂不可用")
 		return
@@ -250,7 +253,11 @@ func (s *Service) publish(w http.ResponseWriter, r *http.Request, content string
 	}
 	defer tx.Rollback()
 	if _, err = tx.ExecContext(r.Context(), "INSERT INTO messages(id,content,created_at,sender_hash) VALUES(?,?,?,?)", message.ID, message.Content, message.CreatedAt, sender); err == nil {
-		_, err = tx.ExecContext(r.Context(), "DELETE FROM messages WHERE rtrim(created_at,'Z') < rtrim(?,'Z') OR id IN (SELECT id FROM messages ORDER BY rtrim(created_at,'Z') DESC LIMIT -1 OFFSET 5000)", time.Now().Add(-30*24*time.Hour).UTC().Format(time.RFC3339Nano))
+		// 按历史查询的索引顺序从最旧端取超出的记录，避免逐次跳过整个保留区间。
+		_, err = tx.ExecContext(r.Context(), `DELETE FROM messages WHERE rowid IN (
+			SELECT rowid FROM messages ORDER BY rtrim(created_at,'Z'),id
+			LIMIT max(0, (SELECT count(*) FROM messages) - ?)
+		)`, messageLimit)
 	}
 	if err != nil {
 		return Message{}, 503, "无法保存弹幕"

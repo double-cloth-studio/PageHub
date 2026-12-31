@@ -16,16 +16,21 @@ func (s *Service) moderation(w http.ResponseWriter, r *http.Request) {
 		httpapi.Fail(w, 400, "筛选条件无效")
 		return
 	}
-	if p.Days == 0 || p.Days > 30 {
-		p.Days = 30
+	where := " FROM messages WHERE visible=1"
+	var args []any
+	if p.Days > 0 {
+		where += " AND rtrim(created_at,'Z')>rtrim(?,'Z')"
+		args = append(args, time.Now().AddDate(0, 0, -p.Days).UTC().Format(time.RFC3339Nano))
 	}
-	since := time.Now().AddDate(0, 0, -p.Days).UTC().Format(time.RFC3339Nano)
+	if p.Query != "" {
+		where += " AND (instr(lower(content), lower(?))>0 OR instr(lower(id), lower(?))>0)"
+		args = append(args, p.Query, p.Query)
+	}
 	sort := " DESC"
 	if order == "old" {
 		sort = " ASC"
 	}
-	const where = " FROM messages WHERE visible=1 AND rtrim(created_at,'Z')>rtrim(?,'Z') AND (instr(lower(content), lower(?))>0 OR instr(lower(id), lower(?))>0)"
-	page, err := s.readMessages(r.Context(), where, sort, &p, since, p.Query, p.Query)
+	page, err := s.readMessages(r.Context(), where, sort, &p, args...)
 	if err != nil {
 		httpapi.Fail(w, 503, "读取弹幕失败")
 		return

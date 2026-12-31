@@ -701,7 +701,7 @@ export function createDemoApi({
       lastSent = Date.now();
       const message = { id: String(lastSent), content, created_at: new Date().toISOString() };
       messages.unshift(message);
-      if (messages.length > 5000) messages.pop();
+      if (messages.length > 100_000) messages.pop();
       emit?.("message", JSON.stringify(message));
       return Response.json(message, { status: 201 });
     }
