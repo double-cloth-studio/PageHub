@@ -179,7 +179,7 @@ sudo bash install.sh --restore /root/pagehub.tar --sha256 "$TRUSTED_SHA256" --mo
 
 ### 设置首页资料
 
-首次使用时，首页显示 PageHub 和黑白猫头像，GitHub 按钮指向 GitHub 首页。在「展示配置 → 个人资料」修改名称、签名和头像，点击「保存修改」即可生效。要更换 GitHub 链接，可在「配置迁移」导出个人资料，修改 `profile.githubUrl` 后再导入。
+首次使用时，首页显示 PageHub 和像素风小马头像，GitHub 按钮指向 GitHub 首页。在「展示配置 → 个人资料」修改名称、签名和头像，点击「保存修改」即可生效。要更换 GitHub 链接，可在「配置迁移」导出个人资料，修改 `profile.githubUrl` 后再导入。
 
 正式部署将资料保存在 `state/portal/`。本地导出的配置可放在 `config/profile.local.json`，Git 会忽略该文件。需要使用时通过「配置迁移」导入。静态示例刷新后恢复默认资料。
 
