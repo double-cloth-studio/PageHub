@@ -9,8 +9,10 @@ test("配置文件使用字段白名单，兼容全局、局部和八类应用�
     optimizeDeps: { noDiscovery: true },
   });
   t.after(() => vite.close());
-  const { parseSettings, mergeSettings, templateOf, catalogTemplate, emptyFile, imagePaths } =
+  const { parseSettings, mergeSettings, templateOf, catalogTemplate, emptyFile, imagePaths, settingsFilename } =
     await vite.ssrLoadModule("/src/features/admin/settings-file.ts");
+  assert.equal(settingsFilename(), "pagehub-settings.json");
+  assert.equal(settingsFilename("my-app"), "pagehub-my-app.json");
   const { initialForm } = await vite.ssrLoadModule("/src/features/admin/registration-form.ts");
   const { defaultPresentation, imagePrefix } = await vite.ssrLoadModule("/src/models/presentation.ts");
   const profile = defaultPresentation.profile;

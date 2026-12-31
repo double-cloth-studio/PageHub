@@ -1,17 +1,18 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref, shallowRef, watch } from "vue";
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch } from "vue";
 import { request, sessionExpired } from "../../api/client";
 import type { AppEntry } from "../../models/app";
 import { imagePrefix, maxProjects, type ImageUpload, type Presentation } from "../../models/presentation";
 import { uploadImage } from "./project-images";
 import Icon from "../../ui/Icon.vue";
+import ProjectIcon from "../../ui/ProjectIcon.vue";
 import SearchField from "../../ui/SearchField.vue";
 import TextEditor from "../../ui/TextEditor.vue";
 import ConfirmDialog from "../../ui/ConfirmDialog.vue";
 import RecordPager from "./RecordPager.vue";
 import { applicationTypes, appType, icons } from "./applications";
 import { catalogTemplate, downloadSettings, emptyFile, imagePaths, maxTransferBytes,
-  mergeSettings, parseSettings, scopes, type Scope, type SettingsFile, type Template } from "./settings-file";
+  mergeSettings, parseSettings, scopes, settingsFilename, type Scope, type SettingsFile, type Template } from "./settings-file";
 
 const props = defineProps<{ settings: Presentation; apps: AppEntry[]; token: string; dirty: boolean; unavailable: boolean }>();
 const emit = defineEmits<{
@@ -20,12 +21,21 @@ const emit = defineEmits<{
 }>();
 const confirmation = ref<InstanceType<typeof ConfirmDialog>>();
 const uploading = ref<HTMLInputElement>();
+const optionsTitle = ref<HTMLElement>();
+const picker = ref<HTMLButtonElement>();
 const controller = new AbortController();
 const { signal } = controller;
 const busy = ref("");
 const importing = ref(false);
 const file = shallowRef<SettingsFile>();
 const source = ref("");
+const filename = computed(() => importing.value ? source.value : settingsFilename());
+const hints: Record<Scope, string> = {
+  profile: "名称、头像、签名和背景",
+  projects: "项目资料、图标和可见性",
+  social: "是否允许访客发布弹幕",
+  applications: "应用信息和部署参数",
+};
 const paste = ref(false);
 const text = ref("");
 const dragging = ref(false);
@@ -56,6 +66,7 @@ const matches = computed(() => rows.value.filter(row =>
   (row.name + " " + row.id).toLowerCase().includes(query.value.trim().toLowerCase())));
 const visible = computed(() => matches.value.slice((page.value-1)*limit,page.value*limit));
 const all = computed(() => matches.value.length > 0 && matches.value.every(row => ids.value.has(row.id)));
+const partial = computed(() => !all.value && matches.value.some(row => ids.value.has(row.id)));
 const count = computed(() => rows.value.filter(row => ids.value.has(row.id)).length);
 const subset = computed<SettingsFile>(() => {
   const data = sourceData.value, result = emptyFile();
@@ -66,6 +77,8 @@ const subset = computed<SettingsFile>(() => {
   return result;
 });
 const includePortal = computed(() => !!(subset.value.profile || subset.value.projects));
+const canDownload = computed(() => !!(subset.value.profile || subset.value.social || subset.value.applications?.length ||
+  subset.value.projects?.length || (subset.value.projects && !sourceData.value.projects?.length)));
 const replaceAllowed = computed(() => subset.value.projects !== undefined &&
   subset.value.projects.length === sourceData.value.projects?.length);
 const plan = computed(() => mergeSettings(props.settings,props.apps,subset.value,selection.value,replace.value && replaceAllowed.value));
@@ -133,16 +146,21 @@ async function readFile(blob?: File) {
     text.value = "";
     paste.value = false;
     reset();
-  } catch (cause) { error(cause); }
+  } catch (cause) { return error(cause); }
   finally { busy.value = ""; }
+  await nextTick();
+  optionsTitle.value?.focus({ preventScroll: true });
+  optionsTitle.value?.scrollIntoView({ block: "nearest" });
 }
-function clearFile() {
+async function clearFile() {
   file.value = undefined;
   source.value = "";
   reset();
+  await nextTick();
+  picker.value?.focus();
 }
 async function download() {
-  if (busy.value || blocked.value) return;
+  if (busy.value || blocked.value || !canDownload.value) return;
   busy.value = "正在生成…";
   try {
     const data = { ...subset.value };
@@ -222,8 +240,7 @@ async function save() {
     else error(cause);
   } finally { busy.value = ""; }
 }
-function info(scope: Scope) {
-  const data = sourceData.value;
+function info(scope: Scope, data = sourceData.value) {
   switch(scope) {
     case "profile": return data.profile?.name;
     case "projects": return data.projects?.length + " 个项目";
@@ -236,161 +253,418 @@ function info(scope: Scope) {
 <template>
   <section class="transfer">
     <ConfirmDialog ref="confirmation" />
-    <div class="tabs">
-      <button :aria-pressed="!importing" @click="choose(false)" :disabled="!!busy"><Icon name="restore" :size="17"/>导出配置</button>
-      <button :aria-pressed="importing" @click="choose(true)" :disabled="!!busy"><Icon name="upload" :size="17"/>导入配置</button>
-    </div>
-    <div v-if="importing && !file" class="read-file">
-      <input ref="uploading" type="file" hidden accept=".json,application/json" aria-label="选择配置文件"
-        @change="if (uploading?.files?.[0]) readFile(uploading.files[0]); if (uploading) uploading.value = ''" />
-      <div class="drop" :class="{ dragging }" @dragover.prevent="dragging = true" @dragleave.self="dragging = false"
-        @drop.prevent="readFile($event.dataTransfer?.files[0])">
-        <Icon name="upload" :size="27" />
-        <h2>拖入 PageHub 配置文件</h2>
-        <p>支持全局或局部 JSON，最大 16 MiB。校验通过后可选择导入范围。</p>
-        <button class="button primary" :disabled="!!busy" @click="uploading?.click()">选择文件</button>
-      </div>
-      <button class="text-button" @click="paste = !paste" :aria-expanded="paste">
-        <Icon name="code" :size="16" />粘贴 JSON<Icon :name="paste?'up':'down'" :size="15" />
+    <div class="tabs" role="group" aria-label="迁移方式">
+      <button :aria-pressed="!importing" @click="choose(false)" :disabled="!!busy">
+        <Icon name="restore" :size="17" />导出配置
       </button>
-      <template v-if="paste">
-        <TextEditor title="配置 JSON" code="json" v-model="text" :rows="10" placeholder="在这里粘贴配置内容" />
-        <button class="button" :disabled="!text.trim() || !!busy" @click="readFile()">校验并预览</button>
-      </template>
+      <button :aria-pressed="importing" @click="choose(true)" :disabled="!!busy">
+        <Icon name="upload" :size="17" />导入配置
+      </button>
     </div>
-    <div v-else class="layout" :inert="!!busy">
-      <div>
-        <div class="heading">
-          <h2>{{ importing ? '选择导入内容' : '选择导出内容' }}</h2>
-          <button class="text-button" @click="selection.length === available.length ? selection = [] : reset()">{{ selection.length === available.length ? '取消全选' : '全选' }}</button>
+
+    <div v-if="importing && !file" class="layout">
+      <div class="read-file">
+        <input ref="uploading" type="file" hidden accept=".json,application/json" aria-label="选择配置文件"
+          @change="if (uploading?.files?.[0]) readFile(uploading.files[0]); if (uploading) uploading.value = ''" />
+        <button ref="picker" class="drop" :class="{ dragging }" :disabled="!!busy" @click="uploading?.click()"
+          aria-label="选择文件" aria-describedby="transfer-file-help"
+          @dragover.prevent="dragging = true" @dragleave.prevent="dragging = false"
+          @drop.prevent="dragging = false; if ($event.dataTransfer?.files[0]) readFile($event.dataTransfer.files[0])">
+          <Icon name="upload" :size="28" />
+          <strong>{{ busy || (dragging ? "松开以校验文件" : "拖入 PageHub 配置文件") }}</strong>
+          <span id="transfer-file-help">支持完整或部分配置的 JSON 文件，最大 16 MiB</span>
+          <span class="button primary">选择文件</span>
+        </button>
+        <div class="paste">
+          <button class="paste-toggle" @click="paste = !paste" :aria-expanded="paste" :disabled="!!busy">
+            <Icon name="code" :size="18" />粘贴 JSON<Icon name="down" :size="16" />
+          </button>
+          <div v-if="paste" class="paste-body">
+            <TextEditor title="配置 JSON" code="json" v-model="text" :rows="8" placeholder="在这里粘贴配置内容" />
+            <button class="button primary" :disabled="!text.trim() || !!busy" @click="readFile()">
+              校验并预览<Icon name="arrow" :size="16" />
+            </button>
+          </div>
         </div>
-        <label v-for="s in available" :key="s.key" class="module">
-          <input v-model="selection" type="checkbox" class="select-row" :value="s.key" :aria-label="s.label" />
-          <Icon :name="s.icon" :size="18"/><strong>{{ s.label }}</strong><span>{{ info(s.key) }}</span>
-        </label>
-        <template v-if="rows.length">
-          <div class="heading list-title"><h2>项目范围</h2><span>已选 {{ count }} / {{ rows.length }}</span></div>
-          <div class="tools">
-            <SearchField v-model="query" label="查找名称或 ID" />
-            <button class="text-button" @click="toggleMatches" :disabled="!matches.length">{{ all ? '取消选中' : '全选结果' }}</button>
-          </div>
-          <div v-for="row in visible" :key="row.id" class="app">
-            <label>
-              <input class="select-row" type="checkbox" v-model="ids" :value="row.id" :aria-label="'选择 ' + row.id" />
-              <Icon :name="row.template ? icons[row.template.type] : 'site'" :size="16" />
-              <span>{{ row.name }}<code>{{ row.id }}</code></span>
-            </label>
-            <small v-if="row.template && !importing">{{ applicationTypes[row.template.type] }}</small>
-            <template v-if="importing && row.template">
-              <small v-if="apps.has(row.id) && appType(apps.get(row.id)!) !== row.template.type">类型冲突</small>
-              <button v-else class="button" :disabled="!ids.has(row.id)" @click="emit('review',row.template,apps.get(row.id))">
-                {{ apps.has(row.id) ? '核对修改' : '配置新增' }}<Icon name="arrow" :size="15" />
-              </button>
-            </template>
-          </div>
-          <RecordPager :total="matches.length" :limit="limit" v-model="page" />
-        </template>
       </div>
-      <aside>
-        <div v-if="importing" class="file-title">
-          <Icon name="site" :size="17"/><strong>{{ source }}</strong>
-          <button class="icon-button" aria-label="更换文件" title="更换文件" @click="clearFile"><Icon name="close" :size="17"/></button>
+      <aside class="guide">
+        <h2>导入说明</h2>
+        <ul>
+          <li><Icon name="eye" :size="18" /><div><strong>先预览，再确认</strong>文件校验通过后，可选择导入范围并核对差异。</div></li>
+          <li><Icon name="grid" :size="18" /><div><strong>默认合并展示项目</strong>按应用 ID 匹配，保留其他项目的位置。</div></li>
+          <li><Icon name="box" :size="18" /><div><strong>单独审核应用模板</strong>模板只会填入应用表单，不会自动部署。</div></li>
+        </ul>
+      </aside>
+    </div>
+
+    <div v-else class="layout" :inert="!!busy">
+      <div class="options">
+        <div class="heading">
+          <h2 ref="optionsTitle" tabindex="-1">{{ importing ? "选择导入内容" : "选择导出内容" }}</h2>
+          <button class="text-button" @click="selection.length === available.length ? selection = [] : reset()">
+            {{ selection.length === available.length ? "取消全选" : "全选" }}
+          </button>
         </div>
-        <h2>{{ importing ? '核对变更' : '导出预览' }}</h2>
-        <p v-if="!selection.length">请选择需要处理的配置。</p>
-        <template v-else-if="importing">
-          <label v-if="replaceAllowed" class="replace">
-            <input class="select-row" type="checkbox" v-model="replace"/>替换整个展示列表
+        <div class="modules">
+          <label v-for="s in available" :key="s.key" class="module">
+            <Icon :name="s.icon" :size="20" />
+            <span>
+              <strong>{{ s.label }}</strong>
+              <small v-if="!importing" class="hint">{{ hints[s.key] }}</small>
+              <small class="value" :title="info(s.key)">{{ info(s.key) }}</small>
+            </span>
+            <input v-model="selection" type="checkbox" class="select-row" :value="s.key" :aria-label="s.label" />
           </label>
-          <p v-if="subset.projects">{{ replace && !plan.skipped.length ? '未列入文件的展示项会移除，保留已登记的应用。' : '按应用 ID 合并，保留其他项目的位置。' }}</p>
-          <p v-if="plan.skipped.length" class="warning clipped">跳过未登记或未准入的展示项 {{ plan.skipped.join('、') }}</p>
-          <ul v-if="plan.changed || socialChanged" class="diff">
-            <li v-for="(change,index) in plan.changes" :key="index">{{ change }}</li>
-            <li v-if="socialChanged">弹幕发布　{{ enabled ? "开启 → 暂停" : "暂停 → 开启" }}</li>
-          </ul>
-          <p v-else-if="subset.social || includePortal">所选设置与当前一致，无需保存。</p>
-          <p v-if="subset.applications?.length">请逐项打开应用模板核对来源、路径和权限，补齐安装文件后再部署。</p>
-        </template>
-        <template v-else>
-          <ul class="summary">
-            <li v-for="s in available.filter(item => selection.includes(item.key))" :key="s.key">
-              {{ s.label }}<span>{{ s.key === 'projects' ? subset.projects?.length : s.key === 'applications' ? subset.applications?.length : info(s.key) }}</span>
-            </li>
-          </ul>
-          <p>导出当前已保存的设置，包含自定义头像、背景图集和项目图标。应用模板取自管理目录，安装包、运行环境、主机路径和凭据不会写入文件。</p>
-        </template>
-        <p v-if="blocked" class="warning">{{ blocked }}</p>
-        <button v-if="socialFailed && subset.social" class="text-button" @click="readSocial()">重新读取弹幕设置</button>
-        <button v-if="!importing" class="button primary" :disabled="!!busy || !!blocked || !(subset.profile || subset.social || subset.applications?.length || subset.projects?.length || (subset.projects && !sourceData.projects?.length))" @click="download">
-          <Icon name="restore" :size="16" />{{ busy || "下载 JSON" }}
-        </button>
-        <button v-else-if="includePortal || subset.social" class="button primary" :disabled="!!busy || !!blocked || (!plan.changed && !socialChanged)" @click="save">
-          {{ busy || "导入所选设置" }}<Icon name="arrow" :size="16" />
-        </button>
+        </div>
+
+        <section v-if="rows.length" class="projects">
+          <div class="heading">
+            <h2>项目范围</h2>
+            <span role="status">已选 <b>{{ count }}</b> / {{ rows.length }}</span>
+            <SearchField v-model="query" label="查找名称或 ID" />
+          </div>
+          <div class="app-table" :class="{ templates: selection.includes('applications') }">
+            <div class="columns">
+              <label :title="all ? '取消选中搜索结果' : '全选搜索结果'">
+                <input type="checkbox" class="select-row" :checked="all" :indeterminate="partial"
+                  :disabled="!matches.length" aria-label="全选结果" @change="toggleMatches" />
+                {{ query.trim() ? `全选结果（${matches.length}）` : "项目名称" }}
+              </label>
+              <span class="id-heading">应用 ID</span>
+              <span v-if="selection.includes('applications')" class="action">{{ importing ? "应用模板" : "部署方式" }}</span>
+            </div>
+            <ul v-if="visible.length" aria-label="项目范围">
+              <li v-for="row in visible" :key="row.id" class="app">
+                <label>
+                  <input class="select-row" type="checkbox" v-model="ids" :value="row.id" :aria-label="'选择 ' + row.id" />
+                  <ProjectIcon :id="row.id" :name="row.name" :src="apps.get(row.id)?.iconPath" />
+                  <strong :title="row.name">{{ row.name }}</strong>
+                  <code :title="row.id">{{ row.id }}</code>
+                  <span v-if="row.template && !importing" class="action">
+                    <Icon :name="icons[row.template.type]" :size="16" />{{ applicationTypes[row.template.type] }}
+                  </span>
+                </label>
+                <template v-if="importing && row.template">
+                  <span v-if="apps.has(row.id) && appType(apps.get(row.id)!) !== row.template.type" class="action warning">
+                    <Icon name="alert" :size="16" />类型冲突
+                  </span>
+                  <button v-else class="button" :disabled="!ids.has(row.id)" @click="emit('review',row.template,apps.get(row.id))">
+                    {{ apps.has(row.id) ? "核对修改" : "配置新增" }}<Icon name="arrow" :size="15" />
+                  </button>
+                </template>
+              </li>
+            </ul>
+            <p v-else class="empty-copy" role="status">
+              <Icon name="search" :size="24" />没有匹配的项目
+              <button class="text-button" @click="query = ''">清空搜索</button>
+            </p>
+          </div>
+          <RecordPager v-if="matches.length > limit" :total="matches.length" :limit="limit" v-model="page" />
+        </section>
+      </div>
+
+      <aside class="preview">
+        <div class="details">
+          <div class="file-title">
+            <Icon name="code" :size="22" />
+            <div>
+              <h2>{{ importing ? "核对变更" : "导出预览" }}</h2>
+              <code :title="filename">{{ filename }}</code>
+            </div>
+            <button v-if="importing" class="text-button" @click="clearFile">更换文件</button>
+          </div>
+          <p v-if="!selection.length" role="status">请至少选择一项配置。</p>
+          <template v-else-if="importing">
+            <label v-if="replaceAllowed" class="replace">
+              <input class="select-row" type="checkbox" v-model="replace" />替换整个展示列表
+            </label>
+            <p v-if="subset.projects" :class="{ warning: replace && !plan.skipped.length }">
+              {{ replace && !plan.skipped.length ? "未列入文件的展示项会移除，保留已登记的应用。" : "按应用 ID 合并，保留其他项目的位置。" }}
+            </p>
+            <p v-if="plan.skipped.length" class="warning clipped">跳过未登记或未准入的展示项 {{ plan.skipped.join("、") }}</p>
+            <ul v-if="plan.changed || socialChanged" class="diff">
+              <li v-for="(change,index) in plan.changes" :key="index">{{ change }}</li>
+              <li v-if="socialChanged">弹幕发布　{{ enabled ? "开启 → 暂停" : "暂停 → 开启" }}</li>
+            </ul>
+            <p v-else-if="!blocked && (subset.social || includePortal)" class="notice">
+              <Icon name="check" :size="16" />所选设置与当前一致，无需保存。
+            </p>
+            <p v-if="subset.applications?.length" class="notice">
+              <Icon name="box" :size="16" />请逐项核对应用模板的来源、路径和权限，补齐安装文件后再部署。
+            </p>
+            <p v-else-if="!includePortal && !subset.social" role="status">
+              {{ rows.length ? "请选择要核对的应用模板。" : "文件中没有应用模板。" }}
+            </p>
+          </template>
+          <template v-else>
+            <ul class="summary" aria-live="polite">
+              <li v-for="s in available.filter(item => selection.includes(item.key))" :key="s.key">
+                {{ s.label }}<span :title="info(s.key, subset)">{{ info(s.key, subset) }}</span>
+              </li>
+            </ul>
+            <p v-if="!canDownload && !blocked" class="warning">{{ rows.length ? "请至少选择一个项目。" : "暂无可导出的应用模板。" }}</p>
+            <p>
+              仅导出已保存的配置{{ includePortal ? "和关联图片" : "" }}。<span v-if="subset.applications?.length">应用模板取自管理目录。</span>
+            </p>
+            <p class="notice"><Icon name="lock" :size="16" />不含安装包、运行环境、主机路径或凭据。</p>
+          </template>
+          <p v-if="blocked" class="notice warning" role="status"><Icon name="alert" :size="16" />{{ blocked }}</p>
+          <button v-if="socialFailed && subset.social" class="text-button" @click="readSocial()">
+            <Icon name="reset" :size="16" />重新读取弹幕设置
+          </button>
+          <button v-if="importing && (includePortal || subset.social)" class="button primary"
+            :disabled="!!busy || !!blocked || (!plan.changed && !socialChanged)" @click="save">
+            {{ busy || "导入所选设置" }}<Icon name="arrow" :size="16" />
+          </button>
+        </div>
+        <div v-if="!importing" class="download">
+          <button class="button primary" :disabled="!!busy || !!blocked || !canDownload" @click="download">
+            <Icon name="restore" :size="17" />{{ busy || "下载 JSON" }}
+          </button>
+        </div>
       </aside>
     </div>
   </section>
 </template>
 
 <style scoped>
-.transfer { padding-bottom: 42px; font-size: 14px; }
-.tabs, .tabs button, .heading, .tools, .app, .transfer label, .summary li, .file-title {
-  display: flex; align-items: center; gap: 12px; min-width: 0;
+.tabs, .tabs button, .heading, .module, .replace, .columns label, .action, .summary li, .file-title,
+.paste-toggle, .notice, .guide li {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
 }
-.tabs { gap: 24px; border-bottom: 1px solid var(--line); margin-bottom: 16px; }
-.tabs button { gap: 8px; padding: 4px 0 14px; border-bottom: 2px solid transparent; color: var(--muted); }
-.tabs button[aria-pressed=true] { border-color: var(--fg); color: var(--strong); }
-.layout { display: grid; grid-template-columns: minmax(0, 1fr) minmax(310px, 34%); gap: clamp(32px, 5vw, 86px); align-items: start; }
-.heading,.tools,.app,.summary li { justify-content: space-between; }
-.heading { min-height: 46px; }
-h2 { font-size: 16px; }
-.heading span, .module span, .app code, .app small, p, .summary span, .transfer label svg { color: var(--muted); }
-.module span, .summary span { margin-left: auto; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; max-width: 44%; }
-.module strong { font-weight: 500; flex-shrink: 0; }
-.module, .app { min-height: 52px; border-bottom: 1px solid var(--line); }
-.module:hover,.app:hover { background: var(--surface); }
+.tabs {
+  width: fit-content;
+  padding: 4px;
+  gap: 4px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--page);
+  margin-bottom: 20px;
+}
+.tabs button {
+  justify-content: center;
+  min-height: 36px;
+  gap: 8px;
+  padding: 6px 20px;
+  color: var(--muted);
+  border-radius: var(--radius);
+}
+.tabs button:hover { color: var(--fg); }
+.tabs button[aria-pressed=true] {
+  color: var(--strong);
+  background: var(--hover);
+  font-weight: 600;
+  box-shadow: var(--inset);
+}
+.layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) clamp(300px, 33%, 408px);
+  gap: clamp(20px, 2vw, 32px);
+  align-items: start;
+}
+.options { container-type: inline-size; }
+h2, .drop strong { font-size: 17px; font-weight: 600; }
+.heading h2 { scroll-margin-top: 88px; }
+.heading { min-height: 36px; margin-bottom: 12px; }
+.heading .text-button {
+  min-height: 36px;
+  padding: 6px 12px;
+  margin: 0 -12px 0 auto;
+  font-size: 13px;
+}
+.heading span, .module small, .columns, .app code, .action, p, .file-title code, .guide li {
+  color: var(--muted);
+  font-size: 13px;
+}
+.heading b { color: var(--success); font-size: 14px; }
 label { cursor: pointer; }
-.list-title { margin-top: 22px; }
-.tools { margin-bottom: 8px; }
-.tools .search { flex: 1; min-width: 0; }
-.app label { flex: 1; align-self: stretch; }
-.app span { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.app code { font-size: 12px; margin-left: 10px; }
-.app .button { min-height: 32px; padding: 5px 10px; font-size: 13px; }
-.record-pager { margin-top: 12px; }
-aside { position: sticky; top: 18px; background: var(--surface); border: 1px solid var(--line); border-radius: 12px; padding: 20px 22px; }
-aside .primary { margin-top: 18px; width: 100%; }
-.file-title { border-bottom: 1px solid var(--line); padding-bottom: 10px; margin-bottom: 18px; }
-.file-title strong { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.summary { padding: 10px 0; border-bottom: 1px solid var(--line); }
-.summary li { padding: 7px 0; }
-.replace, .diff, p { margin-top: 14px; font-size: 13px; line-height: 1.7; overflow-wrap: anywhere; }
-.diff { max-height: 32dvh; overflow: auto; padding: 0; }
-.diff, .clipped { scrollbar-gutter: stable; }
-.diff li { padding: 7px 0; border-block: 1px solid var(--line); }
-.diff li + li { border-top: none; }
-.warning { color: var(--warning); }
-.clipped { overflow-y: auto; max-height: 14dvh; }
-.read-file { max-width: 880px; display: grid; gap: 16px; }
-.read-file > button { justify-self: start; }
-.drop { background: var(--surface); border: 1px dashed var(--control); border-radius: 12px; text-align: center; padding: 48px 18px; }
-.drop.dragging { background: var(--hover); }
-.drop.dragging > * { pointer-events: none; }
-.drop svg { color: var(--muted); margin-bottom: 16px; }
-.drop button { margin-top: 20px; }
-@media(max-width: 1050px) {
-  .layout { grid-template-columns: minmax(0,1fr) 295px; gap: 24px; }
-  .app code { display: block; margin: 0; }
+.modules {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
 }
-@media(max-width: 760px) {
-  .layout { grid-template-columns: minmax(0,1fr); gap: 16px; }
-  .layout:has(.file-title) aside { grid-row: 1; }
-  .layout:has(.file-title) aside .diff { max-height: 22dvh; }
-  aside { position: static; padding: 16px; }
-  .module { font-size: 13px; }
-  .transfer label { gap: 8px; }
-  .app { min-height: 58px; }
-  .app .button { min-height: 42px; }
-  .app code { display: block; margin: 0; }
+.module {
+  padding: 14px 16px;
+  border-radius: 10px;
+  border: 1px solid var(--line);
+  transition: border-color var(--ease), background-color var(--ease);
+}
+.module:only-child { grid-column: 1 / -1; }
+.module:has(:checked) {
+  background: color-mix(in srgb, var(--success) 5%, var(--sheet));
+  border-color: color-mix(in srgb, var(--success) 44%, var(--line));
+}
+@media (hover: hover) {
+  .module:hover { border-color: var(--muted); }
+}
+.module > svg, .file-title > svg, .drop > svg {
+  box-sizing: content-box;
+  padding: 10px;
+  color: var(--muted);
+  background: var(--raised);
+  border-radius: var(--radius);
+}
+.module:has(:checked) > svg, .drop > svg {
+  background: color-mix(in srgb, var(--success) 10%, var(--surface));
+  color: var(--success);
+}
+.module span, .file-title div { flex: 1; min-width: 0; }
+.module strong { font-size: 15px; font-weight: 600; }
+.module small, .file-title code { display: block; margin-top: 2px; }
+.module .hint { display: none; }
+@container (min-width: 500px) {
+  .module .hint { display: block; }
+  .module .hint + .value { display: none; }
+}
+.module small, .file-title code, .app strong, .app code, .summary span {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.projects { margin-top: 28px; }
+.projects .search { width: min(44%, 288px); margin-left: auto; border-color: var(--edge); }
+.projects .search:focus-within { border-color: var(--fg); }
+.columns, .app {
+  --icon-size: 28px;
+  display: grid;
+  grid-template-columns: 18px var(--icon-size) minmax(0, 1.25fr) minmax(0, 1fr) var(--action,);
+  align-items: center;
+  gap: 12px;
+  padding-inline: 16px;
+}
+.templates { --action: 144px; }
+.columns { background: var(--surface); min-height: 44px; }
+.columns label { grid-column: 1 / 4; min-height: inherit; }
+.action { justify-self: end; gap: 8px; }
+.app {
+  min-height: 56px;
+  border-top: 1px solid var(--line);
+  transition: background-color var(--ease);
+}
+.app:is(:hover, :focus-within) { background: var(--surface); }
+.app label {
+  display: grid;
+  grid-template-columns: subgrid;
+  grid-column: 1 / -1;
+  align-items: center;
+  align-self: stretch;
+}
+.app label:not(:only-child) { grid-column-end: -2; }
+.app strong { font-weight: 500; }
+.app .button { justify-self: end; min-height: 32px; padding: 4px 12px; font-size: 13px; }
+.record-pager { margin-top: 12px; }
+
+.preview, .paste {
+  border-radius: 10px;
+  background: var(--surface);
+  border: 1px solid var(--line);
+}
+.preview {
+  position: sticky;
+  top: 20px;
+  padding: 20px;
+  min-width: 0;
+}
+.details { display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; }
+.file-title { border-bottom: 1px solid var(--line); padding-bottom: 16px; }
+.file-title > svg { color: var(--fg); }
+.file-title .text-button { margin-right: -12px; font-size: 13px; flex: none; }
+.summary { display: grid; gap: 16px; padding-bottom: 16px; border-bottom: 1px solid var(--line); }
+.summary li { justify-content: space-between; color: var(--muted); }
+.summary span { max-width: 54%; color: var(--fg); font-weight: 500; }
+.details p span { display: inline-block; }
+p, .diff { line-height: 1.7; overflow-wrap: anywhere; }
+.notice, .guide li { align-items: flex-start; gap: 8px; }
+.notice svg, .guide svg { margin-top: 3px; }
+.notice [data-icon=check] { color: var(--success); }
+.warning { color: var(--warning); }
+.diff, .clipped { overflow-y: auto; max-height: 28dvh; }
+.clipped { max-height: 14dvh; }
+.diff { font-size: 13px; padding: 0 12px; background: var(--page); border-radius: var(--radius); }
+.diff li { padding-block: 10px; }
+.diff li + li, .guide li + li { border-top: 1px solid var(--line); }
+.download { margin-top: 20px; }
+.download .primary { width: 100%; }
+
+.read-file { display: grid; gap: 16px; }
+.drop {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  padding: 40px 20px;
+  border-radius: 10px;
+  background: var(--surface);
+  border: 1px dashed var(--control);
+  color: var(--muted);
+}
+.drop > * { pointer-events: none; }
+.drop strong { margin: 16px 0 4px; color: var(--fg); }
+.drop .primary { margin-top: 24px; padding-inline: 24px; }
+.drop:hover { background: var(--raised); border-color: var(--muted); }
+.drop.dragging { background: color-mix(in srgb, var(--success) 8%, var(--sheet)); border-color: var(--success); }
+.paste-toggle { width: 100%; min-height: 56px; padding: 12px 16px; border-radius: inherit; }
+.paste-toggle:hover { background: var(--raised); }
+.paste-toggle svg { color: var(--muted); }
+.paste-toggle [data-icon=down] { margin-left: auto; }
+.paste-toggle[aria-expanded=true] [data-icon=down] { transform: rotate(180deg); }
+.paste-body { display: grid; gap: 16px; padding: 12px 16px 16px; }
+.paste-body > button { justify-self: end; }
+.guide { padding: 12px 16px; }
+.guide li { gap: 12px; padding-block: 16px; }
+.guide strong { display: block; color: var(--fg); font-size: 14px; margin-bottom: 4px; }
+
+@container (max-width: 600px) {
+  .module { padding: 12px; }
+  .module > svg { padding: 6px; }
+  .module strong { font-size: 14px; }
+  .columns, .app { padding-inline: 12px; grid-template-columns: 18px 28px minmax(0, 1fr) var(--action,); }
+  .templates { --action: auto; }
+  .app { min-height: 64px; }
+  .app label { grid-template-rows: auto auto; row-gap: 0; padding-block: 8px; }
+  .app strong, .app code { grid-column: 3; }
+  .app strong { align-self: end; }
+  .app code { align-self: start; font-size: 12px; }
+  .app :is(input, .project-icon, .action) { grid-row: 1 / 3; }
+  .app .action { grid-column: 4; }
+  .id-heading { display: none; }
+}
+@container (max-width: 460px) {
+  .modules { gap: 8px; }
+  .module > svg, .action svg { display: none; }
+  .module, .columns label { gap: 8px; }
+  .heading { flex-wrap: wrap; gap: 8px; }
+  .heading span { margin-left: auto; }
+  .projects .search { width: 100%; }
+  .columns, .app { gap: 8px; }
+  .action { font-size: 12px; max-width: 104px; text-align: right; }
+}
+@container (max-width: 316px) {
+  .module { padding-inline: 8px; gap: 4px; }
+  .module strong { font-size: 13px; }
+}
+@media (max-width: 800px) {
+  .layout { grid-template-columns: minmax(0, 1fr); gap: 20px; }
+  .tabs { width: 100%; margin-bottom: 16px; }
+  .tabs button { flex: 1; padding-inline: 8px; }
+  .preview { position: static; padding: 16px; }
+  .preview:has(.download) { display: contents; }
+  .preview:has(.download) .details { padding: 16px; border-radius: 10px; background: var(--surface); border: 1px solid var(--line); }
+  .download {
+    position: sticky;
+    bottom: 0;
+    background: var(--sheet);
+    border-top: 1px solid var(--line);
+    padding: 12px 0 calc(12px + env(safe-area-inset-bottom));
+    margin-top: 0;
+  }
+  .guide { padding: 8px 0; }
+  .projects { margin-top: 24px; }
+}
+@media (max-width: 800px), (pointer: coarse) {
+  .app .button, .tabs button, .heading .text-button { min-height: 44px; }
 }
 </style>

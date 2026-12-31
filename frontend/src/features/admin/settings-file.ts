@@ -165,13 +165,17 @@ export function imagePaths(data: Pick<SettingsFile, "profile"|"projects">) {
     .filter((path): path is string => !!path?.startsWith(imagePrefix));
 }
 
-export function downloadSettings(data: SettingsFile, suffix = "settings") {
+export function settingsFilename(suffix = "settings") {
+  return "pagehub-" + suffix + ".json";
+}
+
+export function downloadSettings(data: SettingsFile, suffix?: string) {
   const text = JSON.stringify(data, null, 2);
   parseSettings(text);
   const url = URL.createObjectURL(new Blob([text], { type: "application/json" }));
   const link = document.createElement("a");
   link.href = url;
-  link.download = "pagehub-" + suffix + ".json";
+  link.download = settingsFilename(suffix);
   link.click();
   setTimeout(() => URL.revokeObjectURL(url), 30000);
 }
