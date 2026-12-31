@@ -229,8 +229,11 @@ test("静态示例在标签页内完成管理、展示和弹幕操作，刷新�
   const change = (currentPassword, newPassword) => request("/admin/api/password", freshCSRF, "POST", signal, { currentPassword, newPassword });
   await assert.rejects(change("0000", "test-new-password"), { status: 400 });
   await assert.rejects(change("demo", "short"), { status: 400 });
+  await assert.rejects(change("demo", "密码测试一"), { status: 400 });
+  await assert.rejects(change("demo", "1234🔒"), { status: 400 });
+  await assert.rejects(change("demo", "界".repeat(86)), { status: 400 });
   assert.ok((await request(session)).expiresInMs > 0);
-  await change("demo", "test-new-password");
+  await change("demo", "123456");
   assert.deepEqual(await request(session), { expiresInMs: 0 });
   await assert.rejects(change("demo", "test-new-password"), { status: 401 });
   assert.equal(fetch.mock.callCount(), 0);

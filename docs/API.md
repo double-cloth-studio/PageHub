@@ -22,7 +22,7 @@
 - `POST /admin/api/session/restore` 无请求体，凭 Cookie 返回 `{csrf}`，不续期。无有效会话时 `csrf` 为空字符串。上述会话响应均禁止缓存。
 - 访问管理数据、改密和注销都需要有效会话，包括 GET 在内的请求必须带 `X-CSRF-Token`。网关仅接受配置的 HTTPS 地址或本机回环地址，写请求含登录与恢复必须提供同源 `Origin`。本机管理端也只接受密码会话，提供 Origin 时须同源，拒绝跨站请求。
 - `POST /admin/api/session/logout` 撤销当前会话并清除 Cookie。
-- `POST /admin/api/password` 接收 `{"currentPassword":"…","newPassword":"…"}`，上限 4 KiB。验证当前密码并原子替换密码散列，成功返回 `{"ok":true}`、清除 Cookie 并撤销全部会话。未通过会话或 CSRF 验证返回 401，密码或输入不符合要求返回 400，无法确认写入返回 503。无网页重设接口。
+- `POST /admin/api/password` 接收 `{"currentPassword":"…","newPassword":"…"}`，上限 4 KiB。新密码至少 6 个字符，UTF-8 编码后不超过 256 字节。验证当前密码并原子替换密码散列，成功返回 `{"ok":true}`、清除 Cookie 并撤销全部会话。未通过会话或 CSRF 验证返回 401，密码或输入不符合要求返回 400，无法确认写入返回 503。无网页重设接口。
 
 ## 应用与任务
 

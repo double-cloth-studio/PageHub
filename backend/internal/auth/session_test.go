@@ -8,10 +8,24 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"testing/synctest"
 	"time"
 )
+
+func TestPasswordLength(t *testing.T) {
+	for _, password := range []string{"12345", "密码测试一", "1234🔒", strings.Repeat("界", 86)} {
+		if validatePassword(password) == nil {
+			t.Errorf("接受了长度不合规的密码（%d 字节）", len(password))
+		}
+	}
+	for _, password := range []string{"123456", "密码测试一二", "12345🔒", strings.Repeat("界", 85) + "a"} {
+		if err := validatePassword(password); err != nil {
+			t.Errorf("拒绝了长度合规的密码：%v", err)
+		}
+	}
+}
 
 func TestChangePasswordRevokesAllSessions(t *testing.T) {
 	dir := t.TempDir()

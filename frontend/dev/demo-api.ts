@@ -1,4 +1,5 @@
 import { appType, applicationTypes } from "../src/features/admin/applications";
+import { newPasswordProblem } from "../src/features/admin/password";
 import { registrationAction, type Registration } from "../src/features/admin/registration";
 import { draftKey } from "../src/features/admin/project-order";
 import { githubProblem, sourceSpec } from "../src/features/admin/registration-form";
@@ -336,9 +337,8 @@ export function createDemoApi({
       if (typeof currentPassword !== "string" || !currentPassword || typeof newPassword !== "string")
         return failure(400, "请输入当前密码和新密码");
       if (currentPassword === "0000") return failure(400, "密码错误，请重试");
-      const bytes = new TextEncoder().encode(newPassword).length;
-      if (bytes < 12 || bytes > 256 || newPassword.trim() !== newPassword || /[\r\n]/.test(newPassword))
-        return failure(400, "新密码格式无效");
+      const problem = newPasswordProblem(newPassword);
+      if (problem) return failure(400, problem);
       if (currentPassword === newPassword) return failure(400, "新密码不能与当前密码相同");
       // 演示只模拟会话失效，不存储输入的密码。
       sessions.clear();

@@ -33,7 +33,7 @@ def call(origin, path, method="GET", data=None, csrf="", expected=200):
     return body
 
 
-password = "ui-integration-test-password"
+password = "test01"
 subprocess.run([str(root / "current/bin/pagehub-manager"), "set-password"], input=password + "\n", text=True, check=True, stdout=subprocess.DEVNULL)
 portal = call(public, "/_pagehub/api/portal")
 assert portal["projects"] == [], "未通过离线验证的应用进入了项目空间"
@@ -80,10 +80,11 @@ assert any(item["action"] == "portal.update" for item in audit)
 call(admin, "/admin/api/session/logout", "POST", {}, csrf=csrf)
 call(admin, "/admin/api/portal", csrf=csrf, expected=401)
 csrf = call(admin, "/admin/api/session", "POST", {"password": password})["csrf"]
-new_password = "changed-ui-integration-password"
+new_password = "123456"
 change = {"currentPassword": password, "newPassword": new_password}
 call(admin, "/admin/api/password", "POST", change, expected=401)
 call(admin, "/admin/api/password", "POST", {**change, "currentPassword": "invalid"}, csrf=csrf, expected=400)
+call(admin, "/admin/api/password", "POST", {**change, "newPassword": "12345"}, csrf=csrf, expected=400)
 call(admin, "/admin/api/portal", csrf=csrf)
 call(admin, "/admin/api/password", "POST", change, csrf=csrf)
 assert call(admin, restore, "POST") == {"csrf": ""}

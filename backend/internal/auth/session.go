@@ -15,6 +15,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 
 	"github.com/double-cloth-studio/PageHub/backend/internal/registry"
 	"golang.org/x/crypto/argon2"
@@ -64,8 +65,11 @@ func random() string {
 }
 
 func validatePassword(password string) error {
-	if len(password) < 12 || len(password) > 256 {
-		return errors.New("密码长度须为 12–256 字节")
+	if len(password) > 256 {
+		return errors.New("密码不能超过 256 字节")
+	}
+	if utf8.RuneCountInString(password) < 6 {
+		return errors.New("密码至少需要 6 个字符")
 	}
 	if strings.TrimSpace(password) != password || strings.ContainsAny(password, "\r\n") {
 		return errors.New("密码不能包含换行或首尾空白")

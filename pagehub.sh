@@ -26,7 +26,7 @@ case "$command" in
   admin)
     [[ $# == 1 && "$1" == set-password ]] || die '用法: pagehub.sh admin set-password'
     platform_lock
-    read -r -s -p '设置管理员密码（至少 12 字节）: ' password; printf '\n'
+    read -r -s -p '设置管理员密码（至少 6 个字符，最多 256 字节）: ' password; printf '\n'
     read -r -s -p '再次输入密码: ' repeated; printf '\n'
     [[ "$password" == "$repeated" ]] || die '两次密码不一致'
     printf '%s\n' "$password" | "$PAGEHUB_ROOT/current/bin/pagehub-manager" set-password

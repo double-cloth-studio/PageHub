@@ -4,6 +4,7 @@ import { ApiError, isExample, request, sessionExpired } from "../../api/client";
 import Icon from "../../ui/Icon.vue";
 import Modal from "../../ui/Modal.vue";
 import PasswordField from "../../ui/PasswordField.vue";
+import { newPasswordProblem } from "./password";
 
 const props = defineProps<{ token: string }>();
 const emit = defineEmits<{ close: []; changed: []; expired: [] }>();
@@ -22,10 +23,9 @@ async function submit() {
   if (busy.value) return;
   saveError.value = "";
   currentError.value = nextError.value = repeatError.value = "";
-  const bytes = new TextEncoder().encode(next.value).length;
+  const problem = newPasswordProblem(next.value);
   if (!current.value.trim()) currentError.value = "请输入当前密码";
-  else if (bytes < 12 || bytes > 256) nextError.value = "新密码长度须为 12–256 字节";
-  else if (next.value.trim() !== next.value) nextError.value = "新密码首尾不能有空白";
+  else if (problem) nextError.value = problem;
   else if (current.value.trim() === next.value) nextError.value = "请设置与当前密码不同的新密码";
   else if (next.value !== repeat.value) repeatError.value = "两次输入的新密码不一致";
   else {
@@ -60,7 +60,7 @@ async function submit() {
       <PasswordField id="current-password" v-model="current" label="当前密码" placeholder="请输入当前密码"
         autofocus :busy="busy" :error="currentError" @update:model-value="currentError = ''; nextError = ''" />
       <PasswordField id="new-password" v-model="next" label="新密码" placeholder="请输入新密码"
-        hint="12–256 字节，不能与当前密码相同" :busy="busy" :error="nextError" @update:model-value="nextError = ''; repeatError = ''" />
+        hint="至少 6 个字符，最多 256 字节" :busy="busy" :error="nextError" @update:model-value="nextError = ''; repeatError = ''" />
       <PasswordField id="repeat-password" v-model="repeat" label="确认新密码" placeholder="请再次输入新密码"
         :busy="busy" :error="repeatError" @update:model-value="repeatError = ''" />
       <p v-if="saveError" class="message error" role="alert">{{ saveError }}</p>
