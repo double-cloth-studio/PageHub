@@ -35,7 +35,7 @@ sudo bash scripts/build.sh
 sudo bash scripts/package-release.sh offline
 ```
 
-打包时核对门户镜像内的静态文件与待分发的前端产物，拒绝将同一镜像引用映射到不同版本。压缩包与摘要在临时目录生成后移入 `dist/`。源码包和实际部署目录共用[文件清单](../scripts/lib/release.sh)，排除本机 `.env`、根目录 `pagehub.yaml`、密钥文件、镜像归档及运行配置。分发前还应检查内置应用包和构建产物中的敏感内容。
+打包时核对门户镜像内的静态文件与待分发的前端产物，拒绝将同一镜像引用映射到不同版本。压缩包与摘要在临时目录生成后移入 `dist/`。源码包和实际部署目录共用[文件清单](../scripts/lib/release.sh)，不复制根目录的镜像归档和运行配置，按文件名排除本机 `.env`、根目录 `pagehub.yaml`、`.npmrc`、`.netrc`、`.git-credentials`、`.ssh` 和常见私钥、证书容器文件。请从干净的源码目录打包，分发前检查其他文件名下的凭据、内置应用包和构建产物中的敏感内容。
 
 ## 验收范围
 

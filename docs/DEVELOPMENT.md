@@ -23,7 +23,7 @@ Windows 可运行前端和跨平台 Go 用例。文件锁、进程组、运维�
 | `npm run example -- --port 9002` | 使用指定端口，端口已占用时直接报错 |
 | `npm run example:build` | 仅生成 `dist/example/`，可以用静态 HTTP 服务挂在根目录或子目录 |
 
-示例和正式门户共用 Vue 组件。Vite 的 `example` 模式使用相对资源路径和独立输出目录，禁用后端代理。管理、公开目录和弹幕请求由 [模拟接口](../frontend/dev/demo-api.ts) 在当前标签页中处理。关闭标签页或刷新就会清空修改。无需输入真实凭据，也不会执行服务器操作。项目链接在新标签页中使用 `?project=应用ID` 展示各自的访问路径和路由方式。
+示例和正式门户共用 Vue 组件。Vite 的 `example` 模式使用相对资源路径和独立输出目录，禁用后端代理。管理、公开目录和弹幕请求由 [模拟接口](../frontend/dev/demo-api.ts) 在当前标签页中处理。刷新或关闭标签页后，项目、展示和弹幕数据恢复初始值。输入 `0000` 模拟密码错误，其他非空密码均可登录。浏览器仅保存七天的演示登录到期时间，禁用本地存储时只在本页有效。请勿输入真实凭据。项目链接在新标签页中使用 `?project=应用ID` 展示各自的访问路径和路由方式。
 
 本仓库的[示例工作流](../.github/workflows/pages.yml)在推送到 `main` 或从 `main` 手动触发时运行。工作流只检出根目录的 `package.json`、`frontend/` 和配置迁移测试所需的 `config/settings.example.json`。通过测试与构建后仅上传 `dist/example/`。在自己的仓库中启用时，将 **Settings → Pages → Build and deployment → Source** 设为 **GitHub Actions**，发布地址见工作流的部署结果。无需提交构建产物。
 

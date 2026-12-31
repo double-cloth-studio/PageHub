@@ -27,7 +27,7 @@ curl -fsS --max-time 5 http://127.0.0.1:8091/_pagehub/api/health
 | 保存展示配置返回 409 | 保留草稿，核对其他管理员的修改。确认放弃草稿后重新加载，再合并需要的内容 |
 | 仅弹幕异常 | 检查 `sudo pagehub logs social`、`/run/pagehub-social/public.sock` 和 `state/social` 所属用户及可用空间 |
 | 任务与审计提示记录不完整 | 分页结果只统计可读记录。检查 Runner 连接和 `state/manager/jobs`、`state/manager/audit`、`state/operations` 中的文件权限与格式，保留异常记录供核对 |
-| 平台自更新未完成 | 查询中断时先刷新任务，避免重复提交。检查 `sudo pagehub logs updater`。使用任务的 `result.request_id` 查找 `state/self-results/<请求ID>.json`。Manager 任务 ID 用于查询任务，不能代替更新请求 ID |
+| 平台自更新未完成 | 在「任务与审计」刷新原任务。使用独立更新请求号 `result.request_id` 查找 `state/self-results/<请求ID>.json`，不要填入 Manager 任务 ID。对照目标提交、`current/source-version.json` 和 `sudo pagehub logs updater` 的输出。若平台操作持续返回 409，检查 Runner 连接和任务目录写权限，保留原任务和收据，避免重复提交 |
 
 ## 失败恢复
 
@@ -35,7 +35,7 @@ curl -fsS --max-time 5 http://127.0.0.1:8091/_pagehub/api/health
 
 **迁移包提示展示图片缺失、用途不符或内容不符。** 核对 `state/portal/ui-settings.json` 中引用的头像、背景和项目图标与 `state/portal/images/` 中的文件。用同一份可信备份恢复匹配的配置和图片，或在源机重新上传、保存后再导出。
 
-**门户恢复中断。** 核对 `state/social/.restore-*`、主库和对应的 WAL、SHM 文件，以及 `backups/portal-before-restore-*`。若数据库回退失败，保持 Social 和 Manager 停止，先完整保留现场。确认原库及日志成套可用后，再按[门户恢复步骤](RESTORE.md#门户状态)处理。
+**门户恢复中断。** 核对 `state/social/.restore-*`、主库及对应的 WAL、SHM 和回滚日志，以及 `backups/portal-before-restore-*`。若数据库回退失败，保持 Social 和 Manager 停止，先完整保留现场。确认原库及日志成套可用后，再按[门户恢复步骤](RESTORE.md#门户状态)处理。
 
 **固定镜像缺失。** 对照 `current/runtime.env` 和应用发行目录的 `pagehub.runtime.json` 检查实际镜像 ID。从已校验的同架构归档加载缺失镜像，再按[开机恢复](STARTUP_AND_REBOOT.md)复查。恢复脚本不会自行拉取替代镜像。
 

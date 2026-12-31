@@ -38,7 +38,7 @@ Manager 复核管理密码，申领与切换通过 Runner 的 `POST /certificate
 - `POST /admin/api/session/restore` 无请求体，凭 Cookie 返回 `{csrf}`，不续期。无有效会话时 `csrf` 为空字符串。上述会话响应均禁止缓存。
 - 访问管理数据、改密和注销都需要有效会话，包括 GET 在内的请求必须带 `X-CSRF-Token`。网关仅接受配置的 HTTPS 地址或本机回环地址，写请求含登录与恢复必须提供同源 `Origin`。本机管理端也只接受密码会话，提供 Origin 时须同源，拒绝跨站请求。
 - `POST /admin/api/session/logout` 撤销当前会话并清除 Cookie。
-- `POST /admin/api/password` 接收 `{"currentPassword":"…","newPassword":"…"}`，上限 4 KiB。新密码至少 6 个字符，UTF-8 编码后不超过 256 字节。验证当前密码并原子替换密码散列，成功返回 `{"ok":true}`、清除 Cookie 并撤销全部会话。未通过会话或 CSRF 验证返回 401，密码或输入不符合要求返回 400，无法确认写入返回 503。无网页重设接口。
+- `POST /admin/api/password` 接收 `{"currentPassword":"…","newPassword":"…"}`，上限 4 KiB。新密码至少 6 个字符，UTF-8 编码后不超过 256 字节，不能与当前密码相同或包含换行、首尾空白。验证当前密码并原子替换密码散列，成功返回 `{"ok":true}`、清除 Cookie 并撤销全部会话。未通过会话或 CSRF 验证返回 401，密码或输入不符合要求返回 400，无法确认写入返回 503。无网页重设接口。
 
 ## 应用与任务
 
@@ -73,7 +73,9 @@ Manager 复核管理密码，申领与切换通过 Runner 的 `POST /certificate
 | `update` | 提供目标计划的 `approved_plan_sha256` |
 | `update-self` | 仅 `/admin/api/apps/self/update-self`，确认值为 `self`，提供平台计划摘要 |
 
-任务含 `id`、`app_id`、`action`、`state`、`created_at`、`updated_at` 和可选 `error`、`result`。提交成功后按任务 `id` 轮询，`queued` 和 `running` 表示等待或执行中。收到 `succeeded` 或 `error` 后独立核对运行状态。同一应用已有执行中的任务时，重复提交返回 409。网络中断后先查询原任务。平台更新的 `result.request_id` 对应独立更新收据，控制面重启后可重新登录确认结果。
+任务含 `id`、`app_id`、`action`、`state`、`created_at`、`updated_at` 和可选的 `error`、`result`、`terminal`。Manager 持久化排队记录后返回 202 和 `queued` 快照。同一应用已有未完成任务时，重复提交返回 409。按任务 `id` 轮询，`running` 表示执行中，收到 `succeeded` 或 `error` 后单独核对运行状态。提交或查询中断时先查原任务，未取得任务号时按应用和操作查审计，避免重复执行。
+
+独立平台更新的 `result.request_id` 对应更新收据。Manager 重启后保留这类任务，查询详情、读取审计和提交下一项 `self` 操作时都会核对收据。任务与收据都带 `commit` 时，版本必须一致才能确认成功。终态写入前，新的 `self` 任务返回 409。排障见[平台自更新](TROUBLESHOOTING.md#先检查本机状态)。
 
 ## 弹幕
 
@@ -89,7 +91,7 @@ Manager 复核管理密码，申领与切换通过 Runner 的 `POST /certificate
 
 弹幕不按时间过期。数据库最多保留 100000 条记录，含管理员已隐藏的消息。超过上限时，按创建时间从旧到新移除多出的记录，同一时间先移除 ID 较小的记录。
 
-管理弹幕与审计查询共用 `page`（从 1 开始）、`limit`（默认 20，最多 100）、`days`（最近天数，0 表示全部可用记录）、`q`（最多 200 字符）。按时间和 ID 稳定排序，先筛选再分页。读取不会生成新的管理审计。
+管理弹幕与审计查询共用 `page`（默认 1，范围 1–1000000）、`limit`（默认 20，范围 1–100）、`days`（最近 0–3650 天，默认 0 表示全部可用记录）、`q`（最多 200 字符）。按时间和 ID 稳定排序，先筛选再分页。读取不会生成新的管理审计。
 
 消息字段为 `id`、`content` 和 UTC 时间 `created_at`，公开历史按创建时间倒序返回，同一时刻按 ID 倒序排列。消息提交后广播。仅在消息首次隐藏或发布开关改变时广播对应事件，删除事件只携带 ID。暂停发布时提交返回 403。
 
@@ -115,13 +117,13 @@ Runner 仅通过受限 Unix Socket 提供以下接口。执行请求使用结构
 
 `change` 必填 `id`、`mode`（create、replace 或 remove）和 `type`。替换时必须保留已登记的 ID、驱动和工程身份。管理端密码仅由 Manager 二次验证，不随任务或归档传给 Runner。Runner 在执行前重新生成计划并核对源内容、旧指纹、托管配置和预检结果，按需依次获取平台锁、应用锁和路由锁。
 
-- `static`、`image`、`compose`、`external`、`external-compose` 可提供 `archive` 暂存凭据。归档根目录包含 [app.yaml](APP_SPEC.md)，目标 ID 和类型必须与清单一致。暂存仅在当前 Runner 有效，最多 8 个，20 分钟后过期，成功后立即清理。
+- `static`、`image`、`compose`、`external`、`external-compose` 可提供 `archive` 暂存凭据。归档根目录包含 [app.yaml](APP_SPEC.md)，目标 ID 和类型必须与清单一致。暂存仅在当前 Runner 有效，最多 8 个，20 分钟后过期，成功后立即清理。申请登记后若无法确认是否已排队，请保留暂存文件，先核对任务与审计。
 - `static`、`compose` 也可以传 `files: true`、`archive`、`name`、`path`、`startup`、`visibility`、`routeMode` 和可选的 `version`、`description`，由 Runner 生成清单。静态站点上传 HTML 或站点归档，`staticDir` 留空取根目录，须含 index.html，`fallback` 是发布目录内的相对文件。Compose 可上传单份 YAML 或工程归档，填写包内相对路径 `composeFile`、`webService`、`port` 和 `health`。生成的安装包继续走完整导入审批。
 - `node` 使用源码归档，加上 `name`、`path`、`port`、`health` 和 `script`（默认 `start`）。上传时加 `?node=1` 可获取归档中可选的 `scripts` 名称列表。按 pack-node 生成公开的 Compose 包。更新自有容器时，先在服务器的 `state/maintenance/<id>.json` 准备符合 CLI 要求的有效维护收据，备份目录不得由网页指定。
 - `external` 和 `image` 还可直接提供 `name`、`description`、`path`、`health`、`startup`、`visibility`、`routeMode`，分别填写 `upstream` 或固定摘要的 `image` 和 `port`。编辑表单中省略上游、镜像、端口、健康路径和转发方式将保留原设置。需要自定义生命周期、备份等清单字段时请使用完整应用包。
 - `external-compose` 可直接提供主机上的 `directory`、`composeFile`、`project` 和 `upstream`。可选 `actions` 指定允许的启停操作，默认不授予。编辑沿用原有工程身份。Runner 按既有白名单提取须审批的准确值，预览仅返回字段名 `reviewFields` 和完整配置摘要 `configSha256`。逐项核对后将相同顺序的字段名放入提交顶层 `reviewed`。配置改变需重新审批。
 - `managed-static` 和 `managed-compose` 使用[主机配置](UNIFIED_DEPLOYMENT.md#配置约束)中已审核的相同 ID 和驱动。填写 `name`、`description`、`path`、`startup` 和可选 `branch`。仓库、构建参数和卷挂载由主机配置决定。已有工程的接管仍需由 CLI 审核。托管移除走原有的 uninstall 确认流程。
-- 首次新增常驻单镜像、Compose、Node.js 或托管 Compose 应用，若任务带 `terminal: true`，从 `GET /admin/api/jobs/{id}/terminal` 读取 `{state, ready, seq, output?, private?}`。仅在 ready 时，通过同路径 POST `{seq, line}` 发送一行。空字符串表示回车，拒绝行内回车、换行、NUL、过期序号、单行超过 4095 字节和超过 128 次输入。私有容器完成初始化时发送 `{seq, finish: true}`。输出限制 16 KiB，序号以返回值为准，发送失败不可无条件重放。完成后仅返回任务状态。预览及确认请求均不接受问答内容。
+- 首次新增常驻单镜像、Compose、Node.js 或托管 Compose 应用，若任务带 `terminal: true`，从 `GET /admin/api/jobs/{id}/terminal` 读取 `{state, ready, seq, output?, private?}`。仅在 ready 时，通过同路径 POST `{seq, line}` 发送一行。空字符串表示回车，拒绝行内回车、换行、NUL、过期序号、单行超过 4095 字节和超过 128 次输入。私有容器完成初始化时发送 `{seq, finish: true}`。输出缓冲区限制 16 KiB。成功提交一行后，下一次可输入时的序号应递增。未确认送达时先重新读取终端并核对提示，避免重发。任务结束后 `ready=false`，`seq` 可以归零。预览及确认请求均不接受问答内容。
 - 非托管 remove 只需三个必填字段。移除应用路由和登记，保留数据卷和外部部署。门户展示仍须通过准入审核。
 
 ### GitHub 来源和一键更新
