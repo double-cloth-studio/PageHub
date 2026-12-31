@@ -37,6 +37,12 @@ test("静态示例在标签页内完成管理、展示和弹幕操作，刷新�
   const session = "/admin/api/session";
   assert.deepEqual(await request(session), { expiresInMs: 0 });
   await assert.rejects(request(session, "", "POST", signal, { password: "" }), { status: 401 });
+  await assert.rejects(request(session, "", "POST", signal, { password: "0000" }), {
+    status: 401,
+    message: "密码错误，请重试",
+  });
+  assert.deepEqual(await request(session), { expiresInMs: 0 });
+  assert.equal((await request(session + "/restore", "", "POST")).csrf, "");
   const { csrf } = await request(session, "", "POST", signal, { password: "任意演示密码" });
   assert.ok((await request(session)).expiresInMs > 0);
   assert.deepEqual(await request(session + "/restore", "", "POST"), { csrf, allowToken: false });

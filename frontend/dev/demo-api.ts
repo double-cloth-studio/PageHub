@@ -309,6 +309,7 @@ export function createDemoApi({
       if (typeof payload.password !== "string" || !payload.password)
         return failure(401, "需要演示密码");
       if (example) {
+        if (payload.password === "0000") return failure(401, "密码错误，请重试");
         exampleExpiry(Date.now() + week);
         return Response.json({ csrf: "demo-session" });
       }

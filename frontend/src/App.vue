@@ -62,6 +62,7 @@ const world = ref<InstanceType<typeof SnakeWorld>>();
 const universe = ref<InstanceType<typeof ProjectUniverse>>();
 const hero = ref<HTMLElement>();
 const flights = ref<HTMLElement>();
+const managementLink = ref<HTMLAnchorElement>();
 const credentialField = ref<HTMLInputElement>();
 const loginBusy = ref(false);
 const restoring = ref(false);
@@ -211,8 +212,10 @@ function openExampleAdmin() {
 function navigateExample(event: MouseEvent) {
   if (!isExample) return;
   event.preventDefault();
-  if (adminMode.value) void logout("", true);
-  else openExampleAdmin();
+  if (adminMode.value) {
+    void logout("", true);
+    void nextTick(() => managementLink.value?.focus({ preventScroll: true }));
+  } else openExampleAdmin();
 }
 
 async function login(restore = false) {
@@ -231,7 +234,7 @@ async function login(restore = false) {
         "",
         "POST",
         lifetime.signal,
-        restore ? undefined : { password: isExample ? "example" : credential },
+        restore ? undefined : { password: credential },
       );
       if (restore) {
         allowToken.value = !!session.allowToken;
@@ -636,6 +639,7 @@ onBeforeUnmount(() => {
         <div class="portal-controls">
           <span v-if="isExample" class="muted">演示数据 · 刷新还原</span>
           <a
+            ref="managementLink"
             class="button"
             :href="isExample ? '?manage=1' : '/admin/'"
             :aria-label="entryTitle"
@@ -738,14 +742,25 @@ onBeforeUnmount(() => {
     </template>
     <main v-else-if="authOpen" class="login-stage">
       <section class="auth-panel">
-        <a :href="homeUrl" aria-label="PageHub 首页" @click.exact="navigateExample"><Brand /></a>
+        <div class="panel-heading">
+          <a :href="homeUrl" aria-label="PageHub 首页" @click.exact="navigateExample"><Brand /></a>
+          <a
+            class="icon-button"
+            :href="homeUrl"
+            aria-label="关闭登录，返回首页"
+            title="返回首页"
+            @click.exact="navigateExample"
+          >
+            <Icon name="close" />
+          </a>
+        </div>
         <h1>管理员登录</h1>
         <p v-if="restoring" role="status">正在检查登录状态…</p>
         <template v-else-if="restoreError">
           <p class="message error" role="alert">{{ restoreError }}</p>
           <button class="button" @click="login(true)">重试</button>
         </template>
-        <p v-else-if="isExample">演示环境，输入任意密码即可体验。请勿使用真实密码。</p>
+        <p v-else-if="isExample">输入 0000 可演示密码错误。<br />其他密码可登录，请勿使用真实密码。</p>
         <p v-else-if="loginMethod === 'password'">此浏览器将保持登录 7 天。使用共用设备时，请在离开前退出。</p>
         <p v-else>兼容 Token 仅在当前页面有效。</p>
         <form v-if="!restoring && !restoreError" autocomplete="off" @submit.prevent="login()">
