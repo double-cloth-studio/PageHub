@@ -24,7 +24,7 @@ import Modal from "./ui/Modal.vue";
 import Brand from "./ui/Brand.vue";
 import "./ui/portal.css";
 import type { Direction } from "./features/snake/engine";
-import { isExample, loadCatalog, refreshStatuses, request, requestPresentation, sessionExpired } from "./api/client";
+import { closeSession, isExample, loadCatalog, refreshStatuses, request, requestPresentation, requestSession, sessionExpired } from "./api/client";
 import type { AppEntry } from "./models/app";
 
 type DashboardModule = typeof import("./features/admin/AdminDashboard.vue");
@@ -162,12 +162,22 @@ async function refresh(force = false) {
   }
 }
 
-// 首页只查询剩余有效期。切换标签页时重新核对，过期后立即闭锁。
+// 首页只查询剩余有效期。工作台核对当前会话，不接管其他标签页的新登录。
 async function checkLock() {
-  if (adminMode.value || disposed) return;
+  if (disposed || (adminMode.value && !token.value)) return;
   lockRequest?.abort();
   lockRequest = new AbortController();
   const { signal } = lockRequest;
+  const current = token.value;
+  if (current) {
+    try {
+      const restored = await requestSession(signal);
+      if (!signal.aborted && token.value === current && restored !== current) expireSession();
+    } catch (cause) {
+      if (!signal.aborted && token.value === current && sessionExpired(cause)) expireSession();
+    }
+    return;
+  }
   let remaining = 0;
   try {
     const state = await request<{ expiresInMs: number }>("/admin/api/session", "", "GET", signal);
@@ -211,18 +221,8 @@ async function login(restore = false) {
   loginBusy.value = true;
   let auth = "";
   try {
-    const session = await request<{ csrf: string }>(
-      restore ? "/admin/api/session/restore" : "/admin/api/session",
-      "",
-      "POST",
-      lifetime.signal,
-      restore ? undefined : { password: credential },
-    );
-    if (!session.csrf) {
-      if (restore) return;
-      throw new Error("未能建立登录会话，请重试");
-    }
-    auth = session.csrf;
+    auth = await requestSession(lifetime.signal, restore ? undefined : credential);
+    if (!auth) return;
     passwordInput.value = "";
     void prepareDashboard();
     const profile = await requestPresentation(auth, lifetime.signal);
@@ -249,7 +249,7 @@ async function login(restore = false) {
     error.value = cause instanceof Error ? cause.message : "连接失败";
     if (auth) {
       try {
-        await request("/admin/api/session/logout", auth, "POST", lifetime.signal);
+        await closeSession(auth, lifetime.signal);
       } catch {
         error.value += "，未能确认服务器会话已注销";
       }
@@ -272,6 +272,7 @@ function expireSession() {
 async function logout(message = "", keepExampleSession = false) {
   const previous = token.value;
   if (!previous && !isExample) return;
+  lockRequest?.abort();
   probes?.abort();
   token.value = "";
   passwordInput.value = "";
@@ -299,7 +300,7 @@ async function logout(message = "", keepExampleSession = false) {
   if (!previous || message) return;
   loginBusy.value = true;
   try {
-    await request("/admin/api/session/logout", previous, "POST", lifetime.signal);
+    await closeSession(previous, lifetime.signal);
   } catch (cause) {
     if (!sessionExpired(cause))
       error.value = "未能确认退出登录。请刷新后重试，或清除此站点的 Cookie。";
@@ -577,7 +578,7 @@ onMounted(() => {
     void refresh();
   }
   timer = setInterval(() => {
-    if (!document.hidden && unlocked.value) void checkLock();
+    if (!document.hidden && !adminMode.value && unlocked.value) void checkLock();
     if (!document.hidden && !Object.keys(busy.value).length) void refresh();
   }, 30_000);
 });

@@ -2,8 +2,37 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { loadModule } from "./load-module.mjs";
 
-const { request, requestPresentation, ApiError, refreshStatuses, requestAudit, runAction, waitForJob } =
+const { request, requestSession, closeSession, requestPresentation, ApiError, refreshStatuses, requestAudit, runAction, waitForJob } =
   await loadModule("../src/api/client.ts");
+
+test("会话恢复允许空值，登录与注销须收到有效回执，管理请求不跟随重定向", async (t) => {
+  const signal = new AbortController().signal;
+  const send = t.mock.method(globalThis, "fetch", async () => Response.json({ csrf: "" }));
+  assert.equal(await requestSession(signal), "");
+  await assert.rejects(requestSession(signal, "test-only"), /登录会话/);
+  for (const invalid of [null, {}, { csrf: true }, { csrf: " " }]) {
+    send.mock.mockImplementation(async () => Response.json(invalid));
+    await assert.rejects(requestSession(signal), /登录会话/);
+    await assert.rejects(closeSession("token", signal), /注销/);
+  }
+  send.mock.mockImplementation(async () => Response.json({ csrf: "valid" }));
+  assert.equal(await requestSession(signal, "test-only"), "valid");
+  send.mock.mockImplementation(async () => Response.json({ ok: true }));
+  await closeSession("valid", signal);
+  assert.ok(send.mock.calls.every(({ arguments: [, init] }) => init.redirect === "error"));
+});
+
+test("已取消的会话复核不能在重新登录后交付过期结果", async (t) => {
+  const old = new AbortController();
+  const late = Promise.withResolvers();
+  t.mock.method(globalThis, "fetch", async (path) =>
+    path.endsWith("/restore") ? late.promise : Response.json({ csrf: "new" }));
+  const outstanding = requestSession(old.signal);
+  old.abort();
+  assert.equal(await requestSession(new AbortController().signal, "test-only"), "new");
+  late.resolve(Response.json({ csrf: "" }));
+  await assert.rejects(outstanding, { name: "AbortError" });
+});
 
 test("展示配置响应在进入门户和工作台前校验，保留未设置图集的有效资料", async (t) => {
   const signal = new AbortController().signal;

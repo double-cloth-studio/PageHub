@@ -31,6 +31,8 @@ export async function request<T>(
   const response = await send(path, {
     method,
     signal: lifetime,
+    // 业务接口均为同源直达，重定向不能重放管理操作或携带会话头。
+    redirect: "error",
     headers: {
       ...(token ? { "X-CSRF-Token": token } : {}),
       ...(body === undefined ? {} : { "Content-Type": body instanceof Blob ? "application/octet-stream" : "application/json" }),
@@ -61,6 +63,22 @@ export async function request<T>(
     );
   }
   return data as T;
+}
+
+export async function requestSession(signal: AbortSignal, password?: string) {
+  const restore = password === undefined;
+  const session = await request<{ csrf: string }>(
+    restore ? "/admin/api/session/restore" : "/admin/api/session",
+    "", "POST", signal, restore ? undefined : { password },
+  );
+  if (typeof session?.csrf !== "string" || session.csrf.trim() !== session.csrf || (!restore && !session.csrf))
+    throw new ApiError("未能确认登录会话，请重试", 0);
+  return session.csrf;
+}
+
+export async function closeSession(token: string, signal: AbortSignal) {
+  const result = await request<{ ok: boolean }>("/admin/api/session/logout", token, "POST", signal);
+  if (result?.ok !== true) throw new ApiError("未能确认会话已注销", 0);
 }
 
 export async function requestPresentation(token: string, signal: AbortSignal, draft?: Presentation) {
