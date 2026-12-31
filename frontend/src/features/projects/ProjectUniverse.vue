@@ -10,7 +10,9 @@ import SearchField from "../../ui/SearchField.vue";
 import "./projects.css";
 import Icon from "../../ui/Icon.vue";
 import ProjectIcon from "../../ui/ProjectIcon.vue";
-import { glide, heldGlide, limitProjectPan, projectLayout, type ProjectSource } from "./project-layout";
+import {
+  glide, heldGlide, limitProjectPan, pinchCenter, projectContentFrames, projectLayout, type ProjectSource,
+} from "./project-layout";
 import { createDragMotion } from "./drag-motion";
 import { searchProjects } from "./project-search";
 
@@ -65,7 +67,6 @@ let viewport: { left: number; right: number; top: number; bottom: number };
 
 function clearPullStyles() {
   panning.value = false;
-  cardScale.value = scale.value;
   for (const slot of slots) {
     if (!slot.classList.contains("moving")) continue;
     slot.classList.remove("moving");
@@ -78,8 +79,18 @@ function stopPull() {
   frame = lastFrame = 0;
   edge.x = edge.y = 0;
   clearPullStyles();
+  cardScale.value = camera.k;
   slots = [];
   pull = grip = wheelGrip = undefined;
+}
+
+// d3 只在第一指落下时派发 start。第二指加入时记录一次中点，后续移动沿用同一组弹簧。
+function startPinch(event: TouchEvent) {
+  const center = pinchCenter(event.touches);
+  if (!center || opening || leaving || list.value || !matches.value.length) return;
+  samples = [];
+  edge.x = edge.y = 0;
+  grip = center;
 }
 
 function grabCards(anchor?: { x: number; y: number } | "viewport", wheel = false) {
@@ -131,7 +142,7 @@ function animatePull(time: number) {
   const shiftX = (correction.x - baseX) / camera.k;
   const shiftY = (correction.y - baseY) / camera.k;
   const panX = offsetX / camera.k, panY = offsetY / camera.k;
-  // 滚轮可在同一次手势中连续缩小，按当前比例更新可见范围，无需再次读取元素布局。
+  // 连续缩放时按当前比例更新可见范围，无需再次读取元素布局。
   const margin = layout.value.size * 0.85;
   const left = viewport.left / camera.k - margin, top = viewport.top / camera.k - margin;
   const right = viewport.right / camera.k + margin, bottom = viewport.bottom / camera.k + margin;
@@ -198,8 +209,13 @@ const behavior = zoom<HTMLElement, unknown>()
       if (!wheelGrip || wheelGrip.x !== source.clientX || wheelGrip.y !== source.clientY)
         grip = { x: source.clientX, y: source.clientY };
     }
-    if (source?.touches?.length > 1) samples = [];
-    if (samples.length && (source?.type === "mousemove" || source?.type === "touchmove")) {
+    if (source?.touches?.length > 1) dragged = true;
+    else if (source?.type === "mousemove" || source?.type === "touchmove") {
+      // 捏合后剩余一指继续拖动时，从该指重新抓取，只用新轨迹估算惯性。
+      if (!samples.length && source.touches?.length === 1) {
+        grip = { x: source.touches[0].clientX, y: source.touches[0].clientY };
+        startTransform = { ...camera };
+      }
       samples.push({ x: position.x, y: position.y, time: source.timeStamp });
       if (samples.length > 24) samples.shift();
     }
@@ -213,7 +229,7 @@ const behavior = zoom<HTMLElement, unknown>()
       Math.hypot(source.clientX - start.x, source.clientY - start.y) > 8
     )
       dragged = true;
-    if (motion.matches || source?.touches?.length > 1) {
+    if (motion.matches) {
       stopPull();
     } else if (grip && source) {
       grabCards(grip, source.type === "wheel");
@@ -228,6 +244,8 @@ const behavior = zoom<HTMLElement, unknown>()
   })
   .on("end", (event: D3ZoomEvent<HTMLElement, unknown>) => {
     const source = event.sourceEvent;
+    // 滚轮的延迟结束事件可能落在按钮补间中，镜头已经被接管时由补间负责排版。
+    if (source && (source.type !== "wheel" || wheelGrip)) cardScale.value = camera.k;
     if (!["mouseup", "touchend", "touchcancel"].includes(source?.type)) return;
     grip = undefined;
     if (edge.x || edge.y) {
@@ -240,14 +258,46 @@ const behavior = zoom<HTMLElement, unknown>()
     move(camera.x + drift.x, camera.y + drift.y, camera.k, drift.duration, "glide");
   });
 function draw() {
-  // 画布连续缩放时字号分档调整。仅平移时保留当前排版。
-  if (scale.value !== camera.k) {
-    scale.value = camera.k;
-    cardScale.value = panning.value ? Math.min(1, Math.round(camera.k * 10) / 10) : camera.k;
-  }
+  // 缩放中只变换画布，手势或补间结束再一次性更新字号和简介行数。
+  scale.value = camera.k;
+  if (!pull) cardScale.value = camera.k;
   if (plane.value)
     plane.value.style.transform = `translate(${camera.x}px, ${camera.y}px) scale(${camera.k})`;
 }
+
+// 只在排版切换前后各读一批局部坐标，避开画布和卡片本身的弹性变换。
+watch(cardScale, async (next, previous) => {
+  if (!pull || motion.matches || Math.min(next, previous) >= 1) return;
+  const parts = slots.flatMap((slot) => {
+    if (panning.value) {
+      if (!slot.style.transform) return [];
+    } else {
+      // 双指停住后才松手时，弹簧已经收稳并清除了移动样式。
+      const rect = slot.getBoundingClientRect();
+      if (rect.right < 0 || rect.left > window.innerWidth || rect.bottom < 0 || rect.top > window.innerHeight)
+        return [];
+    }
+    return Array.from(slot.querySelectorAll<HTMLElement>(".tile-content"));
+  });
+  const measure = (el: HTMLElement) => ({
+    x: el.offsetLeft,
+    y: el.offsetTop,
+    width: el.offsetWidth,
+    height: el.offsetHeight,
+    size: el.classList.contains("tile-top") ? el.offsetHeight : parseFloat(getComputedStyle(el).fontSize),
+  });
+  const before = parts.map(measure);
+  await nextTick();
+  if (!pull || motion.matches) return;
+  const after = parts.map(measure);
+  parts.forEach((part, i) => {
+    const frames = projectContentFrames(before[i], after[i], part.matches("h2, p"));
+    if (!frames) return;
+    const target = part.querySelector(".project-icon") ?? part;
+    target.animate(frames, { duration: 160, easing: "ease-out" });
+  });
+});
+
 function constrained(x: number, y: number, k: number, coasting = false) {
   const position = limitProjectPan(x, y, k, width.value, height.value, layout.value, { coasting });
   return zoomIdentity.translate(position.x, position.y).scale(k);
@@ -267,7 +317,10 @@ function move(x: number, y: number, k = camera.k, duration = 0.32, mode?: "glide
     duration: motion.matches ? 0 : duration,
     // 回弹由卡片弹簧产生，镜头平滑起步并停在目标处。
     ease: mode === "reset" ? "sine.inOut" : mode === "zoom" ? "power3.out" : "power2.out",
-    onComplete: () => { zoomTarget = undefined; },
+    onComplete: () => {
+      zoomTarget = undefined;
+      cardScale.value = camera.k;
+    },
     onInterrupt: () => { zoomTarget = undefined; },
     onUpdate: () => {
       if (surface.value)
@@ -589,6 +642,7 @@ onBeforeUnmount(() => {
     <section
       ref="surface"
       class="project-surface"
+      @touchstart.capture="startPinch"
       :class="{
         'as-list': list,
         panning,
@@ -693,7 +747,7 @@ onBeforeUnmount(() => {
           <Icon name="minus" :size="16" />
         </button>
         <button class="mono" aria-label="重置缩放并居中" title="重置缩放并居中" @click="resetView">
-          {{ Math.round(scale * 100) }}%
+          <span>{{ Math.round(scale * 100) }}%</span>
         </button>
         <button
           class="icon-button"

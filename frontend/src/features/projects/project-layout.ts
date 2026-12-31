@@ -8,6 +8,32 @@ export interface ProjectSource {
 
 type PanSample = { x: number; y: number; time: number };
 
+export function pinchCenter(touches: TouchList) {
+  if (touches.length !== 2) return;
+  const [a, b] = touches;
+  return { x: (a.clientX + b.clientX) / 2, y: (a.clientY + b.clientY) / 2 };
+}
+
+type ContentBox = { x: number; y: number; width: number; height: number; size: number };
+
+// 新排版从原位置和字号开始过渡。恢复多行时逐渐露出新增文字，避免溢出卡片。
+export function projectContentFrames(from: ContentBox, to: ContentBox, clipText: boolean): Keyframe[] | undefined {
+  if (!to.height) return;
+  if (!from.height) return [{ opacity: 0 }, { opacity: 1 }];
+  const x = from.x - to.x, y = from.y - to.y;
+  if (!x && !y && from.size === to.size) return;
+  const ratio = from.size / to.size;
+  const start: Keyframe = { transform: `translate(${x}px, ${y}px) scale(${ratio})` };
+  const end: Keyframe = { transform: "translate(0) scale(1)" };
+  if (clipText && ratio > 1) {
+    const right = Math.max(0, to.width - from.width / ratio);
+    const bottom = Math.max(0, to.height - from.height / ratio);
+    start.clipPath = `inset(0 ${right}px ${bottom}px 0)`;
+    end.clipPath = "inset(0)";
+  }
+  return [start, end];
+}
+
 // 只用镜头实际走过的距离估算速度，触边时不计入继续向外拖动的距离。
 function panVelocity(samples: PanSample[], held = false) {
   const last = samples.at(-1);

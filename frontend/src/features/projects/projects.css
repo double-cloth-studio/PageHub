@@ -88,6 +88,8 @@
 .project-plane,
 .project-slot {
   position: absolute;
+  /* 静止时也保留变换上下文，避免抓取、松手时改变阴影层级。 */
+  transform: translate(0);
   transform-origin: 0 0;
 }
 .project-plane {
@@ -99,6 +101,7 @@
 .project-slot {
   width: var(--tile);
   height: var(--tile);
+  contain: layout size;
 }
 .project-slot.moving {
   transform-origin: center;
@@ -117,6 +120,11 @@
   user-select: none;
   touch-action: none;
   transition: none;
+}
+.tile-content:not(.tile-top),
+.tile-top .project-icon {
+  transform: translate(0);
+  transform-origin: 0 0;
 }
 .tile-top {
   display: flex;
@@ -234,6 +242,10 @@
 .zoom-controls {
   pointer-events: auto;
 }
+.zoom-controls button {
+  /* 配合按压时的 1px 位移，避免按下和松开时切换变换上下文。 */
+  transform: translate(0);
+}
 /* 拖动在禁用按钮上结束时，仍让容器收到松手事件。 */
 .zoom-controls button:disabled {
   pointer-events: none;
@@ -241,6 +253,13 @@
 .zoom-controls .mono {
   width: 56px;
   height: 40px;
+}
+.zoom-controls .mono span {
+  /* 比例数字逐帧变化，固定按钮内的排版不影响外部工具栏。 */
+  display: block;
+  width: 100%;
+  height: 1.6em;
+  contain: strict;
 }
 .zoom-controls .mono:hover {
   background: var(--hover);

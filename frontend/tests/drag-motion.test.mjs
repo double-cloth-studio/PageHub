@@ -3,7 +3,8 @@ import test from "node:test";
 import { loadModule } from "./load-module.mjs";
 
 const { createDragMotion } = await loadModule("../src/features/projects/drag-motion.ts");
-const { glide, heldGlide, limitProjectPan, projectLayout } = await loadModule("../src/features/projects/project-layout.ts");
+const { glide, heldGlide, limitProjectPan, pinchCenter, projectContentFrames, projectLayout } =
+  await loadModule("../src/features/projects/project-layout.ts");
 const row = [0, 1, 2, 3].map((i) => ({ x: -270 * i, y: 0 }));
 const straight = () => 0.5;
 
@@ -141,6 +142,47 @@ test("偏心滚轮缩放时指针处原地收放，外围卡片先滞后再回�
       assert.equal(motion.pulse, 0);
     }
   }
+});
+
+test("双指连续捏合和张开以两指中点为锚，外围卡片滞后，松手回弹后归位", () => {
+  const touches = [{ clientX: 42, clientY: 160 }, { clientX: 218, clientY: 312 }];
+  const pivot = pinchCenter(touches);
+  assert.deepEqual(pivot, { x: 130, y: 236 });
+  assert.deepEqual(pinchCenter([...touches].reverse()), pivot);
+  assert.equal(pinchCenter(touches.slice(0, 1)), undefined);
+  const points = [pivot, { x: pivot.x + 180, y: pivot.y }];
+  for (const delta of [-0.4, 0.4]) {
+    const motion = createDragMotion(points, 165, 0, 0);
+    motion.grab(pivot, straight);
+    let pulse = 0, recoil = 0, lag = 0, active = true;
+    for (let i = 1; i <= 120 && active; i++) {
+      const k = 1 + delta * Math.min(i / 12, 1);
+      const dx = pivot.x * (1 - k), dy = pivot.y * (1 - k);
+      active = motion.step(1 / 60, dx, dy, k);
+      const [center, outer] = motion.cards;
+      assert.ok(Math.hypot(center.x * k - dx, center.y * k - dy) < 0.1);
+      lag = Math.max(lag, Math.sign(delta) * (dx - outer.x * k));
+      pulse = Math.max(pulse, -Math.sign(delta) * motion.pulse);
+      if (i > 12) recoil = Math.max(recoil, Math.sign(delta) * motion.pulse);
+    }
+    assert.ok(lag > 1 && pulse > 0.002 && recoil > 0.0002);
+    assert.equal(active, false);
+    assert.equal(motion.pulse, 0);
+  }
+});
+
+test("缩小后文字从原位置和字号过渡，回正时逐渐显示更多文字", () => {
+  const regular = { x: 20, y: 103, size: 16, width: 200, height: 48 };
+  const tight = { ...regular, y: 91, size: 20, height: 30 };
+  const hidden = { ...tight, height: 0 };
+  const [start, end] = projectContentFrames(regular, tight, true);
+  assert.equal(start.transform, "translate(0px, 12px) scale(0.8)");
+  assert.equal(end.transform, "translate(0) scale(1)");
+  const [restore] = projectContentFrames(tight, regular, true);
+  assert.equal(restore.clipPath, "inset(0 40px 24px 0)");
+  assert.equal(projectContentFrames(regular, regular, true), undefined);
+  assert.equal(projectContentFrames(tight, hidden, true), undefined);
+  assert.deepEqual(projectContentFrames(hidden, tight, true), [{ opacity: 0 }, { opacity: 1 }]);
 });
 
 test("只改变缩放比例回正时，两侧卡片对称滞后、形变和回弹，中心不漂移", () => {
