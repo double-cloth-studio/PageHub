@@ -14,7 +14,9 @@ copy_release_source() {
   done
   tar -C "$PAGEHUB_SOURCE" --exclude=.git --exclude=node_modules --exclude=frontend/dist \
     --exclude=frontend/public/assets/avatar.webp --exclude=docs/images/pagehub.png \
-    --exclude=.env --exclude='.env.*' --exclude='*.key' --exclude='*.pem' --exclude=id_rsa \
+    --exclude=.env --exclude='.env.*' --exclude=.npmrc --exclude=.netrc --exclude=.git-credentials \
+    --exclude=.ssh --exclude=id_rsa --exclude=id_ecdsa --exclude=id_ed25519 \
+    --exclude='*.key' --exclude='*.pem' --exclude='*.p12' --exclude='*.pfx' \
     --exclude='*.log' --exclude=__pycache__ --exclude='*.pyc' --exclude='*.test' --exclude='*.exe' \
     --exclude=coverage --exclude=playwright-report --exclude=test-results \
     -cf - "${entries[@]}" | tar -C "$destination" -xf -

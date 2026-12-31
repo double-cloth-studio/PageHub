@@ -30,6 +30,7 @@ export PAGEHUB_SOURCE="$work/src"
 mkdir -p "$work/src/"{images,bin,frontend/dist,frontend/node_modules}
 for path in config/settings.local.json config/profile.local.json config/managed-apps.yaml config/certificate.json \
   frontend/public/assets/avatar.webp docs/images/pagehub.png \
+  frontend/.npmrc apps/_template/.netrc backend/id_ed25519 scripts/signing.p12 frontend/private.pfx \
   pagehub.yaml .env frontend/.env.local config/apps.yaml config/pagehub.env backend/dev.key frontend/private.pem scripts/local.pyc \
   runtime.env offline.env images/runtime.tar bin/other frontend/dist/index.html frontend/node_modules/local; do
   printf 'fixture\n' > "$work/src/$path"
@@ -39,6 +40,7 @@ bash "$work/src/scripts/package-release.sh" source
 tar -C "$work/unpacked" -xzf "$work/src"/dist/*.tar.gz
 for path in config/settings.local.json config/profile.local.json config/managed-apps.yaml config/certificate.json \
   frontend/public/assets/avatar.webp docs/images/pagehub.png \
+  frontend/.npmrc apps/_template/.netrc backend/id_ed25519 scripts/signing.p12 frontend/private.pfx \
   pagehub.yaml .env frontend/.env.local config/apps.yaml config/pagehub.env backend/dev.key frontend/private.pem scripts/local.pyc \
   runtime.env offline.env images bin frontend/dist frontend/node_modules; do
   [[ ! -e "$work/unpacked/$path" ]] || die "源码包泄露本机文件 $path"
