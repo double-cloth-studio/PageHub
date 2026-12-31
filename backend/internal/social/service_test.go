@@ -125,8 +125,8 @@ func TestSocialRequestValidationAndBackup(t *testing.T) {
 			t.Fatalf("得到 %d %s", w.Code, w.Body.String())
 		}
 	}
-	if w := post(s, "hello", nil); w.Code != 429 || w.Header().Get("Retry-After") == "" {
-		t.Fatal("未抑制重复弹幕")
+	if w := post(s, "hello", nil); w.Code != 201 {
+		t.Fatalf("另一访客应可发送相同内容 %d %s", w.Code, w.Body)
 	}
 	path := filepath.Join(dir, "snapshot's.db")
 	if err := s.Backup(path); err != nil {
@@ -138,8 +138,42 @@ func TestSocialRequestValidationAndBackup(t *testing.T) {
 	}
 	defer copy.Close()
 	var n int
-	if err := copy.db.QueryRow("SELECT COUNT(*) FROM messages").Scan(&n); err != nil || n != 1 {
+	if err := copy.db.QueryRow("SELECT COUNT(*) FROM messages").Scan(&n); err != nil || n != 2 {
 		t.Fatalf("快照不可用 %d %v", n, err)
+	}
+}
+
+func TestSameContentRespectsSenderAndRateLimits(t *testing.T) {
+	s, err := Open(filepath.Join(t.TempDir(), "messages.db"), "http://pagehub")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	first := post(s, "哈哈哈", nil)
+	if first.Code != 201 {
+		t.Fatal(first.Body)
+	}
+	cookie := first.Result().Cookies()[0]
+	if w := post(s, "哈哈哈", cookie); w.Code != 429 || w.Header().Get("Retry-After") != "15" {
+		t.Fatal("同一会话必须等待冷却")
+	}
+	if _, err := s.db.Exec("UPDATE messages SET created_at=?", time.Now().UTC().Add(-16*time.Second).Format(time.RFC3339Nano)); err != nil {
+		t.Fatal(err)
+	}
+	for _, visitor := range []*http.Cookie{cookie, nil, nil} {
+		if w := post(s, "哈哈哈", visitor); w.Code != 201 {
+			t.Fatal(w.Body)
+		}
+	}
+	if w := post(s, "哈哈哈", nil); w.Code != 429 {
+		t.Fatal("同一客户端每分钟最多请求发送 5 次")
+	}
+	s.rates = map[string][]time.Time{"global": make([]time.Time, 120)}
+	for i := range s.rates["global"] {
+		s.rates["global"][i] = time.Now()
+	}
+	if w := post(s, "你好", nil); w.Code != 429 {
+		t.Fatal("全局发送配额未生效")
 	}
 }
 

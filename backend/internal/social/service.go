@@ -231,23 +231,17 @@ func (s *Service) publish(w http.ResponseWriter, r *http.Request, content string
 		http.SetCookie(w, &http.Cookie{Name: "pagehub_visitor", Value: visitor, Path: "/_pagehub/social", HttpOnly: true, Secure: strings.HasPrefix(s.Origin, "https://"), SameSite: http.SameSiteStrictMode, MaxAge: 86400 * 30})
 	}
 	sender := digest(visitor)
-	var last, duplicate bool
+	var last bool
 	now := time.Now().UTC()
-	err = s.db.QueryRowContext(r.Context(), `SELECT
-		EXISTS(SELECT 1 FROM messages WHERE sender_hash=? AND rtrim(created_at,'Z') > rtrim(?,'Z')),
-		EXISTS(SELECT 1 FROM messages WHERE content=? AND rtrim(created_at,'Z') > rtrim(?,'Z'))`,
-		sender, now.Add(-15*time.Second).Format(time.RFC3339Nano),
-		content, now.Add(-time.Minute).Format(time.RFC3339Nano)).Scan(&last, &duplicate)
+	err = s.db.QueryRowContext(r.Context(), `SELECT EXISTS(
+		SELECT 1 FROM messages WHERE sender_hash=? AND rtrim(created_at,'Z') > rtrim(?,'Z'))`,
+		sender, now.Add(-15*time.Second).Format(time.RFC3339Nano)).Scan(&last)
 	if err != nil {
 		return Message{}, 503, "弹幕服务暂不可用"
 	}
 	if last {
 		w.Header().Set("Retry-After", "15")
 		return Message{}, 429, "每 15 秒只能发送一条弹幕"
-	}
-	if duplicate {
-		w.Header().Set("Retry-After", "60")
-		return Message{}, 429, "相同内容已发送，请稍后再试"
 	}
 	message := Message{ID: randomID(), Content: content, CreatedAt: now.Format(time.RFC3339Nano)}
 	tx, err := s.db.BeginTx(r.Context(), nil)
