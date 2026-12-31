@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { loadModule } from "./load-module.mjs";
 
-const { request, requestSession, closeSession, requestPresentation, ApiError, refreshStatuses, requestAudit, runAction, waitForJob } =
+const { request, requestSession, closeSession, requestPresentation, ApiError, refreshStatuses, requestAudit, runAction, waitForJob, requestTerminal } =
   await loadModule("../src/api/client.ts");
 
 test("会话恢复允许空值，登录与注销须收到有效回执，管理请求不跟随重定向", async (t) => {
@@ -122,6 +122,40 @@ test("管理任务回执必须对应目标应用和操作，并提供可查询�
   }
 });
 
+test("任务提交只接受排队快照，回执不明时提示核对且不重放", async (t) => {
+  const send = t.mock.method(globalThis, "fetch");
+  const job = { id: "b".repeat(32), app_id: "demo", action: "restart", state: "succeeded" };
+  for (const response of [Response.json(job), Response.json({ ...job, state: "running" }),
+    new Response(null, { status: 202 }), new Response(null, { status: 502 }), null]) {
+    send.mock.mockImplementation(async () => {
+      if (!response) throw new TypeError("网络中断");
+      return response;
+    });
+    await assert.rejects(runAction("demo", "restart", "token"), /任务与审计/);
+  }
+  assert.equal(send.mock.callCount(), 5);
+  send.mock.mockImplementation(async () => Response.json({ error: "已有任务" }, { status: 409 }));
+  await assert.rejects(runAction("demo", "restart", "token"), { status: 409, message: "已有任务" });
+});
+
+test("终端拒绝损坏的状态、倒退的序号和未确认的回答，允许终态清空序号", async (t) => {
+  const normal = { state: "running", ready: true, seq: 2 };
+  const send = t.mock.method(globalThis, "fetch", async () => Response.json(normal));
+  const read = (payload) => requestTerminal("a".repeat(32), "token", new AbortController().signal, 2, payload);
+  assert.deepEqual(await read(), normal);
+  await assert.rejects(read({ line: "test" }), /终端/);
+  assert.equal(send.mock.callCount(), 2);
+  for (const invalid of [{}, { ...normal, seq: 1 }, { ...normal, state: "succeeded" },
+    { ...normal, output: 1 }, { ...normal, ready: "false" }, { ...normal, private: "false" }]) {
+    send.mock.mockImplementation(async () => Response.json(invalid));
+    await assert.rejects(read(), /终端/);
+  }
+  send.mock.mockImplementation(async () => Response.json({ ...normal, seq: 3 }));
+  assert.equal((await read({ line: "" })).seq, 3);
+  send.mock.mockImplementation(async () => Response.json({ state: "succeeded", ready: false, seq: 0 }));
+  assert.equal((await read()).state, "succeeded");
+});
+
 test("任务轮询拒绝错配或未知状态，不通知进度", async (t) => {
   const job = { id: "1".repeat(32), app_id: "demo", action: "stop", state: "running" };
   const signal = new AbortController().signal;
@@ -130,7 +164,8 @@ test("任务轮询拒绝错配或未知状态，不通知进度", async (t) => {
   const updates = [];
   const wait = () => waitForJob(job, "token", signal, (value) => updates.push(value.state));
   assert.equal((await wait()).state, "succeeded");
-  for (const invalid of [null, { ...job, id: "2".repeat(32) }, { ...job, state: "done" }]) {
+  for (const invalid of [null, { ...job, id: "2".repeat(32) }, { ...job, state: "done" },
+    { ...job, state: "succeeded", error: "失败" }, { ...job, state: "succeeded", result: { state: "error" } }]) {
     fetch.mock.mockImplementation(async () => Response.json(invalid));
     await assert.rejects(wait(), /任务响应与提交记录不一致/);
   }

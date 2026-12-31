@@ -142,11 +142,15 @@ export async function requestAudit(query: string, token: string, signal: AbortSi
   return data;
 }
 
+export class UnconfirmedJob extends Error {}
+
+const jobStates = ["queued", "running", "succeeded", "error"];
 function checkJob(job: Job, appId: string, action: Action, jobId?: string) {
   if (typeof job?.id !== "string" || !/^[a-f0-9]{32}$/.test(job.id) ||
-    (jobId !== undefined && job.id !== jobId) || job.app_id !== appId || job.action !== action ||
-    !["queued", "running", "succeeded", "error"].includes(job.state))
-    throw new ApiError("任务响应与提交记录不一致，请查看任务与审计", 0);
+    job.app_id !== appId || job.action !== action ||
+    (jobId === undefined ? job.state !== "queued" : job.id !== jobId || !jobStates.includes(job.state)) ||
+    (job.state === "succeeded" && (job.error || job.result?.error || (job.result?.state && job.result.state !== job.state))))
+    throw new UnconfirmedJob("任务响应与提交记录不一致，请查看任务与审计");
   return job;
 }
 
@@ -157,16 +161,41 @@ export async function runAction(
   approval?: unknown,
   signal?: AbortSignal,
 ): Promise<Job> {
-  const job = await request<Job>(
-    ["register", "replace", "remove"].includes(action)
-      ? "/admin/api/registrations/apply"
-      : `/admin/api/apps/${encodeURIComponent(id)}/${action}`,
-    token,
-    "POST",
-    signal,
-    approval,
-  );
+  const path = ["register", "replace", "remove"].includes(action)
+    ? "/admin/api/registrations/apply"
+    : `/admin/api/apps/${encodeURIComponent(id)}/${action}`;
+  const job = await request<Job>(path, token, "POST", signal, approval).catch((cause) => {
+    signal?.throwIfAborted();
+    if (cause instanceof ApiError && cause.status >= 400 && cause.status < 500) throw cause;
+    throw new UnconfirmedJob("未能确认任务是否已提交，请先查看任务与审计，避免重复操作");
+  });
   return checkJob(job, id, action);
+}
+
+export interface TerminalScreen {
+  state: Job["state"];
+  output?: string;
+  ready: boolean;
+  seq: number;
+  private?: boolean;
+}
+
+export async function requestTerminal(
+  jobId: string, token: string, signal: AbortSignal, seq: number, payload?: { line: string } | { finish: true },
+) {
+  const next = await request<TerminalScreen>(
+    `/admin/api/jobs/${encodeURIComponent(jobId)}/terminal`, token, payload ? "POST" : "GET",
+    signal, payload && { seq, ...payload },
+  );
+  // 任务结束后进程会销毁终端。只有可输入的画面才能继续使用回答序号。
+  const minimum = payload && "line" in payload ? seq + 1 : seq;
+  if (!jobStates.includes(next?.state) || typeof next.ready !== "boolean" ||
+    !Number.isSafeInteger(next.seq) || next.seq < 0 || next.seq > 128 ||
+    (next.ready && (next.state !== "running" || next.seq < minimum)) ||
+    (next.output !== undefined && typeof next.output !== "string") ||
+    (next.private !== undefined && typeof next.private !== "boolean"))
+    throw new ApiError("终端回执无效，请核对最新提示", 0);
+  return next;
 }
 
 // 每次刷新拥有自己的工作队列，旧队列取消后不得回写新会话。
@@ -224,9 +253,13 @@ export async function waitForJob(
   signal.throwIfAborted();
   while (job.state === "queued" || job.state === "running") {
     if (Date.now() >= deadline)
-      throw new Error("任务等待超时，请查看任务记录和实际运行状态");
+      throw new UnconfirmedJob("任务等待超时，请查看任务与审计并核对实际运行状态");
     await delay(interval, signal);
-    const next = await request<Job>(`/admin/api/jobs/${encodeURIComponent(job.id)}`, token, "GET", signal);
+    const next = await request<Job>(`/admin/api/jobs/${encodeURIComponent(job.id)}`, token, "GET", signal).catch((cause) => {
+      signal.throwIfAborted();
+      if (sessionExpired(cause)) throw cause;
+      throw new UnconfirmedJob("未能确认任务结果，请查看任务与审计");
+    });
     signal.throwIfAborted();
     job = checkJob(next, job.app_id, job.action, job.id);
     onProgress(job);

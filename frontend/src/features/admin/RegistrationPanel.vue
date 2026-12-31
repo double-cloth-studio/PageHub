@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from "vue";
-import { isExample, request, runAction, sessionExpired } from "../../api/client";
+import { isExample, request, runAction, sessionExpired, UnconfirmedJob } from "../../api/client";
 import { actionLabels, type AppEntry, type Job } from "../../models/app";
 import Icon from "../../ui/Icon.vue";
 import Modal from "../../ui/Modal.vue";
@@ -132,8 +132,9 @@ function fail(cause: unknown) {
   if (sessionExpired(cause) && !plan.value) return emit("expired");
   warn(cause instanceof Error ? cause.message : "请求失败，请稍后重试");
 }
+const submittedArchives = new Set<string>();
 function discard(upload?: Upload) {
-  if (!upload?.token) return;
+  if (!upload?.token || submittedArchives.has(upload.token)) return;
   // 已交给任务的文件由 Runner 清理，其他暂存凭据随弹窗释放，离线时仍有过期保护。
   void request("/admin/api/archives/discard", props.token, "POST", undefined, { token: upload.token }).catch(() => {});
 }
@@ -285,7 +286,6 @@ function check(): Problem | undefined {
   if (!isPackage(f.value) && props.apps.some(app => app.id !== props.app?.id &&
     (path.startsWith(app.path) || app.path.startsWith(path)))) return ["path", "访问路径与已登记应用重叠，请更换路径"];
 }
-let submitted = false;
 async function submit() {
   if (disabled.value) return;
   feedback.value?.dismiss("form");
@@ -315,8 +315,15 @@ async function submit() {
           { backup: approval.backup, restore_verified: approval.verified } : undefined,
         reviewed: plan.value.reviewFields?.filter(field => approval.fields.includes(field)),
       };
-      const job = await runAction(plan.value.id, registrationAction[props.mode], props.token, payload, signal);
-      submitted = true;
+      // 发送后即可能排队。只有明确拒绝时才能随弹窗释放该暂存文件。
+      const archive = change.value.archive;
+      if (archive && submittedArchives.has(archive))
+        throw new UnconfirmedJob("该文件已提交，请先查看任务与审计，避免重复操作");
+      if (archive) submittedArchives.add(archive);
+      const job = await runAction(plan.value.id, registrationAction[props.mode], props.token, payload, signal).catch((cause) => {
+        if (archive && !signal.aborted && !(cause instanceof UnconfirmedJob)) submittedArchives.delete(archive);
+        throw cause;
+      });
       if (!signal.aborted) emit("submitted", plan.value, job);
     }
   } catch (cause) {
@@ -341,7 +348,7 @@ onBeforeUnmount(() => {
   controller.abort();
   resetSecrets();
   drafts.set(f.value.type, f.value);
-  for (const data of drafts.values()) if (!submitted || data.type !== type.value) discard(data.upload);
+  for (const data of drafts.values()) discard(data.upload);
 });
 </script>
 

@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, ref, watch } from "vue";
-import { isExample, requestAudit, requestPresentation, runAction, sessionExpired, waitForJob } from "../../api/client";
+import { isExample, requestAudit, requestPresentation, runAction, sessionExpired, UnconfirmedJob, waitForJob } from "../../api/client";
 import {
   actionLabels,
   type Action,
@@ -99,19 +99,20 @@ async function batch(apps: AppEntry[], op: Operation) {
     "确认" + label, targets, op === "start",
   )) || signal.aborted) return;
   batching.value = true;
-  const failures: string[] = [];
+  const issues: string[] = [];
   let completed = 0;
+  let unconfirmed = 0;
   // Runner 的生命周期任务共享平台锁，逐项等待终态，最后统一刷新状态。
   try {
     for (const app of targets) {
       if (signal.aborted) return;
       const current = props.apps.find((entry) => entry.id === app.id);
       if (!current?.actions?.includes(op) || busy.value[app.id]) {
-        failures.push(app.name + "（状态已变更）");
+        issues.push(app.name + "（状态已变更）");
         continue;
       }
       busy.value[app.id] = true;
-      notify(`正在${label} · ${completed + failures.length + 1} / ${targets.length}`, "pending", "batch", app.name);
+      notify(`正在${label} · ${completed + issues.length + 1} / ${targets.length}`, "pending", "batch", app.name);
       try {
         const job = await runAction(app.id, op, props.token, undefined, signal);
         await waitForJob(job, props.token, signal, () => {});
@@ -119,16 +120,18 @@ async function batch(apps: AppEntry[], op: Operation) {
       } catch (cause) {
         if (signal.aborted) return;
         if (sessionExpired(cause)) return emit("expired");
-        failures.push(app.name + "（" + (cause instanceof Error ? cause.message : "任务失败") + "）");
+        if (cause instanceof UnconfirmedJob) unconfirmed++;
+        issues.push(app.name + "（" + (cause instanceof Error ? cause.message : "任务失败") + "）");
       } finally {
         if (!signal.aborted) delete busy.value[app.id];
       }
     }
     const skipped = apps.length - targets.length;
-    const summary = [`成功 ${completed} 项`, failures.length ? `失败 ${failures.length} 项` : "",
+    const failed = issues.length - unconfirmed;
+    const summary = [`成功 ${completed} 项`, failed ? `失败 ${failed} 项` : "", unconfirmed ? `待确认 ${unconfirmed} 项` : "",
       skipped ? `跳过 ${skipped} 项` : ""].filter(Boolean).join("，");
-    notify(`批量${label}完成`, failures.length ? "error" : "success", "batch",
-      [summary, ...failures].join("\n"));
+    notify(`批量${label}结果`, issues.length ? "error" : "success", "batch",
+      [summary, ...issues].join("\n"));
     await props.refresh(true);
     if (showAudit.value) void refreshAudit();
   } finally {
@@ -193,7 +196,8 @@ async function action(
     }
     await props.refresh(true);
     if (signal.aborted) return;
-    notify(app.name + " · " + actionLabels[operation] + "失败", "error", key, cause instanceof Error ? cause.message : "请查看任务与审计");
+    const outcome = cause instanceof UnconfirmedJob ? "待确认" : "失败";
+    notify(app.name + " · " + actionLabels[operation] + outcome, "error", key, cause instanceof Error ? cause.message : "请查看任务与审计");
   } finally {
     if (!signal.aborted) {
       delete busy.value[app.id];

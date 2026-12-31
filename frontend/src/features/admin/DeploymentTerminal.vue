@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref } from "vue";
-import { isExample, request, sessionExpired } from "../../api/client";
+import { isExample, requestTerminal, sessionExpired, type TerminalScreen } from "../../api/client";
 import type { Job } from "../../models/app";
 import Modal from "../../ui/Modal.vue";
 import Icon from "../../ui/Icon.vue";
@@ -9,14 +9,12 @@ import ToastStack from "../../ui/ToastStack.vue";
 const demo = isExample || import.meta.env.MODE === "ui";
 const props = defineProps<{ token: string; job: Job }>();
 const emit = defineEmits<{ close: []; expired: [] }>();
-interface Screen { state: Job["state"]; output?: string; ready: boolean; seq: number; private?: boolean }
-const screen = ref<Screen>({ state: props.job.state, ready: false, seq: 0 });
+const screen = ref<TerminalScreen>({ state: props.job.state, ready: false, seq: 0 });
 const output = ref<HTMLElement>();
 const field = ref<HTMLInputElement>();
 const feedback = ref<InstanceType<typeof ToastStack>>();
 const controller = new AbortController();
 const { signal } = controller;
-const url = "/admin/api/jobs/" + encodeURIComponent(props.job.id) + "/terminal";
 const hidden = ref(true);
 const full = ref(false);
 const sending = ref(false);
@@ -37,8 +35,7 @@ async function refresh(payload?: { line: string } | { finish: true }) {
   polling = !payload;
   if (payload) sending.value = true;
   try {
-    const next = await request<Screen>(url, props.token, payload ? "POST" : "GET", signal,
-      payload && { seq: screen.value.seq, ...payload });
+    const next = await requestTerminal(props.job.id, props.token, signal, screen.value.seq, payload);
     if (serial !== generation || signal.aborted) return;
     const el = output.value;
     const follow = !el || el.scrollTop + el.clientHeight >= el.scrollHeight - 30;
