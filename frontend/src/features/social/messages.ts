@@ -22,6 +22,19 @@ export function nextFlightTop(
     if (above + lineHeight <= profile.top && free(above)) return above;
     if (below >= profile.bottom && free(below)) return below;
   }
+  // 常用区域已满时再考虑顶栏和 Dock，最后才让弹幕经过资料区。
+  const rows = Math.floor(height / pitch);
+  const margin = Math.floor((height - rows * pitch + pitch - lineHeight) / 2);
+  let through: number | undefined;
+  for (let i = 0; i < rows / 2; i++) {
+    for (const row of [i, rows - 1 - i]) {
+      const y = margin + row * pitch;
+      if (!free(y)) continue;
+      if (y + lineHeight <= profile.top || y >= profile.bottom) return y;
+      through ??= y;
+    }
+  }
+  return through;
 }
 
 // Social 统一返回 UTC，去掉 Z 后可直接比较整秒和纳秒时间，保留亚毫秒精度。

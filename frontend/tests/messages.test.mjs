@@ -29,6 +29,31 @@ test("不同访客的相同内容按消息 ID 保留，重复推送同一 ID 不
   assert.equal(insertMessage(messages, first), messages);
 });
 
+test("优先使用资料上下的空白，随后使用边缘，剩余轨道允许穿过资料", () => {
+  const occupied = [];
+  const next = () => nextFlightTop(320, 24, 36, 284, { top: 68, bottom: 252 }, occupied);
+  for (let i = 0; i < 6; i++) occupied.push(next());
+  assert.deepEqual(occupied, [36, 260, 4, 292, 68, 228]);
+  assert.equal(next(), undefined);
+  occupied.shift();
+  assert.equal(next(), 36);
+});
+
+test("矮屏减少间距，连六行文字也容不下时不重叠显示", () => {
+  for (const height of [0, 20, 100, 144, 180, 320, 375, 568]) {
+    const occupied = [];
+    const next = () => nextFlightTop(height, 24, 52, height - 64, { top: 0, bottom: height }, occupied);
+    const count = Math.min(6, Math.floor(height / 24));
+    for (let i = 0; i < count; i++) {
+      const y = next();
+      assert.ok(y >= 0 && y + 24 <= height);
+      assert.ok(occupied.every((other) => Math.abs(y - other) >= 24));
+      occupied.push(y);
+    }
+    assert.equal(next(), undefined);
+  }
+});
+
 function message(id, fraction = "") {
   return { id, content: id, created_at: `2025-01-01T00:00:00${fraction}Z` };
 }
