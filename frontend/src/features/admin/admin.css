@@ -118,14 +118,31 @@
   margin-right: auto;
   min-width: 0;
 }
-.admin-dashboard :is(.toolbar .search, .select-trigger, .admin-heading .button:not(.primary)) {
-  border-color: var(--line);
+/* 控件只保留一条描边，悬停和输入焦点通过边框颜色区分。 */
+.admin-dashboard .button,
+.admin-dashboard input:not(.search input):focus-visible,
+.admin-dashboard textarea:focus-visible {
+  box-shadow: none;
+}
+.admin-dashboard .button.primary { border-color: transparent; }
+.admin-dashboard :is(.search, .select-trigger),
+.admin-heading .button:not(.primary) {
+  border-color: var(--edge);
   box-shadow: none;
   background: var(--sheet);
 }
-.admin-dashboard :is(.toolbar .search, .select-trigger, .admin-heading .button:not(.primary)):is(:hover, :focus-within, [aria-expanded=true]) {
+.admin-dashboard :is(.search, .select-trigger):hover,
+.admin-heading .button:not(.primary):hover {
   border-color: var(--control);
   background: var(--surface);
+}
+.admin-dashboard .search:focus-within,
+.admin-dashboard .select-trigger:is(:focus-visible, [aria-expanded=true]) {
+  border-color: var(--muted);
+}
+.admin-dashboard .search :is(input, .icon-button) {
+  align-self: stretch;
+  min-height: 0;
 }
 .admin-dashboard .select-trigger svg { color: var(--muted); }
 .admin-dashboard :is(.app-row, .audit-panel) .status {
@@ -133,9 +150,12 @@
   background: none;
   box-shadow: none;
 }
-@media (min-width: 961px) {
-  .admin-heading .button, .admin-dashboard .toolbar :is(.select-trigger,.search,.search input) { min-height: 36px; }
+@media (min-width: 961px) and (pointer: fine) {
+  .admin-heading .button, .admin-dashboard .toolbar :is(.select-trigger, .search) { min-height: 36px; }
   .admin-heading .button, .admin-dashboard .toolbar .select-trigger { padding: 6px 12px; }
+}
+@media (pointer: coarse), (max-width: 767px) {
+  .admin-dashboard .search { min-height: 44px; }
 }
 @media (max-width: 960px) {
   .admin-dashboard { --sidebar: 0px; --pad: 16px; }
@@ -573,7 +593,7 @@
   line-height: 1.5;
   border-color: var(--edge);
   background: color-mix(in srgb, var(--page) 84%, var(--surface));
-  box-shadow: var(--inset);
+  box-shadow: none;
 }
 .manager-panel :is(input, textarea):hover {
   border-color: var(--control);
@@ -582,7 +602,7 @@
   outline: none;
   background: var(--page);
   border-color: var(--muted);
-  box-shadow: 0 0 0 3px #cad8e619;
+  box-shadow: none;
 }
 .editor-list {
   margin-top: 8px;

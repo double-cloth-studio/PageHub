@@ -47,16 +47,17 @@ function bytes(size: number) {
   align-items: center;
   gap: 14px;
   border-radius: var(--radius);
-  border: 1px dashed var(--control);
+  border: 1px dashed var(--edge);
   padding: 18px;
   background: var(--sheet);
   transition: background-color var(--ease), border-color var(--ease);
 }
 .upload > svg { color: var(--muted); }
 .upload [data-icon="reset"] { animation: turn 1s linear infinite; }
-.upload.ready { border: 1px solid var(--edge); }
+.upload.ready { border-style: solid; }
 .ready > svg { color: var(--success); }
-.upload:is(.drag,:focus-within,:hover) { background: var(--raised); border-color: var(--muted); }
+.upload:hover { background: var(--raised); border-color: var(--control); }
+.upload:is(.drag,:focus-within) { background: var(--raised); border-color: var(--muted); }
 .upload.drag > * { pointer-events: none; }
 .upload > div { flex: 1; min-width: 0; }
 strong { display: block; white-space: nowrap; text-overflow: ellipsis; overflow: hidden; font-size: 14px; }

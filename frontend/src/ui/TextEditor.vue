@@ -1,11 +1,11 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref } from "vue";
 import Icon from "./Icon.vue";
-import { highlightYaml } from "./yaml-highlight";
+import { highlightCode, type CodeLanguage } from "./code-highlight";
 
 const props = defineProps<{
   title: string; label?: string; placeholder?: string; help?: string; rows?: number;
-  maxlength?: number; code?: "yaml" | "json"; invalid?: boolean; readonly?: boolean;
+  maxlength?: number; code?: CodeLanguage; invalid?: boolean; readonly?: boolean;
 }>();
 const value = defineModel<string>();
 const editor = ref<HTMLTextAreaElement>();
@@ -32,8 +32,8 @@ const visible = computed(() => Math.ceil(height.value / 22) + 2);
 const gutter = computed(() => Array.from({ length: Math.min(visible.value, count.value - start.value) },
   (_, i) => i + start.value + 1).join("\n"));
 const tokens = computed(() => {
-  if (props.code !== "yaml" || !value.value || composing.value) return;
-  return highlightYaml(value.value, start.value, visible.value);
+  if (!props.code || !value.value || composing.value) return;
+  return highlightCode(value.value, props.code, start.value, visible.value);
 });
 function syncScroll() {
   const area = editor.value!;
@@ -130,10 +130,10 @@ async function toggle(open: boolean) {
 .numbered {
   grid-template: minmax(0, 1fr) / calc(24px + var(--digits) * 1ch) minmax(0, 1fr);
   border: 1px solid var(--edge); border-radius: var(--radius); background: var(--sheet);
-  transition: border-color var(--ease), box-shadow var(--ease);
+  transition: border-color var(--ease);
 }
 .numbered:hover { border-color: var(--control); }
-.numbered:focus-within { border-color: var(--muted); box-shadow: 0 0 0 3px #cad8e619; }
+.numbered:focus-within { border-color: var(--muted); }
 .numbered:has([aria-invalid="true"]) { border-color: var(--error); }
 .editor-body .numbered { border-color: transparent; border-radius: 0; box-shadow: none; }
 .gutter, .syntax { overflow: hidden; pointer-events: none; user-select: none; }
@@ -148,7 +148,8 @@ async function toggle(open: boolean) {
 .syntax .key { color: #84caff; }
 .syntax .string { color: var(--success); }
 .syntax .number { color: var(--warning); }
-.syntax .literal, .syntax .anchor { color: #d4adff; }
+.syntax .literal, .syntax .anchor, .syntax .keyword { color: #d4adff; }
+.syntax .variable { color: #79dacf; }
 .syntax .comment { color: var(--muted); }
 /* 原生输入框保留光标、选区和撤销栈，输入法组词及强制配色时直接显示原文。 */
 .editing-area.numbered textarea[wrap="off"] {

@@ -453,11 +453,11 @@ function info(scope: Scope, data = sourceData.value) {
   border-radius: var(--radius);
 }
 .tabs button:hover { color: var(--fg); }
+.tabs button:focus-visible, .paste-toggle:focus-visible { outline-offset: -2px; }
 .tabs button[aria-pressed=true] {
   color: var(--strong);
   background: var(--hover);
   font-weight: 600;
-  box-shadow: var(--inset);
 }
 .layout {
   display: grid;
@@ -489,16 +489,17 @@ label { cursor: pointer; }
 .module {
   padding: 14px 16px;
   border-radius: 10px;
-  border: 1px solid var(--line);
+  border: 1px solid var(--edge);
   transition: border-color var(--ease), background-color var(--ease);
 }
 .module:only-child { grid-column: 1 / -1; }
 .module:has(:checked) {
-  background: color-mix(in srgb, var(--success) 5%, var(--sheet));
-  border-color: color-mix(in srgb, var(--success) 44%, var(--line));
+  background: color-mix(in srgb, var(--success) 7%, var(--sheet));
+  border-color: color-mix(in srgb, var(--success) 30%, var(--line));
 }
 @media (hover: hover) {
-  .module:hover { border-color: var(--muted); }
+  .module:hover { border-color: var(--control); }
+  .module:has(:checked):hover { border-color: color-mix(in srgb, var(--success) 54%, var(--line)); }
 }
 .module > svg, .file-title > svg, .drop > svg {
   box-sizing: content-box;
@@ -526,8 +527,7 @@ label { cursor: pointer; }
 }
 
 .projects { margin-top: 28px; }
-.projects .search { width: min(44%, 288px); margin-left: auto; border-color: var(--edge); }
-.projects .search:focus-within { border-color: var(--fg); }
+.projects .search { width: min(44%, 288px); margin-left: auto; }
 .columns, .app {
   --icon-size: 28px;
   display: grid;
@@ -598,13 +598,13 @@ p, .diff { line-height: 1.7; overflow-wrap: anywhere; }
   padding: 40px 20px;
   border-radius: 10px;
   background: var(--surface);
-  border: 1px dashed var(--control);
+  border: 1px dashed var(--edge);
   color: var(--muted);
 }
 .drop > * { pointer-events: none; }
 .drop strong { margin: 16px 0 4px; color: var(--fg); }
 .drop .primary { margin-top: 24px; padding-inline: 24px; }
-.drop:hover { background: var(--raised); border-color: var(--muted); }
+.drop:hover { background: var(--raised); border-color: var(--control); }
 .drop.dragging { background: color-mix(in srgb, var(--success) 8%, var(--sheet)); border-color: var(--success); }
 .paste-toggle { width: 100%; min-height: 56px; padding: 12px 16px; border-radius: inherit; }
 .paste-toggle:hover { background: var(--raised); }

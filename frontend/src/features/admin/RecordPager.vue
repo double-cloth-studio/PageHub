@@ -40,10 +40,22 @@ function jump(event: Event) {
 }
 .record-pager > :first-child { margin-right: auto; }
 .record-pager input {
+  appearance: textfield;
   width: 64px;
   min-height: 34px;
   padding: 4px;
   text-align: center;
+  border-color: var(--edge);
   color: var(--fg);
 }
+.record-pager input::-webkit-inner-spin-button,
+.record-pager input::-webkit-outer-spin-button {
+  -webkit-appearance: none;
+  margin: 0;
+}
+.record-pager input:hover:not(:focus) {
+  background: var(--raised);
+  border-color: var(--control);
+}
+.record-pager input:focus { border-color: var(--muted); }
 </style>

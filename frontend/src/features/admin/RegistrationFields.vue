@@ -231,7 +231,7 @@ h4 small, label span small, .field span small { margin-left: 8px; }
   font-size: 13px; font-weight: 500; flex: 1; min-height: 32px;
 }
 .source-tabs button:hover { color: var(--strong); }
-.source-tabs button[aria-pressed="true"] { background: var(--hover); color: var(--fg); box-shadow: var(--inset), 0 1px 3px #0003; }
+.source-tabs button[aria-pressed="true"] { background: var(--hover); color: var(--fg); }
 .repo {
   gap: 14px; padding: 14px 16px; border-radius: var(--radius);
   background: var(--sheet); border: 1px solid var(--line);

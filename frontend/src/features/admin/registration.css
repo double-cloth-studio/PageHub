@@ -87,7 +87,7 @@ dialog.registration {
 .registration-scroll :is(input:not([type=checkbox]), textarea, .select-trigger):focus-visible,
 .registration-scroll .select-trigger[aria-expanded="true"] {
   border-color: var(--muted);
-  box-shadow: 0 0 0 3px #cad8e619;
+  box-shadow: none;
   outline: none;
 }
 .registration-scroll .select-trigger svg { color: var(--muted); }
