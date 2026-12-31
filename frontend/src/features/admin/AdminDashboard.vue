@@ -5,6 +5,7 @@ import {
   actionLabels,
   type Action,
   type AppEntry,
+  type CertificateAction,
   type DeploymentPlan,
   type Job,
   type MaintenanceAction,
@@ -214,7 +215,7 @@ function beginMaintenance(app: AppEntry, operation: MaintenanceAction, plan?: De
   maintenance.value = { app, action: operation, plan };
 }
 
-function beginPlatformUpdate(plan: DeploymentPlan, operation: "update-self" | "cert-renew" = "update-self") {
+function beginPlatformUpdate(plan: DeploymentPlan, operation: "update-self" | CertificateAction = "update-self") {
   beginMaintenance(
     {
       id: "self",
@@ -417,7 +418,7 @@ onBeforeUnmount(() => {
             @expired="emit('expired')" @saved="settings = $event"
             @review="(template, app) => registration = { template, app, mode: app ? 'replace' : 'create' }" />
           <PlatformMaintenance @notify="notify" v-if="section === '平台维护'" :token="token" :busy="!!busy.self"
-            @renew="beginPlatformUpdate($event, 'cert-renew')"
+            @certificate="beginPlatformUpdate"
             @expired="emit('expired')" @review="beginPlatformUpdate" @audit="section = '任务与审计'" />
         </div>
       </div>

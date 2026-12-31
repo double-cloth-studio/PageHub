@@ -3,7 +3,7 @@ import { newPasswordProblem } from "../src/features/admin/password";
 import { registrationAction, type Registration } from "../src/features/admin/registration";
 import { draftKey } from "../src/features/admin/project-order";
 import { githubProblem, sourceSpec } from "../src/features/admin/registration-form";
-import type { AppEntry, GitHubSource, GitHubVersion, Job, MaintenanceAction } from "../src/models/app";
+import type { AppEntry, CertificateOption, GitHubSource, GitHubVersion, Job, MaintenanceAction } from "../src/models/app";
 import {
   defaultBackgrounds,
   maxBackgrounds,
@@ -250,12 +250,26 @@ export function createDemoApi({
   }
   let lastSent = 0;
   let enabled = true;
-  const issuedAt = Date.now() - 78 * 86400000;
+  let issuedAt = example ? Date.now() - 78 * 86400000 : 0;
   let renewedAt = 0;
-  const certEvents = [
+  const certEvents = issuedAt ? [
     { at: new Date(issuedAt).toISOString(), message: "证书签发成功" },
     { at: new Date(issuedAt - 42000).toISOString(), message: "开始申请证书" },
-  ];
+  ] : [];
+  let certMethod: CertificateOption["method"] = "cloudflare";
+  let certRevision = 1;
+  const certFingerprint = (index: number) => (certRevision * 16 + index).toString(16).padStart(64, "0");
+  function certOptions() {
+    const options: CertificateOption[] = [];
+    for (const method of ["sakura", "cloudflare", "alidns", "tencentcloud", "import"] as const) {
+      if (method === certMethod && issuedAt) continue;
+      const action = !issuedAt && method !== "sakura" && method !== "import" ? "cert-issue" : "cert-switch";
+      options.push(method === "tencentcloud"
+        ? { method, action, needs_material: true, reason: "请先在部署主机准备证书材料" }
+        : { method, action, fingerprint: certFingerprint(options.length + 1) });
+    }
+    return options;
+  }
   const platform = {
     id: "self",
     path: "/",
@@ -574,22 +588,43 @@ export function createDemoApi({
       );
     }
 
+    const automatic = certMethod !== "sakura" && certMethod !== "import";
+    const canRenew = automatic && !!issuedAt && !renewedAt && Date.now() - issuedAt > 60 * 86400000;
     if (get && url === "/admin/api/certificate") {
-      const renewed = !!renewedAt;
-      const days = renewed ? 89 : 12;
       const start = renewedAt || issuedAt;
       return Response.json({
-        domain: "hub.example.org", port: 63445, mode: "tunnel", method: "cloudflare",
-        issuer: "演示签发机构", days, verified: true, automatic: true, can_renew: !renewed,
-        not_before: new Date(start).toISOString(),
-        not_after: new Date(start + 90 * 86400000).toISOString(),
-        fingerprint: (renewed ? "d" : "c").repeat(64), events: certEvents, last_renewal: renewed ? certEvents[0] : undefined,
+        domain: "hub.example.org", port: 63445, mode: "tunnel", method: certMethod,
+        verified: !!start, automatic, can_renew: canRenew, options: certOptions(),
+        ...(start ? {
+          issuer: "演示签发机构", days: canRenew ? 12 : 89,
+          not_before: new Date(start).toISOString(),
+          not_after: new Date(start + 90 * 86400000).toISOString(),
+        } : { warning: "请确认隧道已透传 TLS，再使用当前策略申领或选择其他策略。" }),
+        fingerprint: automatic && start ? certFingerprint(0) : undefined,
+        events: certMethod === "sakura" ? [] : certEvents, last_renewal: renewedAt && automatic ? certEvents[0] : undefined,
       });
     }
+    if (method === "POST" && (url === "/admin/api/apps/self/cert-issue" || url === "/admin/api/apps/self/cert-switch")) {
+      const option = certOptions().find(item => item.method === payload.method && url.endsWith("/" + item.action));
+      if (!option?.fingerprint || option.fingerprint !== payload.approved_plan_sha256 || payload.confirm_id !== "self" ||
+        !payload.password || Object.keys(payload).some(key => !["method", "password", "confirm_id", "approved_plan_sha256"].includes(key)))
+        return failure(409, "请重新检查证书并确认目标策略");
+      certMethod = option.method;
+      certRevision++;
+      if (!issuedAt) {
+        issuedAt = Date.now();
+        if (option.action === "cert-issue") certEvents.unshift(
+          { at: new Date(issuedAt).toISOString(), message: "证书签发成功" },
+          { at: new Date(issuedAt - 42000).toISOString(), message: "开始申请证书" },
+        );
+      }
+      return record("self", option.action, { result: { method: certMethod } });
+    }
     if (method === "POST" && url === "/admin/api/apps/self/cert-renew") {
-      if (renewedAt || payload.confirm_id !== "self" || !payload.password || payload.approved_plan_sha256 !== "c".repeat(64))
+      if (!canRenew || payload.confirm_id !== "self" || !payload.password || payload.approved_plan_sha256 !== certFingerprint(0))
         return failure(409, "请检查证书并确认目标");
       renewedAt = Date.now();
+      certRevision++;
       certEvents.unshift(
         { at: new Date(renewedAt).toISOString(), message: "证书续期成功" },
         { at: new Date(renewedAt - 18000).toISOString(), message: "开始续期" },

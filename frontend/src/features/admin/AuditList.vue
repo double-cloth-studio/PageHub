@@ -4,7 +4,7 @@ import RecordPager from "./RecordPager.vue";
 import SelectMenu from "../../ui/SelectMenu.vue";
 import SearchField from "../../ui/SearchField.vue";
 import { pageSize, timeOptions, auditStates as states } from "./record-filters";
-import { actionLabels, type Job } from "../../models/app";
+import { actionLabels, certificateMethods, type Job } from "../../models/app";
 import Icon from "../../ui/Icon.vue";
 defineProps<{ jobs: Job[]; total: number; loading: boolean; failed: boolean; partial: boolean }>();
 const emit = defineEmits<{ filter: [query: string]; terminal: [job: Job] }>();
@@ -12,6 +12,8 @@ const labels: Record<string, string> = {
   ...actionLabels,
   "cert-setup": "配置证书",
   "cert-import": "导入证书",
+  "cert-stage": "准备证书材料",
+  "cert-unstage": "撤销备用材料",
   apply: "应用托管计划",
   "portal.update": "保存展示配置",
   "portal.image": "上传展示图片",
@@ -126,6 +128,9 @@ function formatTime(value?: string) {
           ><dt>错误信息</dt>
           <dd class="error">{{ job.error }}</dd></template
         >
+        <template v-if="job.result?.method && (job.action === 'cert-switch' || job.action === 'cert-issue')">
+          <dt>证书策略</dt><dd>{{ certificateMethods[job.result.method as keyof typeof certificateMethods] }}</dd>
+        </template>
         <template v-if="job.result?.backup"
           ><dt>已验证备份</dt>
           <dd>

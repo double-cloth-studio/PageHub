@@ -28,37 +28,83 @@ func (s Service) configure(ctx context.Context, args []string, in io.Reader) err
 	if err != nil && mode != "local" {
 		return errors.New("证书策略损坏，请先切换到 local，再重新配置")
 	}
-	active := func(unit string) bool {
-		return exec.CommandContext(ctx, "systemctl", "is-active", "--quiet", unit).Run() == nil
-	}
-	if mode == "server" && active("pagehub-wsl") ||
-		mode == "wsl" && (previous.Method == "auto" || s.publicBinding(previous)) && active("pagehub-server") {
-		return errors.New("请先完成或取消入口预切换")
+	if err := s.checkTransition(ctx, mode, previous); err != nil {
+		return err
 	}
 	p, err := s.prepare(args, in)
 	if err != nil {
 		return err
 	}
+	p.LocalTLS = mode == "local" && previous.LocalTLS && p.Method != "auto"
+	return s.apply(ctx, mode, previous, p, nil)
+}
+
+func (s Service) checkTransition(ctx context.Context, mode string, previous Policy) error {
+	unit := ""
+	if mode == "server" {
+		unit = "pagehub-wsl.service"
+	} else if mode == "wsl" && (previous.Method == "auto" || s.publicBinding(previous)) {
+		unit = "pagehub-server.service"
+	}
+	if unit != "" {
+		err := exec.CommandContext(ctx, "systemctl", "is-active", "--quiet", unit).Run()
+		if err == nil {
+			return errors.New("请先完成或取消入口预切换")
+		}
+		var exit *exec.ExitError
+		if !errors.As(err, &exit) || exit.ExitCode() != 3 {
+			return errors.New("无法确认入口状态，请检查系统服务")
+		}
+	}
+	return nil
+}
+
+func (s Service) recoverEntry(ctx context.Context) error {
+	ctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
+	defer cancel()
+	return exec.CommandContext(ctx, "bash", s.Store.Path("current", "scripts", "entrypoint.sh"), "recover").Run()
+}
+
+// CLI 与网页共用入口切换和回退。网页额外等待实际 TLS 验收，期间保留旧材料。
+func (s Service) apply(ctx context.Context, mode string, previous, p Policy, verify func() error) error {
+	if mode == "local" && p.LocalTLS {
+		path := s.Store.Path("config", "entrypoint")
+		if _, err := os.Stat(path); os.IsNotExist(err) {
+			if registry.AtomicWrite(path, []byte("local\n"), 0600) != nil {
+				return errors.New("无法保存本机入口")
+			}
+		}
+	}
 	path := s.Store.Path("config", "certificate.json")
-	if err = registry.WriteJSON(path, p, 0600); err != nil {
-		return err
+	if err := registry.WriteJSON(path, p, 0600); err != nil {
+		return errors.New("无法保存证书策略")
 	}
-	apply := func() error {
-		cmd := exec.CommandContext(ctx, "bash", s.Store.Path("current", "scripts", "entrypoint.sh"), "recover")
-		cmd.Stdout, cmd.Stderr = os.Stdout, os.Stderr
-		return cmd.Run()
+	var err error
+	if mode != "local" || previous.LocalTLS || p.LocalTLS {
+		err = s.recoverEntry(ctx)
 	}
-	if mode == "local" || apply() == nil {
+	var verification error
+	if err == nil && verify != nil {
+		verification = verify()
+	}
+	if err == nil && verification == nil {
 		// 成功切换后收回上一版本的凭据，失败现场与独立平台备份不受影响。
 		if previous.valid() && previous.Revision != "" && previous.Revision != p.Revision {
+			staged, e := s.staged(previous.Method)
+			if staged.Revision == previous.Revision || (e != nil && !os.IsNotExist(e)) {
+				return nil
+			}
 			if err := os.RemoveAll(s.Store.Path("secrets", "https", previous.Revision)); err != nil {
 				fmt.Fprintln(os.Stderr, "旧凭据清理失败，请检查 HTTPS 凭据目录")
 			}
 		}
 		return nil
 	}
-	if registry.WriteJSON(path, previous, 0600) != nil || apply() != nil {
+	if registry.WriteJSON(path, previous, 0600) != nil || s.recoverEntry(context.Background()) != nil {
 		return errors.New("证书配置应用失败，原入口恢复未确认，请保留现场并检查服务")
+	}
+	if verification != nil {
+		return fmt.Errorf("%w，已恢复原入口", verification)
 	}
 	return errors.New("证书配置应用失败，已恢复原入口")
 }
@@ -68,7 +114,7 @@ func (s Service) CLI(ctx context.Context, args []string, in io.Reader) (err erro
 		args = []string{"status"}
 	}
 	op := args[0]
-	if op == "setup" || op == "import" || op == "renew" {
+	if op == "setup" || op == "import" || op == "renew" || op == "stage" || op == "unstage" {
 		defer func() {
 			state := "succeeded"
 			if err != nil {
@@ -87,6 +133,8 @@ func (s Service) CLI(ctx context.Context, args []string, in io.Reader) (err erro
 		return s.configure(ctx, args[1:], in)
 	case op == "import" && len(args) == 3:
 		return s.configure(ctx, args, in)
+	case op == "stage" && (len(args) == 2 || len(args) == 4), op == "unstage" && len(args) == 2:
+		return s.stage(args[1:], in, op == "unstage")
 	case op == "renew" && len(args) == 1:
 		if err := s.Renew(ctx, ""); err != nil {
 			return err
@@ -138,5 +186,5 @@ func (s Service) CLI(ctx context.Context, args []string, in io.Reader) (err erro
 		}
 		return s.render(ctx, p, a, args[2] == "running")
 	}
-	return errors.New("用法: pagehub cert status|setup|check|renew|import <fullchain.pem> <private.key>|logs")
+	return errors.New("用法: pagehub cert status|setup|stage|unstage|check|renew|import <fullchain.pem> <private.key>|logs")
 }

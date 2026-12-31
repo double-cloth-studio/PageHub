@@ -1,14 +1,14 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref } from "vue";
 import { request, sessionExpired } from "../../api/client";
-import type { DeploymentPlan, Job } from "../../models/app";
+import type { CertificateAction, DeploymentPlan, Job } from "../../models/app";
 import { auditStates } from "./record-filters";
 import Icon from "../../ui/Icon.vue";
 import Brand from "../../ui/Brand.vue";
 import CertificatePanel from "./CertificatePanel.vue";
 
 const props = defineProps<{ token: string; busy: boolean }>();
-const emit = defineEmits<{ notify: [message: string, tone: "error"]; expired: []; review: [plan: DeploymentPlan]; renew: [plan: DeploymentPlan]; audit: [] }>();
+const emit = defineEmits<{ notify: [message: string, tone: "error"]; expired: []; review: [plan: DeploymentPlan]; certificate: [plan: DeploymentPlan, action: CertificateAction]; audit: [] }>();
 const controller = new AbortController();
 const { signal } = controller;
 const recent = ref<Job[]>([]);
@@ -93,7 +93,7 @@ onBeforeUnmount(() => controller.abort());
         <li><Icon name="logout" :size="18" /><div><strong>重新登录</strong>管理服务会重启，完成后可查任务收据。</div></li>
       </ul>
     </aside>
-    <CertificatePanel :token="token" :busy="busy" @expired="emit('expired')" @renew="emit('renew', $event)" />
+    <CertificatePanel :token="token" :busy="busy" @expired="emit('expired')" @certificate="(plan, action) => emit('certificate', plan, action)" />
     <div class="history">
       <header>
         <h2><Icon name="history" :size="18" />最近的平台更新</h2>

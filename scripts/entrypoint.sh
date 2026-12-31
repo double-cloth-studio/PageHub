@@ -59,8 +59,9 @@ case "${1:-status}" in
     method="$(runner cert target "$current")"
     if [[ "$current" == wsl ]]; then tunnel_target; fi
     for mode in server wsl; do
-      if [[ "$current" == wsl && "$method" != sakura && "$mode" == server ]]; then
-        systemctl is-active --quiet pagehub-server.service || die '穿透 HTTPS 入口未运行'
+      if [[ "$current" != server && "$method" != sakura && "$method" != external && "$method" != http && "$mode" == server ]]; then
+        systemctl is-active --quiet pagehub-server.service || die '回环 HTTPS 入口未运行'
+        log "回环 HTTPS 入口 127.0.0.1:$port"
         if [[ "$(runner cert binding)" == true ]]; then log '另有 server 正在运行，尚未设为开机入口'; fi
         continue
       fi
@@ -82,15 +83,22 @@ case "${1:-status}" in
   *) [[ $# == 1 ]] && target="$(entrypoint_key "$1")" || die "$usage" ;;
 esac
 label="$(entrypoint_label "$target")"
-if [[ "$target" != local ]]; then
+if [[ "$target" == local ]]; then
+  # 旧策略和损坏的配置仍可退回本机 HTTP。仅显式启用的本机策略启动回环 TLS。
+  method="$(runner cert target local)" || method=external
+else
+  method="$(runner cert target "$target")"
+fi
+needs_caddy=false
+case "$method" in
+  external|http|sakura) ;;
+  *) needs_caddy=true ;;
+esac
+if [[ "$target" != local || "$needs_caddy" == true ]]; then
   [[ "$PAGEHUB_PUBLIC_ORIGIN" == https://* ]] || die '托管入口要求 HTTPS public_origin'
   curl -fsS --max-time 5 "http://127.0.0.1:$PAGEHUB_GATEWAY_PORT/healthz" >/dev/null || die '本机网关未就绪'
 fi
-method=''
-if [[ "$target" != local ]]; then method="$(runner cert target "$target")"; fi
-needs_caddy=false
-if [[ "$target" == server || ( "$target" == wsl && "$method" != sakura ) ]]; then
-  needs_caddy=true
+if [[ "$needs_caddy" == true ]]; then
   [[ "$port" != "$PAGEHUB_ADMIN_PORT" && "$port" != "$PAGEHUB_GATEWAY_PORT" && "$port" != 80 ]] || die 'HTTPS 端口冲突'
   install -d -m 0700 "$PAGEHUB_ROOT/state/https"
 fi
@@ -141,7 +149,7 @@ if [[ "$needs_caddy" == true ]]; then
       runner cert render server starting
     else
       runner cert render "$binding" running
-      if [[ "$current" != local && "$current" != "$binding" && "$method" != auto ]]; then rebound=true; fi
+      if [[ "$current" != "$binding" && "$method" != auto ]]; then rebound=true; fi
     fi
   else
     [[ -z "$(ss -H -ltn "sport = :$port")" ]] || die "HTTPS 端口 $port 已被占用"
@@ -169,13 +177,15 @@ for mode in wsl server; do
   systemctl stop "pagehub-$mode.service"
 done
 # 停用旧服务可能耗时，避免把期间退出的候选入口保存为开机选择。
+if [[ "$needs_caddy" == true ]]; then systemctl is-active --quiet pagehub-server.service || die 'HTTPS 服务退出'; fi
 if [[ "$target" != local ]]; then
-  if [[ "$needs_caddy" == true ]]; then systemctl is-active --quiet pagehub-server.service || die 'HTTPS 服务退出'; fi
   systemctl is-active --quiet "pagehub-$target.service" || die "切换期间 $label 已退出，请检查 pagehub logs $label"
 fi
 if [[ "$current" != "$target" ]]; then printf '%s\n' "$target" | replace_file "$mode_file"; fi
 trap - EXIT
-if [[ "$target" == local ]]; then
+if [[ "$target" == local && "$needs_caddy" == true ]]; then
+  log "已启用回环 HTTPS 127.0.0.1:$port，外部代理需按域名原样转发 TLS"
+elif [[ "$target" == local ]]; then
   log '已停用托管公网入口，应用和本机网关未重启'
 else
   log "已选择 $label，应用和网关未重启。请从公网核验 $PAGEHUB_PUBLIC_ORIGIN/healthz"

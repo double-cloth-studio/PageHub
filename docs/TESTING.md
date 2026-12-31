@@ -47,7 +47,7 @@ docker run --rm --network none --tmpfs /etc/pagehub -v "$PWD/bin:/test:ro" \
   -v "$PWD/tests/integration/https.sh:/verify.sh:ro" "golang:$(bash scripts/go-version.sh)" bash /verify.sh
 ```
 
-覆盖三家 DNS 插件配置校验、导入、双向监听热加载、高端口、重启复用、HTTP-01 和 TLS-ALPN-01 签发、按窗口手动与自动续期、测试 CA 不可用时保留旧证书。平台脚本另测预切换回退和证书迁移冲突。后台用演示数据检查移动端、续期复核、任务结束刷新与 503 重试。真实 DNS 传播、节点策略、公网信任与跨机恢复需要独立授权验收。
+覆盖三家 DNS 插件配置校验、导入、双向监听热加载、高端口、重启复用、HTTP-01 和 TLS-ALPN-01 签发、按窗口手动与自动续期、测试 CA 不可用时保留旧证书。通过 Runner 私有接口验收首次申领、切换材料、拒绝过期摘要、识别未加载的新证书和本机回环 HTTPS。平台脚本另测预切换回退和证书迁移冲突。`dev:ui` 从未签发状态开始，检查移动端申领、切换、缺失材料、任务结束刷新与 503 重试。静态示例保留窗口内续期。真实 DNS 传播、节点策略、公网信任与跨机恢复需要独立授权验收。
 
 ## 前端与浏览器
 

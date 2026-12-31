@@ -12,6 +12,7 @@
 | 重新生成网关路由和静态清单 | `sudo pagehub gateway reload` |
 | 核对或切换公网入口 | `sudo pagehub mode status`、`sudo pagehub mode server`、`sudo pagehub mode tunnel`、`sudo pagehub mode local` |
 | 查看和验收证书 | `sudo pagehub cert status`、`sudo pagehub cert check`、`sudo pagehub cert logs` |
+| [为网页准备或撤销备用材料](HTTPS.md#在网页申领和切换证书) | `sudo pagehub cert stage alidns`、`sudo pagehub cert stage import /root/fullchain.pem /root/private.key`、`sudo pagehub cert unstage alidns` |
 | [证书配置、导入与窗口内续期](HTTPS.md) | `sudo pagehub cert setup`、`sudo pagehub cert import /root/fullchain.pem /root/private.key`、`sudo pagehub cert renew` |
 | 保留原入口做[外网验收](DEPLOYMENT.md#同机热切换) | `sudo pagehub mode prepare server` 或 `sudo pagehub mode prepare tunnel`，验收后直接选择要保留的模式 |
 | 录入 SakuraFrp 凭据 | `sudo pagehub tunnel set 12345`，先切到 `server` 或 `local` 关闭隧道，按提示输入密钥 |

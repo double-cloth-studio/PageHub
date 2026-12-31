@@ -242,11 +242,12 @@ PageHub 会打包源码并生成受限 Compose 配置。审核后在 Node.js 22 
 
 ### HTTPS 证书
 
-可在「平台维护 → HTTPS 证书」检查实际证书、剩余时间和脱敏事件。自动模式仅在 Caddy 的续期窗口内显示手动续期。配置和导入在主机完成，详见[证书管理](docs/HTTPS.md)。
+在「平台维护 → HTTPS 证书」可首次申领、切换策略、检查信任链和查看脱敏事件。公网证书尚未生效时，用[本机管理页](http://127.0.0.1:8091/admin/)登录。直连支持自动验证，Linux 和 WSL 穿透支持 SakuraFrp 托管，`local` 默认由外部代理管理。三种入口配置 HTTPS 域名后都可选 DNS-01 或导入证书，穿透和本机模式下 Caddy 只监听回环。DNS 密钥和私钥在主机准备，网页不接收这些材料。详见[网页申领与切换](docs/HTTPS.md#在网页申领和切换证书)。
 
 | 目的 | 命令 |
 | --- | --- |
 | 查看状态与校验信任链 | `sudo pagehub cert status`、`sudo pagehub cert check` |
+| 为网页准备材料，暂不切换 | `sudo pagehub cert stage cloudflare`、`sudo pagehub cert stage import /root/fullchain.pem /root/private.key` |
 | 设置策略或更换 DNS 凭据 | `sudo pagehub cert setup` |
 | 导入 PEM 完整链及私钥 | `sudo pagehub cert import /root/fullchain.pem /root/private.key` |
 | 触发到期续期或排查失败 | `sudo pagehub cert renew`、`sudo pagehub cert logs` |

@@ -13,7 +13,7 @@
 
 Social 停止时保留 `/run/pagehub-social` 目录，重启后在原目录中创建 Socket。网关只读挂载该目录，服务重启后可以重新连接。
 
-`pagehub-server.service` 和 `pagehub-wsl.service` 不单独启用，平台通过本机健康检查后按 `config/entrypoint` 和[证书策略](HTTPS.md)恢复。直连启动 Caddy，托管穿透启动 frpc，TCP 透传先启动回环 Caddy 再启动 frpc。本地模式停用两者。原生 Linux 和 WSL 2 的 `tunnel` 共用 `pagehub-wsl.service`，磁盘沿用 `wsl` 标记。开机无需交互，检查存储和凭据后复用原有证书。
+`pagehub-server.service` 和 `pagehub-wsl.service` 不单独启用，平台通过本机健康检查后按 `config/entrypoint` 和[证书策略](HTTPS.md)恢复。直连启动 Caddy，托管穿透启动 frpc，TCP 透传先启动回环 Caddy 再启动 frpc。本地模式默认停用两者，已显式启用 `local_tls` 时只启动回环 Caddy。原生 Linux 和 WSL 2 的 `tunnel` 共用 `pagehub-wsl.service`，磁盘沿用 `wsl` 标记。开机无需交互，检查存储和凭据后复用原有证书。
 
 `pagehub mode prepare` 只启动另一入口供验收，不改变开机选择。启动恢复会按已保存模式运行并撤下临时入口。交接 DNS 期间请先[完成或取消预切换](DEPLOYMENT.md#同机热切换)，再重启或更新平台。
 

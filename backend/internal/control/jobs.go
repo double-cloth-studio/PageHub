@@ -40,6 +40,30 @@ func (m *Manager) startJob(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	id, action := r.PathValue("id"), r.PathValue("action")
+	if action == "cert-issue" || action == "cert-switch" {
+		var approval struct {
+			Method       string `json:"method"`
+			Password     string `json:"password"`
+			ConfirmID    string `json:"confirm_id"`
+			ApprovedPlan string `json:"approved_plan_sha256"`
+		}
+		if id != "self" || httpapi.Decode(w, r, 4096, &approval) != nil || approval.ConfirmID != "self" {
+			httpapi.Fail(w, 400, "请确认平台证书操作")
+			return
+		}
+		change := certificateChange{action, approval.Method, approval.ApprovedPlan}
+		if !change.valid() {
+			httpapi.Fail(w, 400, "请重新检查证书并选择策略")
+			return
+		}
+		if err := m.Sessions.VerifyPassword(m.Store.Path("secrets", "admin-password.json"), approval.Password, r.RemoteAddr); err != nil {
+			httpapi.Fail(w, 401, "需要重新验证管理员密码")
+			return
+		}
+		payload, _ := json.Marshal(change)
+		m.queueJob(w, id, action, "/certificate", payload, false)
+		return
+	}
 	if !manifests.IDPattern.MatchString(id) {
 		httpapi.Fail(w, 404, "应用不存在")
 		return
@@ -149,7 +173,7 @@ func (m *Manager) executeJob(job Job, file, endpoint string, payload []byte) {
 		job.Error = err.Error()
 	case job.Action == "cert-renew" && result["state"] == "error":
 		job.State, job.Error = "error", "续期未确认，请重新检查证书与近期事件"
-	case strings.HasPrefix(endpoint, "/registrations/apply") && result["state"] == "error" && result["error"] != "":
+	case (endpoint == "/certificate" || strings.HasPrefix(endpoint, "/registrations/apply")) && result["state"] == "error" && result["error"] != "":
 		job.State, job.Error = "error", result["error"]
 	case result["state"] == "succeeded" && result["request_id"] == "":
 		job.State, job.Result = "succeeded", result

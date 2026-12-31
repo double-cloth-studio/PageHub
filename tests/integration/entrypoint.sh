@@ -30,7 +30,9 @@ journalctl() { echo "$*"; }
 runner() {
   case "$1 $2" in
     'cert target')
-      if [[ "$3" == wsl && -z "${PASSTHROUGH:-}" ]]; then echo sakura; else echo "${PASSTHROUGH:-auto}"; fi ;;
+      if [[ "$3" == local ]]; then echo "${LOCAL_TLS:-external}"
+      elif [[ "$3" == wsl && -z "${PASSTHROUGH:-}" ]]; then echo sakura
+      else echo "${PASSTHROUGH:-auto}"; fi ;;
     'cert render')
       echo "$*" >> "$PAGEHUB_ROOT/state/actions"
       [[ "${FAIL_RENDER:-}" != "$3" ]] || return 1
@@ -166,6 +168,19 @@ change local
 if FAIL_START=pagehub-wsl.service change tunnel 2>/dev/null; then exit 1; fi
 [[ ! -e "$server" && ! -e "$tunnel" ]]
 unset PASSTHROUGH
+export LOCAL_TLS=cloudflare PASSTHROUGH=cloudflare
+recover
+[[ -f "$server" && ! -e "$tunnel" && "$(cat "$PAGEHUB_ROOT/state/binding")" == local ]]
+cli mode status | grep '回环 HTTPS 入口 127.0.0.1:443'
+if FAIL_SAVE=yes change server 2>/dev/null; then exit 1; fi
+[[ "$(cat "$PAGEHUB_ROOT/state/binding")" == local ]]
+unset LOCAL_TLS PASSTHROUGH
+recover
+[[ ! -e "$server" && ! -e "$tunnel" ]]
+cli cert stage cloudflare <<< 'test-token' > "$work/out"
+grep -Fxq 'cert stage cloudflare' "$work/out"
+if grep -q 'test-token' "$work/out" || cli cert stage auto 2>/dev/null; then exit 1; fi
+cli cert unstage cloudflare | grep 'cert unstage cloudflare'
 PAGEHUB_PUBLIC_ORIGIN=http://localhost change local
 if PAGEHUB_PUBLIC_ORIGIN=https://portal.example.org:8091 change server 2>/dev/null; then exit 1; fi
 if PAGEHUB_PUBLIC_ORIGIN=http://portal.example.org change tunnel 2>/dev/null; then exit 1; fi

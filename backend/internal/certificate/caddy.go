@@ -22,7 +22,7 @@ type object = map[string]any
 // 入口只有一个站点。显式设置策略，避免非标准端口落入纯 HTTP 或为导入证书另行签发。
 func (s Service) config(p Policy, a site) ([]byte, error) {
 	listen := fmt.Sprintf(":%d", a.Port)
-	if a.Mode == "tunnel" {
+	if a.Mode != "server" {
 		listen = "127.0.0.1" + listen
 	}
 	tlsPolicy := object{}
@@ -74,6 +74,10 @@ func (s Service) config(p Policy, a site) ([]byte, error) {
 }
 
 func (s Service) admin(ctx context.Context, method, path string, body []byte) (int, error) {
+	return s.adminRequest(ctx, method, path, body, false)
+}
+
+func (s Service) adminRequest(ctx context.Context, method, path string, body []byte, revalidate bool) (int, error) {
 	tr := httpapi.UnixTransport(s.Store.Path("state", "https", "pagehub.sock"))
 	defer tr.CloseIdleConnections()
 	req, err := http.NewRequestWithContext(ctx, method, "http://localhost"+path, bytes.NewReader(body))
@@ -81,6 +85,9 @@ func (s Service) admin(ctx context.Context, method, path string, body []byte) (i
 		return 0, err
 	}
 	req.Header.Set("Content-Type", "application/json")
+	if revalidate {
+		req.Header.Set("Cache-Control", "must-revalidate")
+	}
 	resp, err := tr.RoundTrip(req)
 	if err != nil {
 		return 0, errors.New("Caddy 管理套接字不可用")
@@ -107,16 +114,12 @@ func (s Service) publicBinding(p Policy) bool {
 	return err == nil && bytes.Equal(active, expected)
 }
 
-// 在平台锁内准备启动或热加载。Caddy 对 /load 执行事务校验，拒绝时继续使用上一套配置。
-func (s Service) render(ctx context.Context, p Policy, a site, running bool) error {
-	if !a.localTLS() {
-		return errPolicy
-	}
-	if err := os.MkdirAll(s.secretDir(), 0700); err != nil {
-		return err
-	}
+func (s Service) checkMaterials(p Policy) error {
 	if p.Revision != "" {
 		dir := filepath.Join(s.secretDir(), p.Revision)
+		if info, err := os.Lstat(dir); err != nil || !info.IsDir() || info.Mode().Perm()&0077 != 0 {
+			return errors.New("证书材料目录缺失或权限不安全")
+		}
 		names := []string{"token"}
 		if p.Method == "import" {
 			names = []string{"fullchain.pem", "private.key"}
@@ -129,6 +132,20 @@ func (s Service) render(ctx context.Context, p Policy, a site, running bool) err
 				return errors.New("证书材料缺失或权限不安全")
 			}
 		}
+	}
+	return nil
+}
+
+// 在平台锁内准备启动或热加载。Caddy 对 /load 执行事务校验，拒绝时继续使用上一套配置。
+func (s Service) render(ctx context.Context, p Policy, a site, running bool) error {
+	if !a.localTLS() {
+		return errPolicy
+	}
+	if err := os.MkdirAll(s.secretDir(), 0700); err != nil {
+		return err
+	}
+	if err := s.checkMaterials(p); err != nil {
+		return err
 	}
 	candidate, err := s.config(p, a)
 	if err != nil {

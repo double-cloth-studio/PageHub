@@ -14,12 +14,25 @@ export type Action =
   | "restore"
   | "update"
   | "update-self"
-  | "cert-renew"
+  | CertificateAction
   | "rollback"
   | "uninstall"
   | RegistrationAction;
 export type RegistrationAction = "register" | "replace" | "remove";
 export type MaintenanceAction = Exclude<Action, "start" | "stop" | "restart" | RegistrationAction>;
+export type CertificateAction = "cert-renew" | "cert-issue" | "cert-switch";
+export const certificateMethods = {
+  http: "仅本地 HTTP", external: "外部反向代理", sakura: "SakuraFrp 托管",
+  auto: "Caddy 自动 HTTPS", import: "导入证书",
+  alidns: "DNS-01 · 阿里云", tencentcloud: "DNS-01 · 腾讯云 DNSPod", cloudflare: "DNS-01 · Cloudflare",
+};
+export interface CertificateOption {
+  method: Exclude<CertificateStatus["method"], "http">;
+  action: Exclude<CertificateAction, "cert-renew">;
+  fingerprint?: string;
+  reason?: string;
+  needs_material?: boolean;
+}
 interface CertificateEvent {
   at: string;
   message: string;
@@ -28,7 +41,7 @@ export interface CertificateStatus {
   domain: string;
   port: number;
   mode: "local" | "server" | "tunnel";
-  method: "http" | "external" | "sakura" | "auto" | "import" | "alidns" | "tencentcloud" | "cloudflare";
+  method: keyof typeof certificateMethods;
   issuer?: string;
   not_before?: string;
   not_after?: string;
@@ -36,6 +49,7 @@ export interface CertificateStatus {
   verified: boolean;
   automatic: boolean;
   can_renew: boolean;
+  options?: CertificateOption[];
   fingerprint?: string;
   warning?: string;
   last_renewal?: CertificateEvent;
@@ -43,6 +57,7 @@ export interface CertificateStatus {
 }
 export interface DeploymentPlan {
   sha256: string;
+  certificate?: { method: CertificateOption["method"]; current: string; target: string; note: string };
   changes: {
     id: string;
     action: string;
@@ -139,6 +154,8 @@ export const actionLabels: Record<Action, string> = {
   update: "更新",
   "update-self": "更新平台",
   "cert-renew": "续期证书",
+  "cert-issue": "首次申领证书",
+  "cert-switch": "切换证书策略",
   rollback: "回滚",
   uninstall: "卸载",
   register: "新增应用",

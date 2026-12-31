@@ -19,7 +19,17 @@
 
 登录和 CSRF 校验后，`GET /admin/api/certificate` 经 Manager 调用 Runner 的 `GET /certificate`。返回 `domain`、`port`、`mode`、`method`、`verified`、`automatic`、`can_renew` 和脱敏 `events`。可选字段包括 `issuer`、`not_before`、`not_after`、`days`、`warning`、`last_renewal` 和 `fingerprint`。证书事件只含 `at` 和 `message`。本地 HTTP 无证书，外部提供方的续期历史不可查询。TLS 验收失败仍返回可用信息及告警，配置不可读取时返回 503。
 
-仅在 `can_renew` 为真时提交 `POST /admin/api/apps/self/cert-renew`。请求字段为 `confirm_id`（固定 `self`）、`password` 和 `approved_plan_sha256`（本次 `fingerprint`）。返回 202 和任务，按现有任务接口查询终态。Runner 在平台锁内核对域名、模式、策略版本及证书指纹，再请求 Caddy 执行。新握手未通过或证书未变化时不能报告成功。无公开证书接口，无凭据读取和上传接口。
+可选的 `options` 数组按当前入口列出申领与切换方案。每项包含 `method` 和 `action`，可执行项另含 `fingerprint`。不可执行项给出 `reason`，缺少主机材料时另有 `needs_material: true`。纯 HTTP 不提供操作。直连的默认方式为 `auto`，穿透为 `sakura`，本机为 `external`。HTTPS 域名还可选 `cloudflare`、`alidns`、`tencentcloud` 或 `import`。
+
+向 `POST /admin/api/apps/self/{action}` 提交 `confirm_id`（固定 `self`）、`password` 和 `approved_plan_sha256`。返回 202 和任务，按现有任务接口查询终态。
+
+| action | 附加字段与审批摘要 |
+| --- | --- |
+| `cert-issue` | 当前握手未取得证书时可用。提交目标选项的 `method` 和该项 `fingerprint` 作为审批摘要 |
+| `cert-switch` | 同样提交目标选项的 `method` 并使用该项摘要，可切换至已准备的材料或恢复平台默认方式 |
+| `cert-renew` | 仅在 `can_renew` 为真时使用顶层 `fingerprint`，不传 `method` |
+
+Manager 复核管理密码，申领与切换通过 Runner 的 `POST /certificate` 传递操作、方式和摘要。Runner 在平台锁内核对地址、模式、当前策略、证书及目标材料版本。申领和切换仅在实际 TLS 验收通过后成功，成功任务的 `result.method` 记录目标方式。续期还须确认叶证书已变化。无公开证书接口，无凭据读取和上传接口。
 
 ## 管理凭据
 

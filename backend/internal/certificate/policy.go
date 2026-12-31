@@ -48,6 +48,7 @@ func New(store registry.Store) Service {
 type Policy struct {
 	Method   string `json:"method"`
 	Revision string `json:"revision,omitempty"`
+	LocalTLS bool   `json:"local_tls,omitempty"`
 }
 
 var (
@@ -64,20 +65,34 @@ func (p Policy) dns() bool {
 
 func (p Policy) valid() bool {
 	if p.Method == "auto" {
-		return p.Revision == ""
+		return p.Revision == "" && !p.LocalTLS
 	}
 	return (p.dns() || p.Method == "import") && revisionPattern.MatchString(p.Revision)
 }
 
 func (s Service) policy() (Policy, error) {
-	b, err := os.ReadFile(s.Store.Path("config", "certificate.json"))
+	p, err := readPolicy(s.Store.Path("config", "certificate.json"))
 	if os.IsNotExist(err) {
 		return Policy{Method: "auto"}, nil
+	}
+	// 整机恢复会先移除入口选择。未在目标机选定入口前，只恢复 HTTP 网关。
+	if p.LocalTLS {
+		if _, e := os.Stat(s.Store.Path("config", "entrypoint")); os.IsNotExist(e) {
+			p.LocalTLS = false
+		}
+	}
+	return p, err
+}
+
+func readPolicy(path string) (Policy, error) {
+	b, err := os.ReadFile(path)
+	if err != nil {
+		return Policy{}, err
 	}
 	var p Policy
 	d := json.NewDecoder(bytes.NewReader(b))
 	d.DisallowUnknownFields()
-	if err != nil || d.Decode(&p) != nil || d.Decode(new(any)) != io.EOF || !p.valid() {
+	if d.Decode(&p) != nil || d.Decode(new(any)) != io.EOF || !p.valid() {
 		return Policy{}, errPolicy
 	}
 	return p, nil
@@ -120,7 +135,7 @@ func (s Service) site(p Policy, mode string) (site, error) {
 	if a.Port < 1 || a.Port > 65535 {
 		return site{}, errors.New("公开端口无效")
 	}
-	if mode == "local" {
+	if mode == "local" && (!p.LocalTLS || u.Scheme == "http") {
 		a.Method = "external"
 		if u.Scheme == "http" {
 			a.Method = "http"
@@ -136,7 +151,7 @@ func (s Service) site(p Policy, mode string) (site, error) {
 			a.Method = "sakura"
 			return a, nil
 		}
-	} else if mode != "server" {
+	} else if mode != "server" && mode != "local" {
 		return site{}, errors.New("未知入口模式")
 	}
 	if a.Port == 80 || a.Port == s.Gateway || a.Port == s.Admin || s.Gateway < 1024 || s.Gateway > 65535 {

@@ -46,7 +46,7 @@ Manager 通过 Unix Socket 调用 Runner。Social 分别监听公开和管理 So
 
 ## HTTPS 入口
 
-[Runner 证书模块](../backend/internal/certificate)在平台锁内管理 `config/certificate.json` 和版本化材料。缺省时沿用直连自动 HTTPS、穿透 frpc 托管。配置与 `config/entrypoint` 分开，避免应用变更覆盖证书策略。Caddy 的 JSON 由站点域名、入口监听范围和策略生成，管理端只读状态及脱敏事件。
+[Runner 证书模块](../backend/internal/certificate)在平台锁内管理 `config/certificate.json` 和版本化材料。缺省时沿用直连自动 HTTPS、穿透 frpc 托管、本机外部代理。配置与 `config/entrypoint` 分开，避免应用变更覆盖证书策略。Caddy 的 JSON 由站点域名、入口监听范围和策略生成。管理端读取状态和脱敏事件，通过平台任务申领、切换及续期。首次申领复用原生签发流程，入口尚未运行时先恢复入口。切换与命令行共用入口应用和回退，网页任务另有实际 TLS 验收。
 
 [独立构建](../infrastructure/https)固定 Caddy 和三家 DNS 模块版本，沿用平台的 Caddy 镜像环境、`state/https` 数据目录和部署流程。Caddy 原生 ACMEIssuer 负责账户、挑战、证书及续期。扩展只向私有 Unix Socket 提供续期窗口判断与手动触发，调用当前策略的 CertMagic，依靠存储锁复核并在成功后刷新单站缓存。无 cron、第二套账户或下载插件的运行任务。入口重载通过 [Caddy /load](https://caddyserver.com/docs/api) 执行。
 

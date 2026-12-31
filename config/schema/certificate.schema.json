@@ -1,15 +1,16 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "PageHub 宿主机证书策略",
-  "description": "由 pagehub cert 原子保存。缺省为 auto，直连使用 Caddy，穿透使用 frpc。独立于应用部署配置。",
+  "description": "由 Runner 原子保存。缺省为 auto，直连使用 Caddy，穿透使用 frpc。备用策略沿用相同格式并省略 local_tls。",
   "type": "object",
   "additionalProperties": false,
   "required": ["method"],
   "properties": {
     "method": { "enum": ["auto", "alidns", "tencentcloud", "cloudflare", "import"] },
+    "local_tls": { "type": "boolean", "default": false, "description": "显式启用 local 模式的回环 HTTPS，适用于 DNS-01 和导入证书。" },
     "revision": { "type": "string", "pattern": "^[a-z2-7]{26}$", "description": "由 Runner 分配的凭据版本，不是令牌或主机路径。" }
   },
   "if": { "properties": { "method": { "const": "auto" } } },
-  "then": { "not": { "required": ["revision"] } },
+  "then": { "not": { "required": ["revision"] }, "properties": { "local_tls": { "const": false } } },
   "else": { "required": ["revision"] }
 }

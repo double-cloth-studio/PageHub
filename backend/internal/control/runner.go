@@ -3,6 +3,7 @@ package control
 import (
 	"bytes"
 	"context"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"io"
@@ -20,6 +21,25 @@ import (
 	"github.com/double-cloth-studio/PageHub/backend/internal/manifests"
 	"github.com/double-cloth-studio/PageHub/backend/internal/registry"
 )
+
+type certificateChange struct {
+	Action       string `json:"action"`
+	Method       string `json:"method"`
+	ApprovedPlan string `json:"approved_plan_sha256"`
+}
+
+func (p certificateChange) valid() bool {
+	if _, err := hex.DecodeString(p.ApprovedPlan); err != nil || len(p.ApprovedPlan) != 64 {
+		return false
+	}
+	switch p.Method {
+	case "auto", "cloudflare", "alidns", "tencentcloud":
+		return p.Action == "cert-issue" || p.Action == "cert-switch"
+	case "external", "sakura", "import":
+		return p.Action == "cert-switch"
+	}
+	return false
+}
 
 func maintenanceAction(action string) bool {
 	switch action {
@@ -40,6 +60,18 @@ func RunnerHandler(service lifecycle.Service) http.Handler {
 			return
 		}
 		httpapi.JSON(w, 200, status)
+	})
+	mux.HandleFunc("POST /certificate", func(w http.ResponseWriter, r *http.Request) {
+		var change certificateChange
+		if httpapi.Decode(w, r, 1024, &change) != nil || !change.valid() {
+			httpapi.Fail(w, 400, "证书变更无效")
+			return
+		}
+		if err := certs.Change(r.Context(), change.Action, change.Method, change.ApprovedPlan); err != nil {
+			httpapi.JSON(w, 200, map[string]string{"state": "error", "error": err.Error()})
+			return
+		}
+		httpapi.JSON(w, 200, map[string]string{"state": "succeeded", "method": change.Method})
 	})
 	mux.HandleFunc("POST /admin/password", func(w http.ResponseWriter, r *http.Request) {
 		var change auth.PasswordChange

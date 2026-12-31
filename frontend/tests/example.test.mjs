@@ -62,6 +62,15 @@ test("静态示例在标签页内完成管理、展示和弹幕操作，刷新�
   assert.deepEqual(renewed.last_renewal, renewed.events[0]);
   assert.ok(renewed.events.every((event, i) => !i || event.at < renewed.events[i - 1].at));
   await assert.rejects(runAction("self", "cert-renew", auth, renew), { status: 409 });
+  const target = renewed.options.find(option => option.method === "sakura");
+  const switchApproval = { ...renew, method: target.method, approved_plan_sha256: target.fingerprint };
+  await assert.rejects(runAction("self", "cert-switch", auth, { ...switchApproval, method: "alidns" }), { status: 409 });
+  await runAction("self", "cert-switch", auth, switchApproval);
+  const hosted = await request("/admin/api/certificate", auth);
+  assert.equal(hosted.method, "sakura");
+  assert.equal(hosted.automatic, false);
+  assert.equal(hosted.can_renew, false);
+  await assert.rejects(runAction("self", "cert-switch", auth, switchApproval), { status: 409 });
   const { entries } = await loadCatalog(auth, signal);
   const gallery = entries.find(a => a.id === "gallery");
   assert.equal(gallery.github.repository, "example/gallery");
@@ -252,6 +261,35 @@ test("静态示例在标签页内完成管理、展示和弹幕操作，刷新�
   assert.deepEqual(await request(session), { expiresInMs: 0 });
   await assert.rejects(change("demo", "test-new-password"), { status: 401 });
   assert.equal(fetch.mock.callCount(), 0);
+});
+
+test("联调入口模拟首次申领、材料缺失和过期确认", async (t) => {
+  const vite = await createServer({ mode: "ui", server: { middlewareMode: true, hmr: false, ws: false, watch: null } });
+  t.after(() => vite.close());
+  const { createDemoApi } = await vite.ssrLoadModule("/dev/demo-api.ts");
+  const api = createDemoApi();
+  const session = await api("/admin/api/session", { method: "POST", body: JSON.stringify({ password: "mock" }) });
+  const headers = { Cookie: session.headers.get("Set-Cookie"), "X-CSRF-Token": (await session.json()).csrf };
+  const inspect = async () => (await api("/admin/api/certificate", { headers })).json();
+  const status = await inspect();
+  assert.equal(status.verified, false);
+  assert.equal(status.can_renew, false);
+  const issue = status.options.find(item => item.method === "cloudflare");
+  assert.equal(issue.action, "cert-issue");
+  assert.equal(status.options.find(item => item.method === "tencentcloud").needs_material, true);
+  const submit = (extra = {}) => api("/admin/api/apps/self/cert-issue", {
+    method: "POST", headers, body: JSON.stringify({
+      password: "mock", confirm_id: "self", method: issue.method, approved_plan_sha256: issue.fingerprint, ...extra,
+    }),
+  });
+  assert.equal((await submit({ token: "mock" })).status, 409);
+  assert.equal((await submit({ method: "tencentcloud" })).status, 409);
+  assert.equal((await submit()).status, 202);
+  assert.equal((await submit()).status, 409);
+  const issued = await inspect();
+  assert.equal(issued.verified, true);
+  assert.equal(issued.events[0].message, "证书签发成功");
+  assert.ok(issued.options.every(item => item.action !== "cert-issue"));
 });
 
 test("示例支持任意静态子路径，正式构建不包含演示模块", async (t) => {

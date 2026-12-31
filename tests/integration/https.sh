@@ -16,6 +16,21 @@ openssl req -new -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -keyout test
 echo subjectAltName=DNS:portal.example.org > extensions
 openssl x509 -req -in test.csr -CA root.crt -CAkey root.key -CAcreateserial -days 30 -out test.crt -extfile extensions
 cert() { /test/pagehub-runner cert "$@"; }
+mkdir -p mock
+printf '#!/bin/sh\nexit 3\n' > mock/systemctl
+chmod +x mock/systemctl
+export PATH="$PWD/mock:$PATH"
+web_cert() {
+  curl --max-time 40 --retry 3 --retry-all-errors -fsS --unix-socket /run/pagehub/runner.sock http://localhost/certificate "$@"
+}
+approve_cert() {
+  python3 - "$1" "$2" <<'PY'
+import json, sys
+option = next(o for o in json.load(open("status.json"))["options"] if o["method"] == sys.argv[1])
+assert option["action"] == sys.argv[2]
+print(json.dumps({"method":option["method"],"action":option["action"],"approved_plan_sha256":option["fingerprint"]}))
+PY
+}
 # 与签发测试共同运行，确保三家插件、凭据文件引用和端口均被真实 Caddy 接受。
 for provider in alidns tencentcloud cloudflare auto; do
   id=mock-secret-id
@@ -50,17 +65,41 @@ cat >current/scripts/entrypoint.sh <<'EOF'
 set -eu
 [[ "$1" == recover ]]
 if grep -q cloudflare config/certificate.json; then exit 1; fi
-/test/pagehub-runner cert render wsl running
+if [[ -e ignore-change ]]; then exit 0; fi
+/test/pagehub-runner cert render "$(cat config/entrypoint)" running
 EOF
 openssl x509 -req -in test.csr -CA root.crt -CAkey root.key -days 20 -out next.crt -extfile extensions
-cert import next.crt test.key
+/test/pagehub-runner serve >runner.log 2>&1 &
+runner=$!
+cert stage import next.crt test.key
+web_cert > status.json
+approve_cert import cert-switch > switch.json
+touch ignore-change
+web_cert -d @switch.json | grep '未确认新证书生效'
+rm ignore-change
+web_cert -d @switch.json | grep '"state":"succeeded"'
+web_cert -d @switch.json | grep '"state":"error"'
 served_serial() {
   openssl s_client -connect 127.0.0.1:63445 -servername portal.example.org </dev/null 2>/dev/null |
     openssl x509 -noout -serial
 }
 [[ "$(served_serial)" == "$(openssl x509 -in next.crt -noout -serial)" ]]
-if printf '\n%040d\n' 1234 | cert setup cloudflare 2>rollback.log; then exit 1; fi
+printf '\n%040d\n' 1234 | cert stage cloudflare
+web_cert > status.json
+approve_cert cloudflare cert-switch > switch.json
+web_cert -d @switch.json > rollback.log
 grep -q '已恢复原入口' rollback.log
+# 无入口选择时先按外部代理展示，显式选择后只打开回环 HTTPS。
+rm config/entrypoint
+web_cert > status.json
+grep -q '"method":"external"' status.json
+approve_cert import cert-switch > switch.json
+web_cert -d @switch.json | grep '"state":"succeeded"'
+grep -qx local config/entrypoint
+grep -q '127.0.0.1:63445' /etc/pagehub/active.json
+cert check | grep '"mode": "local"'
+echo wsl > config/entrypoint
+kill "$runner"
 grep -q import config/certificate.json
 [[ "$(served_serial)" == "$(openssl x509 -in next.crt -noout -serial)" ]]
 cert render server running
@@ -70,7 +109,7 @@ probe
 # 提供一份已有的测试证书模拟迁机，严禁接触正式 CA 和生产 DNS。
 kill -TERM "$pid"
 wait "$pid"
-echo local > config/entrypoint
+rm config/entrypoint
 dir=state/https/caddy/certificates/acme-v02.api.letsencrypt.org-directory/portal.example.org
 mkdir -p "$dir"
 cp test.crt "$dir/portal.example.org.crt"
@@ -124,12 +163,27 @@ issuer["challenges"] = {"tls-alpn":{"disabled":True}}
 issuer["ca"] = issuer["test_ca"] = "https://127.0.0.1:14000/acme/local/directory"
 json.dump(config, open("acme.json", "w"))
 PY
+# 网页首次申领通过 Runner 的私有接口启动入口。用隔离测试 CA 替代正式签发方。
+cat >current/scripts/entrypoint.sh <<'EOF'
+set -eu
+[[ "$1" == recover ]]
+touch start-acme
+EOF
+/test/pagehub-runner serve >runner.log 2>&1 &
+runner=$!
+web_cert > status.json
+approve_cert auto cert-issue > issue.json
+web_cert -d @issue.json > result.json &
+request=$!
+for attempt in {1..50}; do [[ ! -f start-acme ]] || break; sleep 0.1; done
+[[ -f start-acme ]]
 /test/pagehub-caddy run --config acme.json >caddy.log 2>&1 &
 pid=$!
-for attempt in {1..14}; do
-  if cert check > status.json 2>/dev/null; then break; fi
-  sleep 1
-done
+wait "$request"
+grep '"state":"succeeded"' result.json
+web_cert -d @issue.json | grep '"state":"error"'
+kill "$runner"
+cert check > status.json
 grep '"verified": true' status.json
 grep 'certificate obtained successfully' caddy.log >/dev/null
 # 仅改变测试 CA 的续期窗口，复用同一个实例、账户和证书缓存。

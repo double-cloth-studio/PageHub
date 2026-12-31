@@ -1,4 +1,5 @@
 {
   "method": "cloudflare",
+  "local_tls": true,
   "revision": "abcdefghijklmnopqrstuvwxyz"
 }

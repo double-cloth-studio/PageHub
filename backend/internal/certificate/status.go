@@ -23,6 +23,8 @@ import (
 type Status struct {
 	site
 	history
+	Options     []Option `json:"options,omitempty"`
+	leafHash    [32]byte
 	Issuer      string     `json:"issuer,omitempty"`
 	NotBefore   *time.Time `json:"not_before,omitempty"`
 	NotAfter    *time.Time `json:"not_after,omitempty"`
@@ -43,6 +45,14 @@ func (s Service) Inspect(ctx context.Context) (Status, error) {
 	if err != nil {
 		return Status{}, err
 	}
+	st, err := s.probe(ctx, p, mode)
+	if err == nil {
+		st.Options = s.options(st, mode, p)
+	}
+	return st, err
+}
+
+func (s Service) probe(ctx context.Context, p Policy, mode string) (Status, error) {
 	a, err := s.site(p, mode)
 	if err != nil {
 		return Status{}, err
@@ -74,6 +84,7 @@ func (s Service) Inspect(ctx context.Context) (Status, error) {
 		return st, nil
 	}
 	leaf := chain[0]
+	st.leafHash = sha256.Sum256(leaf.Raw)
 	st.Verified = trusted(chain, a.Host, nil)
 	st.Issuer = leaf.Issuer.CommonName
 	if st.Issuer == "" {
@@ -93,8 +104,7 @@ func (s Service) Inspect(ctx context.Context) (Status, error) {
 		st.Warning = "证书即将到期，请确认续期状态"
 	}
 	if st.Automatic {
-		id := sha256.Sum256(leaf.Raw)
-		st.Fingerprint = fmt.Sprintf("%x", sha256.Sum256([]byte(fmt.Sprintf("%s/%s/%s/%s/%x", s.Origin, mode, p.Method, p.Revision, id))))
+		st.Fingerprint = fmt.Sprintf("%x", sha256.Sum256([]byte(fmt.Sprintf("%s/%s/%s/%s/%x", s.Origin, mode, p.Method, p.Revision, st.leafHash))))
 		code, err := s.admin(ctx, "GET", "/pagehub/renew", nil)
 		st.CanRenew = err == nil && code == 200
 		if e := st.LastRenewal; e != nil && strings.Contains(e.Message, "限流") && time.Since(e.At) < time.Hour {
