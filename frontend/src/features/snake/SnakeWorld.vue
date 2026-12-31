@@ -90,8 +90,11 @@ function step() {
   const previousScore = engine.score;
   const previousFood = engine.food;
   engine.tick();
-  if (previousMode === "dead" && engine.mode === "auto") renderer?.spawn(now);
-  else if (engine.mode !== "dead") renderer?.step(now, engine.score > previousScore ? previousFood : null);
+  if (previousMode === "dead" || previousMode === "won") {
+    if (engine.mode === "auto") renderer?.spawn(now);
+  } else if (engine.mode !== "dead") {
+    renderer?.step(now, engine.score > previousScore ? previousFood : null);
+  }
   if (engine.mode !== previousMode || engine.score !== previousScore) report();
   if (!engine.isAutomatic && engine.mode !== "manual") syncClock();
   else schedule();

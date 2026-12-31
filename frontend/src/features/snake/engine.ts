@@ -46,16 +46,14 @@ export class SnakeEngine {
   direction: Direction = "down";
   score = 0;
   speed = 8;
-  colorPhase = 0;
-  recycling = false;
   private turned = false;
-  private steps = 0;
   initialLength = 0;
   route!: Cell[];
   private indices!: Int32Array;
   private distances!: Int32Array;
   private queue!: Int32Array;
   private plan: Cell[] = [];
+  private tailSteps = 0;
   private restartTicks = 0;
 
   constructor(
@@ -81,9 +79,6 @@ export class SnakeEngine {
     this.route.forEach((cell, index) => (this.indices[this.key(cell)] = index));
   }
 
-  get maxGrowthLength() {
-    return Math.max(this.initialLength + 1, Math.min(320, Math.floor(this.route.length * 0.35)));
-  }
   get isAutomatic() {
     return this.mode === "auto" || this.restartTicks > 0;
   }
@@ -141,16 +136,17 @@ export class SnakeEngine {
     this.mode = mode;
     this.score = 0;
     this.speed = 8;
-    this.recycling = false;
     this.turned = false;
     this.plan = [];
-    this.steps = 0;
+    this.tailSteps = 0;
     this.restartTicks = 0;
     this.placeFood(mode === "auto");
   }
 
   manual(direction?: Direction) {
     this.restartTicks = 0;
+    this.tailSteps = 0;
+    if (this.mode === "won") return;
     this.mode = "manual";
     this.plan = [];
     this.turned = false;
@@ -159,6 +155,10 @@ export class SnakeEngine {
 
   automatic() {
     if (this.restartTicks > 0) return;
+    if (this.mode === "won") {
+      this.restartTicks = automaticSpeed;
+      return;
+    }
     this.mode = "auto";
     this.turned = false;
     this.plan = [];
@@ -203,6 +203,7 @@ export class SnakeEngine {
     this.buildBoard();
     if (this.food && !this.inside(this.food)) this.placeFood();
     this.plan = [];
+    this.tailSteps = 0;
   }
 
   private isOrdered() {
@@ -246,9 +247,10 @@ export class SnakeEngine {
     return this.search(body, body[0]!, body[body.length - 1]!);
   }
 
-  // 模拟吞食后的蛇身，确认还能追到尾巴才采用整条路线。
+  // 最后一格吃完即通关，其余路线要确认进食后还能追到尾巴。
   private safeMeal(path: Cell[]) {
-    const length = this.cells.length + (this.recycling ? 0 : 1);
+    const length = this.cells.length + 1;
+    if (length === this.route.length) return true;
     const future = [...path].reverse().concat(this.cells).slice(0, length);
     return this.escape(future).reachable;
   }
@@ -363,6 +365,9 @@ export class SnakeEngine {
     }
     // 中途投喂的新目标暂时不安全时，沿已验证的路线走一步，再尝试改道。
     if (this.plan.length) return this.plan.shift()!;
+    // 连续追尾整圈后棋局已原样重复。再遇到食物时即使不能保证退路也尝试进食。
+    if (this.food && this.tailSteps >= this.cells.length &&
+        Math.abs(head.x - this.food.x) + Math.abs(head.y - this.food.y) === 1) return this.food;
     if (this.isOrdered()) {
       const index = this.indices[this.key(head)]!;
       return this.route[(index + 1) % this.route.length]!;
@@ -374,7 +379,7 @@ export class SnakeEngine {
       .filter((point) => this.inside(point) && !body.some((cell) => same(cell, point)));
     if (!free.length) return head;
     const options = free.map((point) => {
-      const growing = this.food && same(point, this.food) && !this.recycling;
+      const growing = this.food && same(point, this.food);
       const { reachable, space } = this.escape([point, ...(growing ? this.cells : body)]);
       // 缩放或中途改道可能暂时隔开头尾，此时去最大的空区等待尾部腾出通道。
       return { point, room: reachable ? Infinity : space };
@@ -392,6 +397,7 @@ export class SnakeEngine {
       const index = this.cells.findIndex((cell) => same(cell, point));
       if (index >= 0) return { type: "pet", index } as const;
       this.food = { ...point };
+      this.tailSteps = 0;
       return { type: "feed" } as const;
     }
     const head = this.cells[0]!;
@@ -458,6 +464,7 @@ export class SnakeEngine {
     let next: Cell;
     if (this.mode === "auto") {
       next = this.autoNext(head);
+      this.tailSteps = same(next, this.cells.at(-1)!) ? this.tailSteps + 1 : 0;
       // 无路可走时寻路返回原地，保留被困前的朝向。
       if (!same(next, head)) this.setDirection(next);
     } else {
@@ -465,31 +472,22 @@ export class SnakeEngine {
       next = { x: head.x + vector.x, y: head.y + vector.y };
     }
     const eating = !!this.food && same(next, this.food);
-    const solid = this.cells.length - (eating && !this.recycling ? 0 : 1);
+    const solid = this.cells.length - (eating ? 0 : 1);
     if (!this.inside(next) || this.cells.some((cell, i) => i < solid && same(cell, next))) {
       if (this.mode === "auto") this.restartTicks = automaticSpeed;
       this.mode = "dead";
       return;
     }
     this.cells.unshift({ ...next });
-    if (!eating || this.recycling) this.cells.pop();
     if (eating) {
       this.score++;
       this.plan = [];
       this.placeFood();
-    }
-    this.steps++;
-    if (this.mode === "auto") {
-      if (!this.recycling && this.cells.length >= this.maxGrowthLength) {
-        this.recycling = true;
-        this.colorPhase = 1 - this.colorPhase;
+      if (!this.food) {
+        if (this.mode === "auto") this.restartTicks = automaticSpeed;
+        this.mode = "won";
       }
-      if (this.recycling && this.steps % 3 === 0 && this.cells.length > this.initialLength) {
-        this.cells.pop();
-        if (!this.food) this.placeFood();
-      }
-      if (this.recycling && this.cells.length <= this.initialLength) this.recycling = false;
-    } else if (!this.food) this.mode = "won";
+    } else this.cells.pop();
     this.turned = false;
   }
 }

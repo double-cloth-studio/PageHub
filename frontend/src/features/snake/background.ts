@@ -62,9 +62,9 @@ export function sampleBackground(image: HTMLImageElement, columns: number, rows:
 }
 
 // 首页阴影按椭圆内的距离平方柔和衰减，手动游戏保留原图。
-export function tileShade(distanceSquared: number | null, level = neutral, strength = 1) {
+export function tileShade(distanceSquared: number | null, level = neutral) {
   const shadow = distanceSquared === null ? 0 : Math.max(0, 1 - distanceSquared) ** 3;
-  const detail = (neutral - level) * (level > neutral ? 0.57 : 0.26) * strength;
+  const detail = (neutral - level) * (level > neutral ? 0.57 : 0.26);
   // 亮部多压一点，暗部最多收窄四成色差，避免深色山体在文字后方反而变亮。
   const reduction = level > neutral ? 0.6 : 0.4;
   return Math.min(26, Math.round(10 * shadow + detail * (1 - reduction * shadow)));

@@ -27,7 +27,7 @@ import {
   wave,
 } from "./effects";
 
-// 背景只在图片、尺寸、配色、操控模式或被项目取走的格子发生变化时重画。前景移步时单独清除。
+// 背景只在图片、尺寸、操控模式或被项目取走的格子发生变化时重画。前景移步时单独清除。
 export function createSnakeRenderer(
   host: HTMLElement,
   engine: SnakeEngine,
@@ -51,7 +51,6 @@ export function createSnakeRenderer(
 
   let lastDraw = 0;
   let frame = 0;
-  let colorPhase = 0;
   const liftedCells = new Set<number>();
   const trail = new Map<number, Cell & { start: number; direct: boolean }>();
   let lastHover = -1;
@@ -168,7 +167,6 @@ export function createSnakeRenderer(
     return tile;
   }
 
-  const colors = { tile: color("grid"), snake: color("tail"), detail: 1 };
   // 细分只影响明暗，移动、碰撞、悬停和项目展开仍共用原来的方格。
   const samples = 3;
   let paths: string[] = [];
@@ -294,10 +292,10 @@ export function createSnakeRenderer(
     else draw();
   }
 
-  function distance(x: number, y: number) {
+  function autoOpacity({ x, y }: Cell) {
     const dx = (x + 0.5) / engine.columns - 0.5;
     const dy = (y + 0.5) / engine.rows - 0.5;
-    return 6 * dx * dx + 3 * dy * dy;
+    return Math.min(1, 0.54 + (6 * dx * dx + 3 * dy * dy) * 1.15);
   }
   const shades = new Map<number, string>();
   let shadeProfile = engine.isAutomatic;
@@ -312,9 +310,9 @@ export function createSnakeRenderer(
     const sx = x * samples + dx;
     const sy = y * samples + dy;
     const level = levels?.[sy * engine.columns * samples + sx];
-    const shade = tileShade(shadeProfile ? shadowDistanceSquared(sx, sy) : null, level, colors.detail);
+    const shade = tileShade(shadeProfile ? shadowDistanceSquared(sx, sy) : null, level);
     if (!shades.has(shade))
-      shades.set(shade, gsap.utils.interpolate(colors.tile, color("page"), shade / 32));
+      shades.set(shade, gsap.utils.interpolate(color("grid"), color("page"), shade / 32));
     return shades.get(shade)!;
   }
   function drawGrid() {
@@ -400,9 +398,8 @@ export function createSnakeRenderer(
   function drawPieces(now: number) {
     const ctx = context;
     const { cells, direction, food, isAutomatic: auto } = collision ?? engine;
-    const opacity = (point: Cell) =>
-      auto ? Math.min(1, 0.54 + distance(point.x, point.y) * 1.15) : 1;
-    const start = auto ? colors.snake : color("body");
+    const opacity = (point: Cell) => auto ? autoOpacity(point) : 1;
+    const start = color(auto ? "tail" : "body");
     const end = color(auto ? "nose" : "manual-head");
     if (tail !== start || headColor !== end || ramp.length !== cells.length) {
       tail = start;
@@ -511,34 +508,15 @@ export function createSnakeRenderer(
   }
   function step(now: number, bite: Cell | null) {
     const change = clock.tick(now, !!bite);
-    if (engine.mode === "won") clearEffects();
     if (bite) {
-      const from = reducedMotion.matches || engine.mode === "won" ? undefined :
-        heartOrigin(box(bite.x, bite.y), context.canvas.getBoundingClientRect(), boardWidth, boardHeight);
+      const from = heartOrigin(box(bite.x, bite.y), context.canvas.getBoundingClientRect(), boardWidth, boardHeight);
       onHearts({ bites: clock.bites, from });
-      if (from) {
-        reactions.push({ type: "bite", point: bite, index: 0, start: now });
-        foodStart = now;
-        placed = false;
-      }
+      reactions.push({ type: "bite", point: bite, index: 0, start: now });
+      foodStart = now;
+      placed = false;
     }
 
     if (change && pictures.length > 1) nextSlide(bite);
-    if (engine.colorPhase !== colorPhase) {
-      transition?.kill();
-      colorPhase = engine.colorPhase;
-      gsap.to(colors, {
-        tile: color(colorPhase ? "tail" : "grid"),
-        snake: color(colorPhase ? "grid" : "tail"),
-        detail: colorPhase ? 0.1 : 1,
-        duration: reducedMotion.matches ? 0 : 0.65,
-        overwrite: true,
-        onUpdate: () => {
-          drawGrid();
-          draw();
-        },
-      });
-    }
     draw(now);
   }
   function stop() {
@@ -546,13 +524,6 @@ export function createSnakeRenderer(
     clock.pause();
     onHearts({ bites: clock.bites });
     transition?.kill();
-    if (gsap.isTweening(colors)) {
-      gsap.killTweensOf(colors);
-      colors.tile = color(colorPhase ? "tail" : "grid");
-      colors.snake = color(colorPhase ? "grid" : "tail");
-      colors.detail = colorPhase ? 0.1 : 1;
-      drawGrid();
-    }
     draw();
   }
 
@@ -626,7 +597,6 @@ export function createSnakeRenderer(
       paths = [];
       transition?.kill();
       clearEffects();
-      gsap.killTweensOf(colors);
     },
   };
 }

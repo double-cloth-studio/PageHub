@@ -136,14 +136,12 @@ test("撞击沿像素折线裂开，左右半颗拼回完整爱心且只保留�
   assert.ok(right.has(10) && left.has(17) && right.has(24));
 });
 
-test("背景按亮度换算，透明区域保留原色，资料区和反色时收窄色差", () => {
+test("背景按亮度换算，透明区域保留原色，资料区收窄色差", () => {
   const pixels = new Uint8ClampedArray([255,0,0,255, 0,255,0,255, 0,0,255,255, 255,255,255,0]);
   assert.deepEqual([0,4,8,12].map(i => grayLevel(pixels,i)), [54,182,18,96]);
   for (const distance of [0,0.5,1,2]) {
     const base = tileShade(distance);
     assert.equal(tileShade(distance,96),base);
-    assert.equal(tileShade(distance,0,0),base);
-    assert.equal(tileShade(distance,255,0),base);
     assert.ok(tileShade(distance,0) > base && base > tileShade(distance,255));
   }
   const range = distance => tileShade(distance,0) - tileShade(distance,255);
@@ -163,13 +161,11 @@ test("资料区阴影从中心向外逐渐淡出，暗部不泛白，边缘平�
   }
 });
 
-test("手动游戏取消资料区压暗，保留图片本身的明暗和反色阶段的对比度", () => {
-  for (const strength of [1, 0.1]) {
-    for (const level of [0, 96, 180, 255]) {
-      assert.equal(tileShade(null, level, strength), tileShade(1, level, strength));
-    }
-    assert.ok(tileShade(null, 0, strength) > tileShade(null, 255, strength));
+test("手动游戏取消资料区压暗，保留图片本身的明暗", () => {
+  for (const level of [0, 96, 180, 255]) {
+    assert.equal(tileShade(null, level), tileShade(1, level));
   }
+  assert.ok(tileShade(null, 0) > tileShade(null, 255));
   assert.equal(tileShade(null), 0);
   assert.ok(tileShade(0) > tileShade(null));
 });
@@ -207,7 +203,7 @@ test("开局和重开随机选择长度与位置，蛇身连续，首步安全",
         lengths.add(cells.length);
         heads.add(JSON.stringify(cells[0]));
         assert.equal(cells.length, initialLength);
-        assert.ok(cells.length >= 3 && cells.length < engine.maxGrowthLength);
+        assert.ok(cells.length >= 3 && cells.length < engine.route.length);
         assert.equal(new Set(cells.map(({ x, y }) => y * columns + x)).size, cells.length);
         assert.ok(food);
         for (const [index, { x, y }] of cells.entries()) {
@@ -226,62 +222,55 @@ test("开局和重开随机选择长度与位置，蛇身连续，首步安全",
     }
   }
 });
-test("多尺寸与随机种子下自动蛇持续生存、反色与回收", () => {
-  for (const [columns, rows] of [
-    [4, 4],
-    [5, 7],
-    [10, 8],
-    [40, 25],
-  ]) {
+test("不同尺寸的自动蛇每次进食增长一节，普通移动保持长度", () => {
+  for (const [columns, rows] of [[4, 4], [4, 7], [10, 8], [40, 25]]) {
     for (let seed = 1; seed <= 6; seed++) {
       let value = seed;
-      const random = () => {
-        value = (value * 16807) % 2147483647;
-        return (value - 1) / 2147483646;
-      };
+      const random = () => ((value = (value * 16807) % 2147483647) - 1) / 2147483646;
       const engine = new SnakeEngine(columns, rows, random);
-      let flipped = false;
-      for (let tick = 0; tick < 25000; tick++) {
+      for (let tick = 0; tick < 2000 && engine.mode === "auto"; tick++) {
+        const { score, food } = engine;
         engine.tick();
-        assert.equal(
-          engine.mode,
-          "auto",
-          `尺寸 ${columns}×${rows}，种子 ${seed}，步数 ${tick}`,
-        );
-        assert.equal(
-          new Set(engine.cells.map((cell) => `${cell.x},${cell.y}`)).size,
-          engine.cells.length,
-        );
-        assert.ok(
-          !engine.food ||
-            !engine.cells.some(
-              (cell) => cell.x === engine.food.x && cell.y === engine.food.y,
-            ),
-        );
-        if (engine.colorPhase) flipped = true;
+        assert.equal(engine.score, score + Number(engine.mode !== "dead" &&
+          engine.cells[0].x === food.x && engine.cells[0].y === food.y));
+        assert.equal(engine.cells.length, engine.initialLength + engine.score);
+        const occupied = new Set(engine.cells.map(({ x, y }) => y * columns + x));
+        assert.equal(occupied.size, engine.cells.length);
+        if (engine.food) assert.ok(!occupied.has(engine.food.y * columns + engine.food.x));
+        else assert.equal(engine.mode, "won");
       }
       assert.ok(engine.score > 0);
-      if (columns <= 10) assert.ok(flipped);
+      if (columns <= 10) {
+        assert.ok(["won", "dead"].includes(engine.mode), "接近满盘时不应一直沿尾部循环");
+        assert.ok(engine.cells.length >= engine.route.length - 1);
+      }
     }
   }
 });
-test("成长阈值触发单次反色，回收后继续增长", () => {
-  const engine = new SnakeEngine(20, 20, () => 0);
-  const length = engine.maxGrowthLength;
-  engine.cells = engine.route
-    .slice(0, length)
-    .reverse()
-    .map((cell) => ({ ...cell }));
-  engine.food = { ...engine.route[length] };
+
+test("自动蛇吃到最后一格无需退路，通关后停留一秒再随机开局", () => {
+  const engine = new SnakeEngine(4, 4, () => 0.5);
+  const path = Array.from({ length: 16 }, (_, i) => {
+    const y = Math.floor(i / 4);
+    return { x: y % 2 ? 3 - i % 4 : i % 4, y };
+  });
+  engine.cells = path.slice(1);
+  engine.food = path[0];
   engine.tick();
-  assert.equal(engine.colorPhase, 1);
-  assert.equal(engine.recycling, true);
-  for (let i = 0; i < length * 4 && engine.recycling; i++) engine.tick();
+  assert.equal(engine.mode, "won");
+  assert.equal(engine.isAutomatic, true);
+  assert.equal(engine.food, null);
+  assert.equal(engine.score, 1);
+  for (let i = 1; i < automaticSpeed; i++) engine.tick();
+  assert.deepEqual(engine.cells, path);
+  assert.equal(engine.mode, "won");
+  engine.tick();
   assert.equal(engine.mode, "auto");
-  assert.equal(engine.colorPhase, 1);
-  assert.ok(engine.cells.length < length);
-  assert.equal(engine.recycling, false);
+  assert.equal(engine.score, 0);
+  assert.equal(engine.cells.length, engine.initialLength);
+  assert.ok(engine.food);
 });
+
 test("近处目标沿安全方向直行再转弯，选路不随随机值改变", () => {
   const starts = [0, 0.9].map((roll) => {
     const engine = new SnakeEngine(8, 8, () => roll);
@@ -804,10 +793,14 @@ test("手动游戏禁止掉头、同一步双转，正确计算合法尾格、�
   assert.equal(engine.mode, "won");
   assert.equal(engine.score, 1);
   assert.equal(engine.food, null);
+  for (let step = 0; step < automaticSpeed; step++) engine.tick();
+  assert.equal(engine.mode, "won");
+  assert.equal(engine.isAutomatic, false);
   engine.automatic();
-  for (let step = 0; step < 3; step++) engine.tick();
+  for (let step = 0; step < automaticSpeed; step++) engine.tick();
   assert.equal(engine.mode, "auto");
-  assert.ok(engine.food, "满盘通关后转为自动，回收空格后应重新产生食物");
+  assert.equal(engine.score, 0);
+  assert.ok(engine.food);
 });
 test("不同视口按实际首屏容量布局，外围坐标保持确定", () => {
   for (const [width, height] of [
@@ -840,14 +833,12 @@ test("接管、返回自动和实时缩放均保留蛇身与游戏数据", () =>
   const cells = structuredClone(engine.cells);
   const food = structuredClone(engine.food);
   const score = engine.score;
-  const phase = engine.colorPhase;
   engine.manual(engine.direction);
   engine.mode = "paused";
   engine.resize(20, 80);
   assert.equal(engine.mode, "paused");
   assert.equal(engine.score, score);
   assert.equal(engine.speed, 11);
-  assert.equal(engine.colorPhase, phase);
   assert.equal(engine.cells.length, cells.length);
   const dx = engine.cells[0].x - cells[0].x;
   const dy = engine.cells[0].y - cells[0].y;
