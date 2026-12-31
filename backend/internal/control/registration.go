@@ -3,7 +3,6 @@ package control
 import (
 	"bytes"
 	"context"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"maps"
@@ -155,7 +154,7 @@ func (m *Manager) registrationRoutes(mux *http.ServeMux) {
 			httpapi.Fail(w, 409, plan.Problem)
 			return
 		}
-		if plan.ID != req.Change.ID || len(plan.SHA256) != 64 {
+		if plan.ID != req.Change.ID || !validPlanDigest(plan.SHA256) {
 			httpapi.Fail(w, 409, "变更计划不完整")
 			return
 		}
@@ -170,16 +169,12 @@ func (m *Manager) registrationRoutes(mux *http.ServeMux) {
 			ConfirmID string `json:"confirm_id"`
 			Password  string `json:"password"`
 		}
-		if httpapi.Decode(w, r, 16384, &approval) != nil || approval.Change.action() == "" || approval.ConfirmID != approval.Change.ID || len(approval.Approved) != 64 {
+		if httpapi.Decode(w, r, 16384, &approval) != nil || approval.Change.action() == "" || approval.ConfirmID != approval.Change.ID || !validPlanDigest(approval.Approved) {
 			httpapi.Fail(w, 400, "需要核对变更计划并确认目标应用")
 			return
 		}
 		if !approval.validApproval() {
 			httpapi.Fail(w, 400, "请检查审批字段")
-			return
-		}
-		if _, err := hex.DecodeString(approval.Approved); err != nil {
-			httpapi.Fail(w, 400, "计划摘要无效")
 			return
 		}
 		if err := m.Sessions.VerifyPassword(m.Store.Path("secrets", "admin-password.json"), approval.Password, r.RemoteAddr); err != nil {

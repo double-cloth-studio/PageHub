@@ -99,7 +99,17 @@ Manager 复核管理密码，申领与切换通过 Runner 的 `POST /certificate
 
 400 表示输入无效，401 表示缺少凭据或需重新验证，403 表示来源或权限被拒，404 表示目标不存在或不可见，409 表示冲突或计划不可用，415 表示弹幕媒体类型不符，429 表示限流并附 `Retry-After`，503 表示服务暂不可用。任务已被接受后的失败记录在任务对象中。
 
-Runner 只在受限 Unix Socket 上提供 `GET /status/{id}`、`GET /managed/plan/{id}`、`GET /managed/self/{id}`、`GET /managed/operations`、`POST /execute`、`POST /archives/{format,discard}`、`POST /github/resolve`、`POST /registrations/{preview,apply}` 和运行期的 `GET /terminals/{id}`、`POST /terminals/{id}`。运维记录查询带 `after` 时返回 `{jobs,next,partial}`，空 `next` 表示末页。执行请求仅限结构化计划，运维层复核登记与审批。Manager 限制 Runner 响应为 1 MiB，并校验 UTF-8、完整 JSON、状态及执行结果。无效响应不会将任务标记为成功。详见[安全边界](SECURITY.md)。
+Runner 仅通过受限 Unix Socket 提供以下接口。执行请求使用结构化计划，运维层复核登记与审批。
+
+| 用途 | 内部接口 |
+| --- | --- |
+| 应用状态与操作 | `GET /status/{id}`、`POST /execute` |
+| 更新计划、平台收据与运维记录 | `GET /managed/plan/{id}`、`GET /managed/self/{id}`、`GET /managed/operations` |
+| 密码与证书 | `POST /admin/password`、`GET /certificate`、`POST /certificate` |
+| 来源、暂存与登记 | `POST /github/resolve`、`POST /archives/{format}`、`POST /archives/discard`、`POST /registrations/preview`、`POST /registrations/apply` |
+| 运行中的部署终端 | `GET /terminals/{id}`、`POST /terminals/{id}` |
+
+运维记录查询带 `after` 时返回 `{jobs,next,partial}`，空 `next` 表示末页。Manager 限制 Runner 响应为 1 MiB，校验 UTF-8、完整 JSON 和任务状态。登记收据的计划摘要、申领与切换证书的方式须与审批一致。平台更新请求号为 1–32 位数字。任务详情与审计并发查询时保留已确认的终态。详见[安全边界](SECURITY.md)。
 
 ## 管理页登记应用
 

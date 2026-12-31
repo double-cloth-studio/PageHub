@@ -102,11 +102,11 @@ func (m *Manager) startJob(w http.ResponseWriter, r *http.Request) {
 			httpapi.Fail(w, 400, "管理端恢复需要托管日记和已验证的备份目录")
 			return
 		}
-		if (action == "update" || action == "update-self") && approval.ApprovedPlan == "" {
+		if (action == "update" || action == "update-self") && !validPlanDigest(approval.ApprovedPlan) {
 			httpapi.Fail(w, 400, "需要确认更新计划摘要")
 			return
 		}
-		if action == "cert-renew" && (len(approval.ApprovedPlan) != 64 || approval.Backup != "") {
+		if action == "cert-renew" && (!validPlanDigest(approval.ApprovedPlan) || approval.Backup != "") {
 			httpapi.Fail(w, 400, "请重新检查证书")
 			return
 		}
@@ -175,9 +175,9 @@ func (m *Manager) executeJob(job Job, file, endpoint string, payload []byte) {
 		job.State, job.Error = "error", "续期未确认，请重新检查证书与近期事件"
 	case (endpoint == "/certificate" || strings.HasPrefix(endpoint, "/registrations/apply")) && result["state"] == "error" && result["error"] != "":
 		job.State, job.Error = "error", result["error"]
-	case result["state"] == "succeeded" && result["request_id"] == "":
+	case result["state"] == "succeeded" && result["request_id"] == "" && matchesApproval(job.Action, payload, result):
 		job.State, job.Result = "succeeded", result
-	case job.Action == "update-self" && result["state"] == "running" && result["request_id"] != "":
+	case job.Action == "update-self" && result["state"] == "running" && managed.ValidSelfRequestID(result["request_id"]):
 		job.State, job.Result = "running", result
 	default:
 		job.State, job.Error = "error", "Runner 返回的执行结果无效，请核对实际状态"
@@ -186,11 +186,30 @@ func (m *Manager) executeJob(job Job, file, endpoint string, payload []byte) {
 	m.saveJob(file, job)
 }
 
+// 仅核对 Runner 承诺回传的审批字段，避免将错误目标的收据记为成功。
+func matchesApproval(action string, payload []byte, result map[string]string) bool {
+	switch action {
+	case "register", "replace", "remove":
+		var request struct {
+			Approved string `json:"approved_plan_sha256"`
+		}
+		return json.Unmarshal(payload, &request) == nil && validPlanDigest(request.Approved) && result["plan_sha256"] == request.Approved
+	case "cert-issue", "cert-switch":
+		var request certificateChange
+		return json.Unmarshal(payload, &request) == nil && request.Method != "" && result["method"] == request.Method
+	}
+	return true
+}
+
 // 任务由同一 Manager 管理。读写互斥，避免 Windows 在替换快照时短暂拒绝并发打开。
 func (m *Manager) readJob(file string) (Job, error) {
 	m.jobFiles.RLock()
+	defer m.jobFiles.RUnlock()
+	return readJobFile(file)
+}
+
+func readJobFile(file string) (Job, error) {
 	b, err := os.ReadFile(file)
-	m.jobFiles.RUnlock()
 	var job Job
 	if err == nil {
 		err = json.Unmarshal(b, &job)
@@ -205,24 +224,43 @@ func (m *Manager) writeJob(file string, job Job) error {
 }
 
 func (m *Manager) saveJob(file string, job Job) {
-	if err := m.writeJob(file, job); err != nil {
+	m.jobFiles.Lock()
+	defer m.jobFiles.Unlock()
+	saveJobLocked(file, job)
+}
+
+func saveJobLocked(file string, job Job) {
+	if err := registry.WriteJSON(file, job, 0600); err != nil {
 		log.Printf("任务 %s 状态 %s 持久化失败: %v", job.ID, job.State, err)
 	}
 }
 func (m *Manager) release(id string) { m.mu.Lock(); delete(m.active, id); m.mu.Unlock() }
 
 func (m *Manager) refreshPlatformJob(ctx context.Context, job *Job) {
-	if job.Action != "update-self" || job.Result["request_id"] == "" || (job.State != "running" && job.State != "queued") {
+	id := job.Result["request_id"]
+	if job.Action != "update-self" || !managed.ValidSelfRequestID(id) || (job.State != "running" && job.State != "queued") {
 		return
 	}
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
 	var result map[string]string
-	if m.Runner.Call(ctx, "GET", "/managed/self/"+job.Result["request_id"], nil, &result) != nil {
+	if m.Runner.Call(ctx, "GET", "/managed/self/"+id, nil, &result) != nil {
 		return
 	}
 	state := result["state"]
 	if state != "succeeded" && state != "error" {
+		return
+	}
+	// 不在锁内等待 Runner。详情与审计可能同时查询，以先落盘的终态为准。
+	file := m.Store.Path("state", "manager", "jobs", job.ID+".json")
+	m.jobFiles.Lock()
+	defer m.jobFiles.Unlock()
+	current, err := readJobFile(file)
+	if err != nil || current.ID != job.ID || current.Result["request_id"] != id || current.Action != job.Action {
+		return
+	}
+	*job = current
+	if ctx.Err() != nil || (current.State != "running" && current.State != "queued") {
 		return
 	}
 	job.State = state
@@ -232,7 +270,7 @@ func (m *Manager) refreshPlatformJob(ctx context.Context, job *Job) {
 		job.Result["commit"] = commit
 	}
 	job.UpdatedAt = time.Now().UTC()
-	m.saveJob(m.Store.Path("state", "manager", "jobs", job.ID+".json"), *job)
+	saveJobLocked(file, *job)
 }
 
 func (m *Manager) recoverJobs() {
@@ -241,7 +279,7 @@ func (m *Manager) recoverJobs() {
 	files, _ := filepath.Glob(m.Store.Path("state", "manager", "jobs", "*.json"))
 	for _, file := range files {
 		if job, err := m.readJob(file); err == nil && (job.State == "running" || job.State == "queued") {
-			if job.Action == "update-self" && job.Result["request_id"] != "" {
+			if job.Action == "update-self" && managed.ValidSelfRequestID(job.Result["request_id"]) {
 				continue
 			}
 			job.State = "error"

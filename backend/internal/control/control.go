@@ -216,7 +216,7 @@ func (m *Manager) Admin() http.Handler {
 			httpapi.Fail(w, 404, "任务不存在")
 			return
 		}
-		if err != nil {
+		if err != nil || job.ID != id || !validAuditJob(job) {
 			httpapi.Fail(w, 500, "任务记录读取失败")
 			return
 		}

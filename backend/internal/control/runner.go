@@ -28,8 +28,16 @@ type certificateChange struct {
 	ApprovedPlan string `json:"approved_plan_sha256"`
 }
 
+func validPlanDigest(value string) bool {
+	if len(value) != 64 {
+		return false
+	}
+	_, err := hex.DecodeString(value)
+	return err == nil
+}
+
 func (p certificateChange) valid() bool {
-	if _, err := hex.DecodeString(p.ApprovedPlan); err != nil || len(p.ApprovedPlan) != 64 {
+	if !validPlanDigest(p.ApprovedPlan) {
 		return false
 	}
 	switch p.Method {
@@ -167,7 +175,7 @@ func RunnerHandler(service lifecycle.Service) http.Handler {
 		ctx, cancel := context.WithTimeout(r.Context(), 30*time.Minute)
 		defer cancel()
 		if p.Action == "cert-renew" {
-			if p.ID != "self" || len(p.ApprovedPlan) != 64 || p.Backup != "" {
+			if p.ID != "self" || !validPlanDigest(p.ApprovedPlan) || p.Backup != "" {
 				httpapi.Fail(w, 400, "证书目标无效")
 				return
 			}

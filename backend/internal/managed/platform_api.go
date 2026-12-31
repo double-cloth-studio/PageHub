@@ -61,6 +61,10 @@ func (s Service) executePlatform(ctx context.Context, p adapters.ExecutionPlan) 
 
 var requestIDPattern = regexp.MustCompile(`^[0-9]{1,32}$`)
 
+func ValidSelfRequestID(id string) bool {
+	return requestIDPattern.MatchString(id)
+}
+
 type selfReceipt struct {
 	ID     string `json:"id"`
 	State  string `json:"state"`
@@ -104,7 +108,7 @@ func (s Service) selfReceipt(id string) (selfReceipt, error) {
 }
 
 func (s Service) SelfResult(ctx context.Context, id string) (map[string]string, error) {
-	if !requestIDPattern.MatchString(id) {
+	if !ValidSelfRequestID(id) {
 		return nil, errors.New("独立更新请求 ID 无效")
 	}
 	result, err := s.selfReceipt(id)

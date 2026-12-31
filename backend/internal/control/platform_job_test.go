@@ -48,4 +48,21 @@ func TestPlatformJobSurvivesManagerRestart(t *testing.T) {
 	if err != nil || persisted.Result["state"] != actual.State || persisted.Result["commit"] != strings.Repeat("b", 40) || persisted.Result["request_id"] != "12345" {
 		t.Fatalf("终态与持久化收据不一致 %+v %v", persisted, err)
 	}
+	// 模拟审计读到旧快照后，任务详情已经确认了终态。
+	if err := registry.WriteJSON(store.Path("state", "self-results", "12345.json"), map[string]string{"state": "error"}, 0600); err != nil {
+		t.Fatal(err)
+	}
+	m.refreshPlatformJob(t.Context(), &job)
+	if job.State != persisted.State || !job.UpdatedAt.Equal(persisted.UpdatedAt) {
+		t.Fatalf("延迟查询覆盖已确认的终态 %+v", job)
+	}
+	job.ID = strings.Repeat("b", 32)
+	if err := registry.WriteJSON(file, job, 0600); err != nil {
+		t.Fatal(err)
+	}
+	response = httptest.NewRecorder()
+	handler.ServeHTTP(response, req)
+	if response.Code != 500 || strings.Contains(response.Body.String(), job.ID) {
+		t.Fatalf("详情接口接受了其他任务的记录 %d %s", response.Code, response.Body)
+	}
 }

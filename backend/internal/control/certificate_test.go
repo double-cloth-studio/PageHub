@@ -43,6 +43,7 @@ func TestCertificatePermissions(t *testing.T) {
 		{admin, read, "", true, 200},
 		{admin, renew, approval, false, 401},
 		{admin, renew, `{"confirm_id":"self","password":"x"}`, true, 400},
+		{admin, renew, strings.Replace(approval, strings.Repeat("a", 64), strings.Repeat("x", 64), 1), true, 400},
 		{admin, renew, strings.Replace(approval, "temporary-test-password", "wrong", 1), true, 401},
 		{admin, renew, approval, true, 202},
 		{m.Public(), issue, request, false, 404},

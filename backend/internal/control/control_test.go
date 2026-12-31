@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/double-cloth-studio/PageHub/backend/internal/httpapi"
 	"github.com/double-cloth-studio/PageHub/backend/internal/lifecycle"
 	"github.com/double-cloth-studio/PageHub/backend/internal/manifests"
 	"github.com/double-cloth-studio/PageHub/backend/internal/presentation"
@@ -40,6 +41,12 @@ func TestRunnerResponseBoundary(t *testing.T) {
 			_, _ = w.Write([]byte("null"))
 		case "/execute":
 			_, _ = w.Write([]byte("{}"))
+		case "/registrations/apply":
+			httpapi.JSON(w, 200, map[string]string{"state": "succeeded", "plan_sha256": strings.Repeat("a", 64)})
+		case "/certificate":
+			httpapi.JSON(w, 200, map[string]string{"state": "succeeded", "method": "import"})
+		case "/invalid-request":
+			httpapi.JSON(w, 200, map[string]string{"state": "running", "request_id": "invalid"})
 		default:
 			_, _ = w.Write([]byte(`{"state":"succeeded"} {}`))
 		}
@@ -67,6 +74,18 @@ func TestRunnerResponseBoundary(t *testing.T) {
 	m.executeJob(Job{ID: "job", AppID: "demo", Action: "start"}, file, "/execute", []byte(`{"id":"demo","action":"start"}`))
 	if job, err := m.readJob(file); err != nil || job.State != "error" || job.Error == "" {
 		t.Errorf("缺少执行结果时任务未报错 %+v %v", job, err)
+	}
+	for _, tc := range []struct{ action, endpoint, payload, want string }{
+		{"update-self", "/invalid-request", "{}", "error"},
+		{"cert-switch", "/certificate", `{"method":"auto"}`, "error"},
+		{"cert-switch", "/certificate", `{"method":"import"}`, "succeeded"},
+		{"register", "/registrations/apply", `{"approved_plan_sha256":"` + strings.Repeat("b", 64) + `"}`, "error"},
+		{"register", "/registrations/apply", `{"approved_plan_sha256":"` + strings.Repeat("a", 64) + `"}`, "succeeded"},
+	} {
+		m.executeJob(Job{ID: "job", Action: tc.action}, file, tc.endpoint, []byte(tc.payload))
+		if job, err := m.readJob(file); err != nil || job.State != tc.want {
+			t.Errorf("%s 未正确核对任务收据 %+v %v", tc.action, job, err)
+		}
 	}
 }
 
