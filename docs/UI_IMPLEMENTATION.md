@@ -82,7 +82,7 @@ Dock 在刷新、静态清单或读取失败时单独说明数据状态。已确
 
 项目空间的站点标志与「首页」共用返回操作。登录页和示例项目页的首页链接也在当前页打开。已登录的正式工作台在新标签页打开门户和应用，保留当前管理会话和草稿。GitHub 和在线示例在新标签页打开。
 
-按[开发指南](DEVELOPMENT.md)运行 `dev:ui` 使用八个演示项目，或用 `dev` 连接测试服务器。未保存资料时，门户和演示使用与[配置示例](../config/settings.example.json)一致的 PageHub 名称、像素风小马头像和签名「Explore. Build. Create.」，GitHub 按钮指向 GitHub 首页。签名中只有末尾句点使用品牌红，旧版默认签名在首页自动补齐句点。英文姓名使用 [Fraunces](https://github.com/google/fonts/tree/main/ofl/fraunces) 的拉丁字形，其他英文保留 Barlow。中文界面使用 [Noto Sans SC](https://github.com/google/fonts/tree/main/ofl/notosanssc) 的界面文案子集，缺字时由系统中文字体补足。字体和对应 OFL 许可证都位于 `frontend/public/assets/fonts/`，页面运行时无需访问外部字体或图片服务。
+按[开发指南](DEVELOPMENT.md)运行 `dev:ui` 使用八个演示项目，或用 `dev` 连接测试服务器。未保存资料时，门户和演示使用与[配置示例](../config/settings.example.json)一致的 PageHub 名称、像素风白马头像和签名「Explore. Build. Create.」，GitHub 按钮指向 GitHub 首页。签名中只有末尾句点使用品牌红，旧版默认签名在首页自动补齐句点。英文姓名使用 [Fraunces](https://github.com/google/fonts/tree/main/ofl/fraunces) 的拉丁字形，其他英文保留 Barlow。中文界面使用 [Noto Sans SC](https://github.com/google/fonts/tree/main/ofl/notosanssc) 的界面文案子集，缺字时由系统中文字体补足。字体和对应 OFL 许可证都位于 `frontend/public/assets/fonts/`，页面运行时无需访问外部字体或图片服务。
 
 ## 管理与展示配置
 
