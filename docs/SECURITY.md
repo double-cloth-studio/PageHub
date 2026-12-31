@@ -3,15 +3,17 @@
 ## 入口隔离
 
 - 共享路径属于同一 Origin。浏览器会将这些应用视为同源内容。审核所有脚本、镜像和依赖，敏感应用需要独立信任边界时应单独部署。隐藏卡片、Cookie Path 和离线审核仅控制展示或请求范围。
-- 共享网关拒绝 `/admin`，已启用的私有应用路由返回 403。管理入口仅绑定 `127.0.0.1`，经 SSH 转发使用。请勿将管理端口通过隧道公开。
-- Portal、网关和 Manager 不直接访问 Docker Socket。root Runner 通过 Docker CLI 执行有限操作。`/run/pagehub/runner.sock` 由系统用户组及文件权限保护。浏览器通过 Manager 或 Social 的 HTTP 接口访问服务。网关挂载公开 Manager 目录 `/run/pagehub-public` 和 Social 运行目录 `/run/pagehub-social`，配置仅向公开 Socket 转发。Social 管理 Socket 权限为 `0660`，需信任网关容器和宿主机管理员。
+- 共享网关开放 `/admin/` 密码登录。登录后，同源应用脚本也能代表浏览器发起管理请求。不要在同一 Origin 托管不可信内容。需要隔离时，在外层代理限制 `/admin` 和全部子路径，使用独立本机管理端。私有应用路由仍返回 403。本机管理端口仅绑定 `127.0.0.1`，请勿将该端口通过公网隧道公开。
+- Portal、网关和 Manager 不直接访问 Docker Socket。root Runner 通过 Docker CLI 执行有限操作。`/run/pagehub/runner.sock` 由系统用户组及文件权限保护。浏览器通过 Manager 或 Social 的 HTTP 接口访问服务。网关将目录请求转发到 `/run/pagehub-public/manager.sock`，将管理路径转发到独立的 `/run/pagehub-public/admin.sock`。后者与 Social 管理 Socket 权限均为 `0660`，需信任网关容器和宿主机管理员。网关只直接代理 Social 的公开 Socket。
 - 公开应用接口只返回目录字段及粗粒度状态。管理代理向 Social 转发时移除 Authorization、CSRF 和管理员 Cookie，公共请求只传递访客 Cookie。公开网关覆盖 `X-PageHub-Client`，不可直接信任浏览器提交的地址。
 
 直连模式只将 HTTPS 请求转发到本机公开网关。Linux 和 WSL 2 的穿透模式由 SakuraFrp 控制台决定实际转发目标，需在控制台核对网关地址与端口。隧道 ID 和访问密钥保存在安装目录的 `secrets/natfrp.env`，文件由 root 持有，权限为 `0600`。预切换期间两个入口都可能接受公网请求。更换密钥前执行 `pagehub mode server` 或 `pagehub mode local` 停止隧道。不要在项目配置、公开目录或浏览器中传递隧道密钥。
 
 ## 凭据与输入
 
-管理密码通过 `sudo pagehub admin set-password` 交互设置，要求 12–256 字节。以 Argon2id、随机盐和版本号保存。每个来源十分钟内最多五次失败尝试。会话最多 100 个，有效期 30 分钟，Cookie 使用 HttpOnly 和 SameSite=Strict，在 TLS 下设置 Secure。会话的读写请求均校验 `X-CSRF-Token` 和来源。Host 限于回环地址或 localhost，存在 Origin 时必须同源。重启 Manager 撤销内存会话。
+管理密码通过 `sudo pagehub admin set-password` 交互设置，要求 12–256 字节。以 Argon2id、随机盐和版本号保存。每个来源十分钟内最多五次失败尝试。上游代理或隧道可能使多个用户共用同一来源。公网管理要求配置的 HTTPS 地址与实际 Host、Origin 匹配，代理须保留主机名和外部端口。只有回环地址允许 HTTP。会话的管理读写请求均校验来源和 `X-CSRF-Token`，登录及恢复接口见[管理凭据](API.md#管理凭据)。
+
+登录会话最多 100 个，从登录时起七天有效，绑定登录网址，恢复不续期。Cookie 限定在 `/admin/api`，使用 HttpOnly 和 SameSite=Strict，HTTPS 入口设置 Secure。Manager 将会话 ID 摘要、CSRF 值、来源、到期时间与密码盐原子写入权限为 `0600` 的 `state/manager/sessions.json`。正常重启保留有效会话，重设密码后重启使原会话失效。退出登录撤销当前会话。整机迁移包不含登录会话。
 
 兼容 Token 位于安装目录的 `secrets/admin.token`，替换后新请求立即使用新值。前端在内存中使用 Token 或 CSRF 值，会话 ID 由浏览器以 HttpOnly Cookie 发送。托管维护操作另需管理员密码和目标 ID。请勿在 URL、日志、命令历史、截图或版本库中保留凭据。配置、快照、Compose 审批内容与备份可能含敏感值，按需授权并单独保管。
 

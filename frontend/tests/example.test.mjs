@@ -34,7 +34,12 @@ test("静态示例在标签页内完成管理、展示和弹幕操作，刷新�
     for (const key of ["managed", "commit", "driver", "image", "npmScript", "visibility", "github"]) assert.ok(!(key in app));
   }
   await assert.rejects(request("/admin/api/apps"), { status: 401 });
-  const { csrf } = await request("/admin/api/session", "", "POST", signal, { password: "example" });
+  const session = "/admin/api/session";
+  assert.deepEqual(await request(session), { expiresInMs: 0 });
+  await assert.rejects(request(session, "", "POST", signal, { password: "" }), { status: 401 });
+  const { csrf } = await request(session, "", "POST", signal, { password: "任意演示密码" });
+  assert.ok((await request(session)).expiresInMs > 0);
+  assert.deepEqual(await request(session + "/restore", "", "POST"), { csrf, allowToken: false });
   const auth = "session:" + csrf;
   const { entries } = await loadCatalog(auth, signal);
   const gallery = entries.find(a => a.id === "gallery");
@@ -211,6 +216,9 @@ test("静态示例在标签页内完成管理、展示和弹幕操作，刷新�
   assert.equal((await read("/_pagehub/social/messages")).enabled, true);
   assert.equal((await read("/_pagehub/api/apps/notes/status")).state, "stopped");
   assert.equal((await read("/_pagehub/api/apps")).length, 10);
+  await request(session + "/logout", auth, "POST");
+  assert.deepEqual(await request(session), { expiresInMs: 0 });
+  await assert.rejects(request("/admin/api/apps", auth), { status: 401 });
   assert.equal(fetch.mock.callCount(), 0);
 });
 

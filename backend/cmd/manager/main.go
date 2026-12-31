@@ -36,7 +36,7 @@ func main() {
 			if err = auth.SetPassword(store.Path("secrets", "admin-password.json"), strings.TrimSpace(password)); err != nil {
 				log.Fatal(err)
 			}
-			fmt.Println("管理密码已更新，重启 Manager 将撤销现有会话")
+			fmt.Println("管理密码已更新，重启 Manager 后旧会话将失效")
 		case "approve-offline":
 			if len(os.Args) != 4 {
 				log.Fatal("用法: pagehub-manager approve-offline <app-id> <验收记录.json>")
@@ -72,6 +72,9 @@ func main() {
 		return
 	}
 	m := control.Manager{Store: registry.Store{Root: root}, Runner: control.RunnerClient{Socket: "/run/pagehub/runner.sock"}, TokenFile: filepath.Join(root, "secrets", "admin.token"), Frontend: filepath.Join(root, "current", "frontend", "dist"), PublicOrigin: os.Getenv("PAGEHUB_PUBLIC_ORIGIN")}
+	if err := m.Sessions.LoadSessions(m.Store.Path("state", "manager", "sessions.json"), m.Store.Path("secrets", "admin-password.json")); err != nil {
+		log.Printf("未恢复管理会话: %v", err)
+	}
 	listener, err := httpapi.UnixListener("/run/pagehub-public/manager.sock", 0666)
 	if err != nil {
 		log.Fatal(err)
@@ -79,6 +82,14 @@ func main() {
 	go func() {
 		server := &http.Server{Handler: m.Public(), ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 30 * time.Second, WriteTimeout: 30 * time.Second, IdleTimeout: 60 * time.Second}
 		log.Fatal(server.Serve(listener))
+	}()
+	gateway, err := httpapi.UnixListener("/run/pagehub-public/admin.sock", 0660)
+	if err != nil {
+		log.Fatal(err)
+	}
+	go func() {
+		server := &http.Server{Handler: m.GatewayAdmin(), ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 30 * time.Second, WriteTimeout: 30 * time.Second, IdleTimeout: 60 * time.Second, MaxHeaderBytes: 16384}
+		log.Fatal(server.Serve(gateway))
 	}()
 	port := os.Getenv("PAGEHUB_ADMIN_PORT")
 	if port == "" {

@@ -25,6 +25,22 @@ test("演示服务隔离公开与管理接口，并通过任务 ID 查询终态"
     for (const field of ["managed", "commit", "image", "driver"]) assert.ok(!(field in app));
   }
   assert.equal((await call("/admin/api/apps")).status, 401);
+  const session = "/admin/api/session";
+  const restore = (Cookie) => call(session + "/restore", { method: "POST", headers: { Cookie } });
+  assert.equal((await (await restore("")).json()).csrf, "");
+  const login = await call(session, { method: "POST", body: '{"password":"test-only"}' });
+  const cookie = login.headers.get("set-cookie");
+  assert.match(cookie, /HttpOnly; SameSite=Strict; Max-Age=604800/);
+  const Cookie = cookie.split(";")[0];
+  const { csrf } = await login.json();
+  assert.equal((await (await restore(Cookie)).json()).csrf, csrf);
+  assert.equal((await call("/admin/api/apps", { headers: { Cookie } })).status, 401);
+  const auth = { Cookie, "X-CSRF-Token": csrf };
+  assert.equal((await call("/admin/api/apps", { headers: auth })).status, 200);
+  const logout = await call(session + "/logout", { method: "POST", headers: auth });
+  assert.match(logout.headers.get("set-cookie"), /Max-Age=0/);
+  assert.equal((await (await restore(Cookie)).json()).csrf, "");
+  assert.equal((await call("/admin/api/apps", { headers: auth })).status, 401);
   assert.equal(
     (await call("/admin/api/portal", { method: "PUT", headers, body: "null" })).status,
     400,

@@ -93,4 +93,4 @@ flock -u 9
 systemctl start pagehub.service
 if [[ -n "$config_file" ]]; then runner desired apply -c "$config_file" "${apply_options[@]}"; fi
 select_entry
-log "安装完成，管理员 Token 保存在 secrets/admin.token，请通过 SSH 转发 $PAGEHUB_ADMIN_PORT 端口访问 /admin/"
+log '安装完成。请在部署主机运行 sudo pagehub admin set-password 设置密码，然后从首页右上角的「项目管理」登录。'

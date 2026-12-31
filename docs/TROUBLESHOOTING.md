@@ -19,9 +19,9 @@ curl -fsS --max-time 5 http://127.0.0.1:8091/_pagehub/api/health
 | 网关或首页失败 | 运行 `sudo docker info` 和 `sudo docker network inspect pagehub-ingress`，检查本地镜像、端口占用和 `sudo pagehub logs gateway`、`sudo pagehub logs portal` |
 | 本机健康，公网失败 | 核对外部 HTTPS 代理、SakuraFrp 隧道目标、Host、端口和公开 Origin |
 | 主页可见，应用返回 503 | 检查应用是否主动停止、是否采用手动启动策略，再核对 `sudo pagehub logs my-app`、容器端口、入口路径与共享网络 |
-| 应用或管理入口返回 403 | 私有应用及管理路径在公开网关受限。管理端请通过 SSH 隧道访问，外部应用检查原部署访问策略 |
+| 应用或管理入口返回 403 | 私有应用在网关受限。管理页请核对 HTTPS 地址、外部端口、代理转发的 Host 和 Origin 是否与 `public_origin` 一致，并确认网关已升级。也可经 SSH 转发独立本机管理端 |
 | 目录状态未知，管理台不可用 | 主页可读取静态快照。分别检查 `sudo pagehub logs manager`、`sudo pagehub logs runner` 以及 `/run/pagehub-public` 和 `/run/pagehub` 套接字权限 |
-| 管理台提示会话过期 | 通过本机或 SSH 转发重新登录。维护操作返回 401 时核对二次确认密码，提交后断线先查询任务记录 |
+| 管理台提示会话过期 | 从「项目管理」重新登录。密码会话七天到期，换网址、清除 Cookie 或重新设置密码后需要重新登录。维护操作返回 401 时核对二次确认密码，提交后断线先查询任务记录 |
 | 保存展示配置返回 409 | 保留草稿，核对其他管理员的修改。确认放弃草稿后重新加载，再合并需要的内容 |
 | 仅弹幕异常 | 检查 `sudo pagehub logs social`、`/run/pagehub-social/public.sock` 和 `state/social` 所属用户及可用空间 |
 | 任务与审计提示记录不完整 | 分页结果只统计可读记录。检查 Runner 连接和 `state/manager/jobs`、`state/manager/audit`、`state/operations` 中的文件权限与格式，保留异常记录供核对 |

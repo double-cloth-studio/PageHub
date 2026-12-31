@@ -1034,10 +1034,12 @@
 .demo-hint svg { color: var(--warning); }
 .demo-hint span { grid-column: 1/-1; font-size: 12px; color: var(--muted); }
 .demo-hint + .logout { margin-top: 8px; }
+.logout + .logout { margin-top: 0; }
 .demo-mobile { display: none; }
 @media (max-width: 960px) {
   .demo-hint { display: none; }
   .demo-hint + .logout { margin-top: 0; }
+  .admin-dashboard nav .demo-hint + .logout { display: none; }
   .demo-mobile {
     display: block;
     order: 2;

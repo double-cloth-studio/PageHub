@@ -118,10 +118,10 @@ sudo pagehub apply --adopt
 ```bash
 # 服务端
 sudo pagehub admin set-password
-# 工作站，端口按实际配置替换
+# 可选，在工作站转发独立的本机管理端，端口按实际配置替换
 ssh -N -L 8091:127.0.0.1:8091 user@server
 ```
 
-访问 `http://127.0.0.1:8091/admin/`。应用的“打开”按钮前往公开 Origin 和应用路径。维护操作要求管理员密码与目标 ID，更新平台使用 `self`。应用条目支持 `description` 和 `icon_path`，图标使用门户 `/assets/` 下的同源图片。已保存展示布局时，可在“编辑展示”中添加新应用或覆盖展示字段。操作接口和任务查询见 [API](API.md)。
+从 HTTPS 首页点击「项目管理」，或访问本机 `http://127.0.0.1:8091/admin/`。应用的“打开”按钮前往公开 Origin 和应用路径。维护操作要求管理员密码与目标 ID，更新平台使用 `self`。应用条目支持 `description` 和 `icon_path`，图标使用门户 `/assets/` 下的同源图片。已保存展示布局时，可在“编辑展示”中添加新应用或覆盖展示字段。操作接口和任务查询见 [API](API.md)。
 
 按[容器集成步骤](TESTING.md#容器集成)准备独立 Docker Engine 和测试容器。在容器内运行 `/workspace/tests/integration/run.sh --managed-only` 可单独验证托管流程。`PAGEHUB_TEST_DIARY_IMAGE` 指定日记镜像，`PAGEHUB_TEST_DIARY_SOURCE` 指向容器内同版本的只读源码目录。实机验证项目见[发布验收](TESTING.md#发布验收)。

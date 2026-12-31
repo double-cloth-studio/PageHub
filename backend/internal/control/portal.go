@@ -18,6 +18,11 @@ import (
 )
 
 func (m *Manager) portalRoutes(mux *http.ServeMux) {
+	// 首页只需判断锁的状态，CSRF 只在进入管理页时返回。
+	mux.HandleFunc("GET /admin/api/session", func(w http.ResponseWriter, r *http.Request) {
+		session, _ := m.Sessions.Resume(r)
+		httpapi.JSON(w, 200, map[string]int64{"expiresInMs": max(0, time.Until(session.Expires).Milliseconds())})
+	})
 	mux.HandleFunc("POST /admin/api/session", func(w http.ResponseWriter, r *http.Request) {
 		if !auth.SafeOrigin(r) {
 			httpapi.Fail(w, 403, "请求来源不允许")
@@ -30,20 +35,31 @@ func (m *Manager) portalRoutes(mux *http.ServeMux) {
 			httpapi.Fail(w, 400, "密码请求无效")
 			return
 		}
-		id, csrf, err := m.Sessions.Login(m.Store.Path("secrets", "admin-password.json"), body.Password, r.RemoteAddr)
+		id, csrf, err := m.Sessions.Login(m.Store.Path("secrets", "admin-password.json"), body.Password, r)
 		if err != nil {
 			httpapi.Fail(w, 401, err.Error())
 			return
 		}
-		auth.Cookie(w, r, id, 1800)
+		auth.Cookie(w, r, id)
 		httpapi.JSON(w, 200, map[string]string{"csrf": csrf})
+	})
+	mux.HandleFunc("POST /admin/api/session/restore", func(w http.ResponseWriter, r *http.Request) {
+		if !auth.SafeOrigin(r) {
+			httpapi.Fail(w, 403, "请求来源不允许")
+			return
+		}
+		session, _ := m.Sessions.Resume(r)
+		httpapi.JSON(w, 200, map[string]any{"csrf": session.CSRF, "allowToken": auth.LocalAccess(r)})
 	})
 	mux.HandleFunc("POST /admin/api/session/logout", func(w http.ResponseWriter, r *http.Request) {
 		if !m.authorized(w, r) {
 			return
 		}
-		m.Sessions.Logout(r)
-		auth.Cookie(w, r, "", -1)
+		auth.Cookie(w, r, "")
+		if err := m.Sessions.Logout(r); err != nil {
+			httpapi.Fail(w, 503, "未能保存注销状态")
+			return
+		}
 		httpapi.JSON(w, 200, map[string]bool{"ok": true})
 	})
 	mux.HandleFunc("GET /admin/api/portal", func(w http.ResponseWriter, r *http.Request) {

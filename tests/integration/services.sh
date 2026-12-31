@@ -33,6 +33,9 @@ curl -fsS --unix-socket /run/pagehub/runner.sock http://localhost/managed/operat
 public_socket=/run/pagehub-public/manager.sock
 curl -fsS --unix-socket "$public_socket" http://localhost/_pagehub/api/apps | grep -Fxq '[]'
 [[ "$(curl -sS --unix-socket "$public_socket" -o /dev/null -w '%{http_code}' http://localhost/admin/api/apps)" == 404 ]]
+gateway_socket=/run/pagehub-public/admin.sock
+[[ "$(curl -sS --unix-socket "$gateway_socket" -H 'Authorization: Bearer test-only' -o /dev/null -w '%{http_code}' "$PAGEHUB_PUBLIC_ORIGIN/admin/api/apps")" == 401 ]]
+curl -fsS --unix-socket "$gateway_socket" -H "Origin: $PAGEHUB_PUBLIC_ORIGIN" -X POST "$PAGEHUB_PUBLIC_ORIGIN/admin/api/session/restore" | grep -q '"allowToken":false'
 # 无 Caddy 时，通过 Manager 的同源代理访问公开接口，Social 使用独立的公开 Origin。
 PAGEHUB_GATEWAY_PORT="$PAGEHUB_ADMIN_PORT" python3 tests/integration/ui_verify.py
 kill "$social"

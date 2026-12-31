@@ -1,7 +1,9 @@
 package auth
 
 import (
+	"context"
 	"crypto/rand"
+	"crypto/sha256"
 	"crypto/subtle"
 	"encoding/base64"
 	"encoding/json"
@@ -17,6 +19,8 @@ import (
 	"golang.org/x/crypto/argon2"
 )
 
+const SessionLifetime = 7 * 24 * time.Hour
+
 type Password struct {
 	Salt    string `json:"salt"`
 	Hash    string `json:"hash"`
@@ -25,6 +29,8 @@ type Password struct {
 type Session struct {
 	CSRF    string
 	Expires time.Time
+	Origin  string
+	Salt    string
 }
 type attempt struct {
 	Count int
@@ -34,6 +40,7 @@ type Store struct {
 	mu       sync.Mutex
 	verifyMu sync.Mutex
 	sessions map[string]Session
+	file     string
 	attempts map[string]attempt
 }
 
@@ -55,6 +62,11 @@ func SetPassword(path, password string) error {
 
 // VerifyPassword 串行运行 Argon2，独立于已登录会话的读取和注销。
 func (s *Store) VerifyPassword(file, password, remote string) error {
+	_, err := s.verifyPassword(file, password, remote)
+	return err
+}
+
+func (s *Store) verifyPassword(file, password, remote string) (string, error) {
 	s.verifyMu.Lock()
 	defer s.verifyMu.Unlock()
 	if s.attempts == nil {
@@ -69,35 +81,85 @@ func (s *Store) VerifyPassword(file, password, remote string) error {
 	}
 	a := s.attempts[host]
 	if a.Count >= 5 || (a.Count == 0 && len(s.attempts) >= 1024) {
-		return errors.New("登录尝试过多，请在十分钟后重试")
+		return "", errors.New("登录尝试过多，请在十分钟后重试")
 	}
 	if a.Count == 0 {
 		a.Since = now
 	}
 	a.Count++
 	s.attempts[host] = a
-	data, err := os.ReadFile(file)
+	stored, err := readPassword(file)
 	if err != nil {
-		return errors.New("尚未设置管理密码，请使用本机命令设置或选择兼容 Token")
-	}
-	var stored Password
-	if json.Unmarshal(data, &stored) != nil || stored.Version != 1 {
-		return errors.New("密码配置无效")
+		return "", err
 	}
 	expected, err := base64.RawStdEncoding.DecodeString(stored.Hash)
 	if err != nil || len(expected) != 32 || len(password) > 256 {
-		return errors.New("密码验证失败")
+		return "", errors.New("密码验证失败")
 	}
 	hash := argon2.IDKey([]byte(password), []byte(stored.Salt), 3, 64*1024, 2, 32)
 	if subtle.ConstantTimeCompare(hash, expected) != 1 {
-		return errors.New("密码验证失败")
+		return "", errors.New("密码验证失败")
 	}
 	delete(s.attempts, host)
+	return stored.Salt, nil
+}
+
+func readPassword(file string) (Password, error) {
+	var stored Password
+	data, err := os.ReadFile(file)
+	if err != nil {
+		return stored, errors.New("尚未设置管理员密码，请在部署主机运行 sudo pagehub admin set-password")
+	}
+	if json.Unmarshal(data, &stored) != nil || stored.Version != 1 || stored.Salt == "" {
+		return stored, errors.New("密码配置无效")
+	}
+	return stored, nil
+}
+
+// LoadSessions 仅在 Manager 启动时调用。重设密码会生成新盐，旧登录无法恢复。
+func (s *Store) LoadSessions(file, passwordFile string) error {
+	s.file = file
+	data, err := os.ReadFile(file)
+	if os.IsNotExist(err) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	var saved map[string]Session
+	if err := json.Unmarshal(data, &saved); err != nil {
+		return err
+	}
+	stored, err := readPassword(passwordFile)
+	if err != nil {
+		return err
+	}
+	now := time.Now()
+	for key, session := range saved {
+		if session.Salt != stored.Salt || session.CSRF == "" || !now.Before(session.Expires) {
+			delete(saved, key)
+		}
+	}
+	s.sessions = saved
 	return nil
 }
 
-func (s *Store) Login(file, password, remote string) (string, string, error) {
-	if err := s.VerifyPassword(file, password, remote); err != nil {
+func (s *Store) save() error {
+	if s.file == "" {
+		return nil
+	}
+	return registry.WriteJSON(s.file, s.sessions, 0600)
+}
+
+// 服务端只保存随机会话 ID 的摘要。
+func sessionKey(id string) string {
+	sum := sha256.Sum256([]byte(id))
+	return base64.RawURLEncoding.EncodeToString(sum[:])
+}
+
+func (s *Store) Login(file, password string, r *http.Request) (string, string, error) {
+	salt, err := s.verifyPassword(file, password, r.RemoteAddr)
+	if err != nil {
 		return "", "", err
 	}
 	s.mu.Lock()
@@ -107,7 +169,7 @@ func (s *Store) Login(file, password, remote string) (string, string, error) {
 	}
 	now := time.Now()
 	for key, value := range s.sessions {
-		if now.After(value.Expires) {
+		if !now.Before(value.Expires) {
 			delete(s.sessions, key)
 		}
 	}
@@ -115,46 +177,104 @@ func (s *Store) Login(file, password, remote string) (string, string, error) {
 		return "", "", errors.New("管理会话已达上限")
 	}
 	id, csrf := random(), random()
-	s.sessions[id] = Session{CSRF: csrf, Expires: now.Add(30 * time.Minute)}
+	key := sessionKey(id)
+	s.sessions[key] = Session{CSRF: csrf, Expires: now.Add(SessionLifetime), Origin: requestOrigin(r), Salt: salt}
+	if err := s.save(); err != nil {
+		delete(s.sessions, key)
+		return "", "", errors.New("无法保存登录状态")
+	}
 	return id, csrf, nil
 }
-func SafeOrigin(r *http.Request) bool {
+
+type gatewayOriginKey struct{}
+
+func requestOrigin(r *http.Request) string {
+	if origin, ok := r.Context().Value(gatewayOriginKey{}).(string); ok {
+		return origin
+	}
+	if r.TLS != nil {
+		return "https://" + r.Host
+	}
+	return "http://" + r.Host
+}
+
+func loopback(r *http.Request) bool {
 	host := r.Host
 	if parsed, _, err := net.SplitHostPort(host); err == nil {
 		host = parsed
 	}
-	if host != "localhost" && host != "127.0.0.1" && host != "::1" {
+	return host == "localhost" || host == "127.0.0.1" || host == "::1" || host == "[::1]"
+}
+
+// 网关前的 TLS 可能由外部代理终止。只使用部署时指定的公开地址，不信任转发协议头。
+func GatewayRequest(r *http.Request, publicOrigin string) (*http.Request, bool) {
+	origin := "https://" + r.Host
+	if !strings.EqualFold(origin, strings.TrimSuffix(publicOrigin, ":443")) {
+		if !loopback(r) {
+			return nil, false
+		}
+		origin = "http://" + r.Host
+	}
+	r = r.WithContext(context.WithValue(r.Context(), gatewayOriginKey{}, origin))
+	if r.Method != http.MethodGet && r.Method != http.MethodHead && r.Header.Get("Origin") == "" {
+		return nil, false
+	}
+	return r, SafeOrigin(r)
+}
+
+func SafeOrigin(r *http.Request) bool {
+	if r.Context().Value(gatewayOriginKey{}) == nil && !loopback(r) {
 		return false
 	}
-	scheme := "http"
-	if r.TLS != nil {
-		scheme = "https"
-	}
 	origin := r.Header.Get("Origin")
-	return (origin == "" || origin == scheme+"://"+r.Host) && r.Header.Get("Sec-Fetch-Site") != "cross-site"
+	return (origin == "" || origin == requestOrigin(r)) && r.Header.Get("Sec-Fetch-Site") != "cross-site"
+}
+
+func LocalAccess(r *http.Request) bool {
+	return r.Context().Value(gatewayOriginKey{}) == nil && loopback(r)
+}
+
+func (s *Store) Resume(r *http.Request) (Session, bool) {
+	cookie, err := r.Cookie("pagehub_admin")
+	if err != nil || !SafeOrigin(r) {
+		return Session{}, false
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	key := sessionKey(cookie.Value)
+	value, ok := s.sessions[key]
+	if !ok || !time.Now().Before(value.Expires) {
+		delete(s.sessions, key)
+		return Session{}, false
+	}
+	if value.Origin != requestOrigin(r) {
+		return Session{}, false
+	}
+	return value, true
 }
 
 func (s *Store) Authorized(r *http.Request) bool {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	cookie, err := r.Cookie("pagehub_admin")
-	if err != nil {
-		return false
-	}
-	value, ok := s.sessions[cookie.Value]
-	if !ok || time.Now().After(value.Expires) {
-		delete(s.sessions, cookie.Value)
-		return false
-	}
-	return SafeOrigin(r) && subtle.ConstantTimeCompare([]byte(value.CSRF), []byte(r.Header.Get("X-CSRF-Token"))) == 1
+	session, ok := s.Resume(r)
+	return ok && subtle.ConstantTimeCompare([]byte(session.CSRF), []byte(r.Header.Get("X-CSRF-Token"))) == 1
 }
-func (s *Store) Logout(r *http.Request) {
+
+func (s *Store) Logout(r *http.Request) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if cookie, err := r.Cookie("pagehub_admin"); err == nil {
-		delete(s.sessions, cookie.Value)
+		delete(s.sessions, sessionKey(cookie.Value))
+		return s.save()
 	}
+	return nil
 }
-func Cookie(w http.ResponseWriter, r *http.Request, value string, maxAge int) {
-	http.SetCookie(w, &http.Cookie{Name: "pagehub_admin", Value: strings.TrimSpace(value), Path: "/", HttpOnly: true, Secure: r.TLS != nil, SameSite: http.SameSiteStrictMode, MaxAge: maxAge})
+
+func Cookie(w http.ResponseWriter, r *http.Request, value string) {
+	maxAge := int(SessionLifetime.Seconds())
+	if value == "" {
+		maxAge = -1
+	}
+	http.SetCookie(w, &http.Cookie{
+		Name: "pagehub_admin", Value: value, Path: "/admin/api", MaxAge: maxAge,
+		HttpOnly: true, Secure: strings.HasPrefix(requestOrigin(r), "https://"), SameSite: http.SameSiteStrictMode,
+	})
 }

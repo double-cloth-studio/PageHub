@@ -6,6 +6,7 @@ import (
 	"crypto/subtle"
 	"encoding/hex"
 	"errors"
+	"net"
 	"net/http"
 	"os"
 	"strings"
@@ -36,6 +37,26 @@ type Manager struct {
 
 func (m *Manager) Public() http.Handler {
 	return m.public("")
+}
+
+// GatewayAdmin 仅服务门户登录页和管理 API。网关不能使用本机的兼容 Token。
+func (m *Manager) GatewayAdmin() http.Handler {
+	admin := m.Admin()
+	mux := http.NewServeMux()
+	mux.Handle("GET /admin", admin)
+	mux.Handle("GET /admin/{$}", admin)
+	mux.HandleFunc("/admin/api/", func(w http.ResponseWriter, r *http.Request) {
+		r, ok := auth.GatewayRequest(r, m.PublicOrigin)
+		if !ok {
+			httpapi.Fail(w, 403, "请通过配置的 HTTPS 地址或本机入口登录")
+			return
+		}
+		r.Header.Del("Authorization")
+		// 只读取网关覆盖后的连接地址，登录及敏感操作共用密码尝试限制。
+		r.RemoteAddr = net.JoinHostPort(r.Header.Get("X-PageHub-Client"), "0")
+		admin.ServeHTTP(w, r)
+	})
+	return mux
 }
 
 func writeCatalog(w http.ResponseWriter, apps []presentation.AppEntry, origin string) {
@@ -113,15 +134,19 @@ func (m *Manager) authorized(w http.ResponseWriter, r *http.Request) bool {
 	if m.Sessions.Authorized(r) {
 		return true
 	}
+	value, bearer := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
+	if !bearer || value == "" || !auth.LocalAccess(r) {
+		httpapi.Fail(w, 401, "需要管理员凭据")
+		return false
+	}
 	b, err := os.ReadFile(m.TokenFile)
 	if err != nil {
 		httpapi.Fail(w, 503, "管理凭据不可用")
 		return false
 	}
-	value, bearer := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
 	provided := sha256.Sum256([]byte(value))
 	expected := sha256.Sum256([]byte(strings.TrimSpace(string(b))))
-	if !bearer || value == "" || subtle.ConstantTimeCompare(provided[:], expected[:]) != 1 {
+	if subtle.ConstantTimeCompare(provided[:], expected[:]) != 1 {
 		httpapi.Fail(w, 401, "需要管理员凭据")
 		return false
 	}
@@ -212,7 +237,11 @@ func (m *Manager) Admin() http.Handler {
 	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Security-Policy", "default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; connect-src 'self'; frame-ancestors 'none'; base-uri 'self'")
 		if r.URL.Path == "/admin" || r.URL.Path == "/admin/" {
+			w.Header().Set("Cache-Control", "no-store")
 			r.URL.Path = "/"
+		} else if strings.HasPrefix(r.URL.Path, "/admin/api/") {
+			httpapi.Fail(w, 404, "管理接口不存在")
+			return
 		}
 		fs.ServeHTTP(w, r)
 	})

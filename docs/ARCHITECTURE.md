@@ -24,7 +24,7 @@
 ## 三条主路径
 
 1. **公开访问。** 共享网关通过 `pagehub-ingress` 连接 Portal 和应用 Web 服务，静态站点直接读取只读挂载。Manager 接受公开清单与状态请求，向 Runner 查询实际状态。公开清单请求失败时，门户读取网关静态清单，显示状态未知并暂停逐项探测。管理清单只从已鉴权的 Manager 获取。弹幕使用独立连接。
-2. **管理操作。** 浏览器经 SSH 转发访问 Manager。通过会话或 Token 鉴权后，Manager 持久化排队记录，向 Runner 提交含应用指纹的执行计划。Runner 复核登记与授权。CLI 直接调用同一 Runner 二进制。Manager 原子保存任务快照。重启时标记中断任务，有独立请求 ID 的平台更新通过收据确认终态。查询取消或服务状态读取失败时保留待确认状态。
+2. **管理操作。** 门户经网关的独立管理 Socket 访问 Manager，使用密码会话鉴权。本机回环管理端另支持兼容 Token。鉴权后，Manager 持久化排队记录，向 Runner 提交含应用指纹的执行计划。Runner 复核登记与授权。CLI 直接调用同一 Runner 二进制。Manager 原子保存任务快照。重启时标记中断任务，有独立请求 ID 的平台更新通过收据确认终态。查询取消或服务状态读取失败时保留待确认状态。
 3. **版本切换。** 按需依次获取平台锁、应用锁、路由锁。路由锁内重新加载登记，复核版本、项目名和路径。候选路由通过验证后发布，失败时尝试恢复原配置与快照。多个应用逐项提交，已完成项保留。操作中断后的实际状态由 `pagehub status`、`doctor` 和收据确认。
 
 ## 默认文件布局
@@ -38,6 +38,7 @@
 | `apps/<id>/releases/<摘要>`、`apps/<id>/restores/` | 发行内容和独立静态恢复目录 |
 | `gateway/Caddyfile`、`gateway/public/catalog.json` | 路由与公开静态快照 |
 | `state/manager/{jobs,audit}`、`state/operations`、`state/self-results` | Manager 任务、审计及独立运维收据 |
+| `state/manager/sessions.json` | 七天有效的管理会话记录，仅 Manager 读写 |
 | `state/portal`、`state/offline`、`state/social/messages.db` | 展示配置、版本审核与弹幕 |
 | `secrets/`、`backups/` | 受限凭据和备份，独立于代码发行目录 |
 

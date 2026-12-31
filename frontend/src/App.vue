@@ -20,8 +20,6 @@ import type { Message } from "./features/social/messages";
 import Icon from "./ui/Icon.vue";
 import { assetUrl, defaultPresentation, type Presentation } from "./models/presentation";
 import Brand from "./ui/Brand.vue";
-import Modal from "./ui/Modal.vue";
-import ToastStack from "./ui/ToastStack.vue";
 import "./ui/portal.css";
 import type { Direction } from "./features/snake/engine";
 import { isExample, loadCatalog, refreshStatuses, request, sessionExpired } from "./api/client";
@@ -29,10 +27,9 @@ import type { AppEntry } from "./models/app";
 
 type DashboardModule = typeof import("./features/admin/AdminDashboard.vue");
 const AdminDashboard = shallowRef<DashboardModule["default"]>();
-const exampleFeedback = ref<InstanceType<typeof ToastStack>>();
 let dashboardLoad: Promise<DashboardModule | null> | undefined;
 
-// 预载和登录共用加载结果。样式下载失败后，重复导入可能跳过样式检查，需刷新后重试。
+// 样式下载失败后，重复导入可能跳过样式检查，需刷新后重试。
 function prepareDashboard() {
   dashboardLoad ??= import("./features/admin/AdminDashboard.vue").catch(() => null);
   return dashboardLoad;
@@ -67,6 +64,9 @@ const hero = ref<HTMLElement>();
 const flights = ref<HTMLElement>();
 const credentialField = ref<HTMLInputElement>();
 const loginBusy = ref(false);
+const restoring = ref(false);
+const restoreError = ref("");
+const allowToken = ref(false);
 const loginMethod = ref("password");
 
 const score = ref(0);
@@ -113,8 +113,13 @@ const apps = ref<AppEntry[]>([]);
 const tokenInput = ref("");
 const token = ref("");
 const adminMode = computed(() =>
-  isExample ? !!token.value : /^\/admin\/?$/.test(location.pathname),
+  isExample ? mode.value === "ADMIN_AUTH_ENTRY" || !!token.value : /^\/admin\/?$/.test(location.pathname),
 );
+const unlocked = ref(false);
+const entryTitle = computed(() => unlocked.value ? "项目管理，免密进入" : "项目管理，需要密码");
+let lockTimer: ReturnType<typeof setTimeout> | undefined;
+let lockCheck = 0;
+let sessionChannel: BroadcastChannel | undefined;
 const loading = ref(false);
 const notice = ref("");
 const error = ref("");
@@ -127,7 +132,7 @@ let disposed = false;
 const lifetime = new AbortController();
 const authOpen = computed(() => mode.value === "ADMIN_AUTH_ENTRY");
 watch(
-  authOpen,
+  () => authOpen.value && !restoring.value && !restoreError.value,
   (open) => {
     if (open && adminMode.value) credentialField.value?.focus();
   },
@@ -177,29 +182,69 @@ async function refresh(force = false) {
   }
 }
 
-async function login() {
-  const credential = isExample ? "example" : tokenInput.value.trim();
-  if (!credential || loginBusy.value) return;
+// 首页只查询剩余有效期。切换标签页时重新核对，过期后立即闭锁。
+async function checkLock() {
+  if (adminMode.value || disposed) return;
+  const check = ++lockCheck;
+  let remaining = 0;
+  try {
+    const state = await request<{ expiresInMs: number }>("/admin/api/session", "", "GET", lifetime.signal);
+    remaining = state.expiresInMs;
+  } catch {
+    // 管理服务不可用时仍允许访问门户。
+  }
+  if (disposed || check !== lockCheck) return;
+  clearTimeout(lockTimer);
+  unlocked.value = remaining > 0;
+  if (unlocked.value) lockTimer = setTimeout(() => (unlocked.value = false), remaining);
+}
+
+function openExampleAdmin() {
+  if (loginBusy.value) return;
+  probes?.abort();
+  panel.value = "";
+  mode.value = "ADMIN_AUTH_ENTRY";
+  history.replaceState(null, "", "?manage=1");
+  void login(true);
+}
+
+function navigateExample(event: MouseEvent) {
+  if (!isExample) return;
+  event.preventDefault();
+  if (adminMode.value) void logout("", true);
+  else openExampleAdmin();
+}
+
+async function login(restore = false) {
+  const credential = tokenInput.value.trim();
+  if ((!restore && !credential) || loginBusy.value) return;
   error.value = "";
   notice.value = "";
+  restoreError.value = "";
+  restoring.value = restore;
   loginBusy.value = true;
   let auth = credential;
   try {
-    if (loginMethod.value === "password") {
-      const session = await request<{ csrf: string }>(
-        "/admin/api/session",
+    if (restore || loginMethod.value === "password") {
+      const session = await request<{ csrf: string; allowToken?: boolean }>(
+        restore ? "/admin/api/session/restore" : "/admin/api/session",
         "",
         "POST",
         lifetime.signal,
-        { password: credential },
+        restore ? undefined : { password: isExample ? "example" : credential },
       );
+      if (restore) {
+        allowToken.value = !!session.allowToken;
+        if (!session.csrf) return;
+      }
       auth = `session:${session.csrf}`;
+      tokenInput.value = "";
       void prepareDashboard();
     }
     // 以管理员资料读取验证两种凭据，避免提前展示控制面或重复拉取清单。
     const profile = await request<Presentation>("/admin/api/portal", auth, "GET", lifetime.signal);
     const dashboard = await prepareDashboard();
-    if (disposed || (isExample && (mode.value !== "HOME_AUTO" || panel.value))) return;
+    if (disposed || (isExample && !authOpen.value)) return;
     if (!dashboard) throw new Error("工作台加载失败，请刷新页面后重试");
     AdminDashboard.value = dashboard.default;
     settings.value = profile;
@@ -207,12 +252,15 @@ async function login() {
     tokenInput.value = "";
     panel.value = "";
     mode.value = "ADMIN_PROJECTS";
-    if (isExample) history.replaceState(null, "", "?manage=1");
+    if (!restore && loginMethod.value === "password") sessionChannel?.postMessage("changed");
     void refresh(true);
   } catch (cause) {
     if (disposed) return;
+    if (restore) {
+      restoreError.value = cause instanceof Error ? cause.message : "无法检查登录状态";
+      return;
+    }
     error.value = cause instanceof Error ? cause.message : "连接失败";
-    if (isExample) exampleFeedback.value?.show(error.value, "error");
     if (auth !== credential) {
       try {
         await request("/admin/api/session/logout", auth, "POST", lifetime.signal);
@@ -221,6 +269,7 @@ async function login() {
       }
     }
   } finally {
+    restoring.value = false;
     loginBusy.value = false;
   }
 }
@@ -229,9 +278,9 @@ function expireSession() {
   void logout("管理会话已过期，请重新登录。");
 }
 
-async function logout(message = "") {
+async function logout(message = "", keepExampleSession = false) {
   const previous = token.value;
-  if (!previous) return;
+  if (!previous && !isExample) return;
   probes?.abort();
   token.value = "";
   tokenInput.value = "";
@@ -249,15 +298,22 @@ async function logout(message = "") {
     history.replaceState(null, "", location.pathname);
     void loadPresentation();
     void refresh(true);
+    if (keepExampleSession || !previous || message) {
+      void checkLock();
+      return;
+    }
   }
   if (!previous.startsWith("session:") || message) return;
   loginBusy.value = true;
   try {
     await request("/admin/api/session/logout", previous, "POST", lifetime.signal);
-  } catch {
-    error.value = "本机凭据已清除，未能确认服务器会话已注销。";
+  } catch (cause) {
+    if (!sessionExpired(cause))
+      error.value = "未能确认退出登录。请刷新后重试，或清除此站点的 Cookie。";
   } finally {
     loginBusy.value = false;
+    sessionChannel?.postMessage("changed");
+    if (isExample) void checkLock();
   }
 }
 
@@ -287,8 +343,8 @@ function avatarClick() {
     clicks = [];
     transition?.kill();
     panel.value = "";
-    if (isExample) void login();
-    else mode.value = "ADMIN_AUTH_ENTRY";
+    if (isExample) openExampleAdmin();
+    else location.assign("/admin/");
   }
 }
 function prepareProjects(count: number, bounds: DOMRectReadOnly) {
@@ -324,7 +380,6 @@ async function home(fromHistory = false) {
     return;
   }
   transition?.kill();
-  const returnTo = authOpen.value ? ".avatar-button" : ".launch-button";
   if (inProjects.value) {
     panel.value = "";
     mode.value = "TRANSITION_FROM_PROJECTS";
@@ -339,7 +394,7 @@ async function home(fromHistory = false) {
   transition = gsap.timeline({
     onComplete: () => {
       mode.value = "HOME_AUTO";
-      void nextTick(() => hero.value?.querySelector<HTMLElement>(returnTo)?.focus());
+      void nextTick(() => hero.value?.querySelector<HTMLElement>(".launch-button")?.focus());
       if (history.state?.pagehub === "projects") openProjects(true);
     },
   });
@@ -452,7 +507,11 @@ function popstate() {
 }
 function visibility() {
   clearFlights();
+  if (!document.hidden) void checkLock();
   if (document.hidden && mode.value === "GAME_RUNNING") world.value?.pause();
+}
+function pageShown(event: PageTransitionEvent) {
+  if (event.persisted) void checkLock();
 }
 function clearFlights() {
   if (!flights.value?.childElementCount) return;
@@ -511,15 +570,25 @@ onMounted(() => {
   window.addEventListener("resize", resize);
   window.addEventListener("popstate", popstate);
   document.addEventListener("visibilitychange", visibility);
-  if (adminMode.value) mode.value = "ADMIN_AUTH_ENTRY";
+  if ("BroadcastChannel" in window) {
+    sessionChannel = new BroadcastChannel("pagehub-session");
+    sessionChannel.onmessage = checkLock;
+  }
+  window.addEventListener("pageshow", pageShown);
+  if (adminMode.value) {
+    mode.value = "ADMIN_AUTH_ENTRY";
+    void login(true);
+  }
   if (location.hash === "#projects") history.replaceState(null, "", location.pathname);
   if (isExample && new URLSearchParams(location.search).get("manage") === "1") {
-    void login();
+    openExampleAdmin();
   } else if (!adminMode.value) {
+    void checkLock();
     void loadPresentation();
     void refresh();
   }
   timer = setInterval(() => {
+    if (!document.hidden && unlocked.value) void checkLock();
     if (!document.hidden && !Object.keys(busy.value).length) void refresh();
   }, 30_000);
 });
@@ -529,6 +598,9 @@ onBeforeUnmount(() => {
   window.removeEventListener("resize", resize);
   window.removeEventListener("popstate", popstate);
   document.removeEventListener("visibilitychange", visibility);
+  window.removeEventListener("pageshow", pageShown);
+  sessionChannel?.close();
+  clearTimeout(lockTimer);
   transition?.kill();
   if (hero.value) gsap.killTweensOf(hero.value);
   clearFlights();
@@ -561,17 +633,16 @@ onBeforeUnmount(() => {
       <header v-if="!isGame && !inProjects" class="site-header">
         <a :href="homeUrl" aria-label="PageHub 首页" @click.exact.prevent="hero?.scrollIntoView()"><Brand /></a>
         <BiteHearts :progress="heartProgress" :broken="autoCrashed" />
-        <div v-if="isExample" class="example-controls">
-          <span class="muted">演示数据 · 刷新还原</span>
+        <div class="portal-controls">
+          <span v-if="isExample" class="muted">演示数据 · 刷新还原</span>
           <a
             class="button"
-            href="?manage=1"
-            :aria-busy="loginBusy"
-            @pointerenter="prepareDashboard"
-            @focus="prepareDashboard"
-            @click.exact.prevent="login"
+            :href="isExample ? '?manage=1' : '/admin/'"
+            :aria-label="entryTitle"
+            :title="entryTitle"
+            @click.exact="navigateExample"
           >
-            <Icon name="settings" :size="16" />{{ loginBusy ? "正在进入" : "管理演示" }}
+            <Icon :name="unlocked ? 'unlock' : 'lock'" :size="18" />项目管理
           </a>
         </div>
         <button
@@ -583,7 +654,6 @@ onBeforeUnmount(() => {
           <Icon :name="paused ? 'play' : 'pause'" />
         </button>
       </header>
-      <ToastStack v-if="isExample" ref="exampleFeedback" />
       <div
         v-show="mode !== 'PROJECTS_VIEW' && mode !== 'TRANSITION_FROM_PROJECTS'"
         class="home-stage"
@@ -652,23 +722,6 @@ onBeforeUnmount(() => {
         @reset="world?.reset(true)"
         @close="home()"
       />
-      <Modal v-if="authOpen" class="auth-panel" label="管理员入口" @close="home()">
-        <div class="panel-heading">
-          <h2>管理员入口</h2>
-          <button class="icon-button" aria-label="关闭管理入口" @click="home()">
-            <Icon name="close" />
-          </button>
-        </div>
-        <p>请通过 SSH 转发访问本机管理页面。</p>
-        <code>ssh -L 8091:127.0.0.1:8091 user@server</code>
-        <a
-          class="button primary"
-          href="http://127.0.0.1:8091/admin/"
-          target="_blank"
-          rel="noopener noreferrer"
-          >打开本机管理端<Icon name="external" :size="16"
-        /></a>
-      </Modal>
       <PortalDock
         v-model:panel="panel"
         v-model:flying="flying"
@@ -685,11 +738,18 @@ onBeforeUnmount(() => {
     </template>
     <main v-else-if="authOpen" class="login-stage">
       <section class="auth-panel">
-        <a :href="homeUrl" aria-label="PageHub 首页"><Brand /></a>
+        <a :href="homeUrl" aria-label="PageHub 首页" @click.exact="navigateExample"><Brand /></a>
         <h1>管理员登录</h1>
-        <p>通过本机入口连接，凭据仅用于当前页面。</p>
-        <form autocomplete="off" @submit.prevent="login">
-          <div class="segmented" role="group" aria-label="验证方式">
+        <p v-if="restoring" role="status">正在检查登录状态…</p>
+        <template v-else-if="restoreError">
+          <p class="message error" role="alert">{{ restoreError }}</p>
+          <button class="button" @click="login(true)">重试</button>
+        </template>
+        <p v-else-if="isExample">演示环境，输入任意密码即可体验。请勿使用真实密码。</p>
+        <p v-else-if="loginMethod === 'password'">此浏览器将保持登录 7 天。使用共用设备时，请在离开前退出。</p>
+        <p v-else>兼容 Token 仅在当前页面有效。</p>
+        <form v-if="!restoring && !restoreError" autocomplete="off" @submit.prevent="login()">
+          <div v-if="allowToken" class="segmented" role="group" aria-label="验证方式">
             <button
               v-for="method in ['password', 'token']"
               :key="method"
@@ -728,7 +788,7 @@ onBeforeUnmount(() => {
             :aria-busy="loginBusy"
             :disabled="loginBusy || !tokenInput.trim()"
           >
-            {{ loginBusy ? "连接中…" : "连接管理端" }}<Icon name="arrow" :size="18" />
+            {{ loginBusy ? "登录中…" : "登录" }}<Icon name="arrow" :size="18" />
           </button>
         </form>
       </section>
@@ -743,6 +803,7 @@ onBeforeUnmount(() => {
       :catalog-error="catalogError"
       :refresh="refresh"
       @logout="logout"
+      @home="logout('', true)"
       @expired="expireSession"
     />
   </div>

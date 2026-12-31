@@ -17,7 +17,7 @@ func TestRoutesAndPrivacy(t *testing.T) {
 		{Manifest: manifests.Manifest{ID: "secret", Path: "/secret/", Kind: "image", Visibility: "private", RouteMode: "preserve_prefix"}},
 	}}
 	s := Render(r)
-	for _, expected := range []string{"handle_path /demo/*", "handle /secret/*", "Private application", "503", "/admin/*"} {
+	for _, expected := range []string{"handle_path /demo/*", "handle /secret/*", "Private application", "503", "/admin /admin/*", "reverse_proxy unix//run/pagehub-public/admin.sock", "header_up X-PageHub-Client {remote_host}"} {
 		if !strings.Contains(s, expected) {
 			t.Fatalf("路由缺少 %s", expected)
 		}

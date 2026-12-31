@@ -23,7 +23,35 @@ func Render(r registry.Registry) string {
 	apps := append([]registry.Record{}, r.Apps...)
 	sort.Slice(apps, func(i, j int) bool { return apps[i].Manifest.Path < apps[j].Manifest.Path })
 	var s strings.Builder
-	s.WriteString("{\n auto_https off\n}\n:80 {\n route {\n respond /healthz 200\n @admin path /admin /admin/*\n respond @admin 403\n handle /_pagehub/catalog.json {\n root * /etc/caddy/public\n rewrite * /catalog.json\n header Cache-Control no-store\n file_server\n }\n handle /_pagehub/social/* {\n reverse_proxy unix//run/pagehub-social/public.sock {\n header_up X-PageHub-Client {remote_host}\n flush_interval -1\n }\n }\n handle /_pagehub/api/* {\n reverse_proxy unix//run/pagehub-public/manager.sock\n }\n")
+	s.WriteString(`{
+ auto_https off
+}
+:80 {
+ route {
+ respond /healthz 200
+ @admin path /admin /admin/*
+ handle @admin {
+ reverse_proxy unix//run/pagehub-public/admin.sock {
+ header_up X-PageHub-Client {remote_host}
+ header_up -Authorization
+ }
+ }
+ handle /_pagehub/catalog.json {
+ root * /etc/caddy/public
+ rewrite * /catalog.json
+ header Cache-Control no-store
+ file_server
+ }
+ handle /_pagehub/social/* {
+ reverse_proxy unix//run/pagehub-social/public.sock {
+ header_up X-PageHub-Client {remote_host}
+ flush_interval -1
+ }
+ }
+ handle /_pagehub/api/* {
+ reverse_proxy unix//run/pagehub-public/manager.sock
+ }
+`)
 	for _, a := range apps {
 		m := a.Manifest
 		fmt.Fprintf(&s, " route %s {\n rewrite * %s\n redir {uri} 308\n }\n", strings.TrimSuffix(m.Path, "/"), m.Path)

@@ -1,6 +1,6 @@
 # HTTP 与进程接口
 
-业务接口使用 JSON，实时弹幕使用 SSE。业务错误对象含字符串 `error`。提交 JSON 时使用 `Content-Type: application/json`，只发送一个 UTF-8 对象。接口拒绝未知字段和尾随内容。敏感操作通过本机管理入口执行。
+业务接口使用 JSON，实时弹幕使用 SSE。业务错误对象含字符串 `error`。提交 JSON 时使用 `Content-Type: application/json`，只发送一个 UTF-8 对象。接口拒绝未知字段和尾随内容。管理操作通过门户的 HTTPS 入口或独立的本机管理端执行。
 
 ## 公开目录与展示
 
@@ -17,8 +17,10 @@
 
 ## 管理凭据
 
-- `POST /admin/api/session` 接收 `{"password":"…"}`，上限 1 KiB。成功后返回 `csrf` 和 HttpOnly 会话 Cookie。后续管理请求包括 GET 都必须带 `X-CSRF-Token`。
-- 也可在每个请求发送 `Authorization: Bearer <token>`。管理 Host 限于回环地址或 localhost，提供 Origin 时须同源，拒绝跨站请求。
+- `GET /admin/api/session` 只返回 `{"expiresInMs":0}` 形式的剩余毫秒数，零表示需要登录。首页用它显示锁状态。
+- `POST /admin/api/session` 接收 `{"password":"…"}`，上限 1 KiB。成功后返回 `csrf` 和有效期固定为七天的 HttpOnly 会话 Cookie，作用域为 `/admin/api`。
+- `POST /admin/api/session/restore` 无请求体，凭 Cookie 返回 `{csrf,allowToken}`，不续期。无有效会话时 `csrf` 为空字符串，只有独立本机管理端允许 Token。上述会话响应均禁止缓存。
+- 访问管理数据和注销时，使用会话的请求包括 GET 都必须带 `X-CSRF-Token`。网关仅接受配置的 HTTPS 地址或本机回环地址，写请求含登录与恢复必须提供同源 `Origin`。独立本机管理端还可逐次发送 `Authorization: Bearer <token>`，提供 Origin 时须同源，拒绝跨站请求。
 - `POST /admin/api/session/logout` 撤销当前会话并清除 Cookie。兼容 Token 通过更换服务器凭据撤销。
 
 ## 应用与任务

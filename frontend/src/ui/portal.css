@@ -115,23 +115,23 @@
   border: 1px solid var(--control);
   color: var(--fg);
 }
-.example-controls {
+.portal-controls {
   display: flex;
   align-items: center;
   gap: 16px;
   margin: 0 8px 0 auto;
 }
-.example-controls .button {
+.portal-controls .button {
   background: color-mix(in srgb, var(--raised) 65%, transparent);
 }
 .site-header :is(.button, .motion-toggle):hover:not(:disabled) {
   background: color-mix(in srgb, var(--hover) 82%, transparent);
 }
 @media (max-width: 560px) {
-  .example-controls span {
+  .portal-controls span {
     display: none;
   }
-  .example-controls .button {
+  .portal-controls .button {
     padding-inline: 12px;
   }
 }
@@ -371,10 +371,6 @@
 .auth-panel p:not(.message) {
   color: var(--muted);
 }
-.auth-panel code {
-  display: block;
-  padding: 16px 0;
-}
 .auth-panel .button {
   width: 100%;
   min-height: 46px;
@@ -551,7 +547,7 @@
   }
 }
 @media (max-width: 419px) {
-  .bite-hearts:has(+ .example-controls) {
+  .site-header .bite-hearts {
     position: absolute;
     left: var(--pad);
     bottom: 4px;
@@ -684,13 +680,6 @@
     auto,
     24px 24px,
     24px 24px;
-}
-.auth-panel code {
-  padding: 12px;
-  margin: 16px 0;
-  border-radius: var(--radius);
-  background: var(--page);
-  color: var(--fg);
 }
 .segmented {
   position: relative;

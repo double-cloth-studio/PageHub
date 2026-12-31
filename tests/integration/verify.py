@@ -102,6 +102,8 @@ with socket.create_connection(('127.0.0.1', port), timeout=5) as connection:
 auth = {'Authorization': 'Bearer test-only-admin-token'}
 request('/admin/api/apps', admin=True, status=401)
 request('/admin/api/apps', headers={**auth, 'Origin': 'http://evil.example'}, admin=True, status=403)
+assert b'<div id="app">' in request('/admin/')
+request('/admin/api/apps', headers=auth, status=401)
 request('/admin/api/apps/image-demo/start', data=b'', status=403)
 request('/admin/api/apps/unknown/start', data=b'', headers=auth, admin=True, status=404)
 job = json.loads(request('/admin/api/apps/image-demo/start', data=b'', headers=auth, admin=True, status=202))

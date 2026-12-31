@@ -37,6 +37,18 @@ password = "ui-integration-test-password"
 subprocess.run([str(root / "current/bin/pagehub-manager"), "set-password"], input=password + "\n", text=True, check=True, stdout=subprocess.DEVNULL)
 portal = call(public, "/_pagehub/api/portal")
 assert portal["projects"] == [], "未通过离线验证的应用进入了项目空间"
+restore = "/admin/api/session/restore"
+login_state = call(public, restore, "POST")
+assert login_state == {"csrf": "", "allowToken": public == admin}
+assert call(public, "/admin/api/session") == {"expiresInMs": 0}
+csrf = call(public, "/admin/api/session", "POST", {"password": password})["csrf"]
+assert 0 < call(public, "/admin/api/session")["expiresInMs"] <= 604800000
+assert call(public, restore, "POST")["csrf"] == csrf
+call(public, "/admin/api/portal", expected=401)
+call(public, "/admin/api/portal", csrf=csrf)
+call(public, "/admin/api/session/logout", "POST", csrf=csrf)
+assert call(public, "/admin/api/session") == {"expiresInMs": 0}
+assert call(public, restore, "POST")["csrf"] == ""
 call(admin, "/admin/api/portal", "PUT", portal, expected=401)
 call(admin, "/admin/api/session", "POST", {"password": "incorrect"}, expected=401)
 csrf = call(admin, "/admin/api/session", "POST", {"password": password})["csrf"]

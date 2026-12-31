@@ -241,7 +241,7 @@ export function createDemoApi({
       },
       {
         id: "admin",
-        content: "在管理演示里启动「随手记」，回来看看服务状态吧。",
+        content: "在「项目管理」里启动「随手记」，回来看看服务状态吧。",
         created_at: new Date(Date.now() - 120_000).toISOString(),
       },
     );
@@ -268,6 +268,22 @@ export function createDemoApi({
     previousCommits.delete(app.id);
   }
   const previousCommits = new Map<string, string>();
+  const sessions = new Map<string, { csrf: string; expires: number }>();
+  const week = 7 * 24 * 60 * 60 * 1000;
+  // 静态示例没有后端，只记住演示截止时间。浏览器禁用存储时退回标签页内存。
+  let exampleExpires = 0;
+  function exampleExpiry(value?: number) {
+    if (value !== undefined) exampleExpires = value;
+    try {
+      const key = "pagehub-example-until:" + location.pathname;
+      if (value === undefined) return Number(localStorage.getItem(key));
+      if (value) localStorage.setItem(key, String(value));
+      else localStorage.removeItem(key);
+    } catch {
+      return exampleExpires;
+    }
+    return exampleExpires;
+  }
 
   return async function handle(url: string, init: RequestInit = {}): Promise<Response> {
     init.signal?.throwIfAborted();
@@ -292,18 +308,44 @@ export function createDemoApi({
     if (url === "/admin/api/session" && method === "POST") {
       if (typeof payload.password !== "string" || !payload.password)
         return failure(401, "需要演示密码");
-      return Response.json({ csrf: "demo-session" });
+      if (example) {
+        exampleExpiry(Date.now() + week);
+        return Response.json({ csrf: "demo-session" });
+      }
+      const id = crypto.randomUUID();
+      const csrf = crypto.randomUUID();
+      sessions.set(id, { csrf, expires: Date.now() + week });
+      return Response.json({ csrf }, {
+        headers: { "Set-Cookie": `pagehub_demo=${id}; Path=/admin/api; HttpOnly; SameSite=Strict; Max-Age=604800` },
+      });
     }
+    const id = headers.get("Cookie")?.match(/(?:^|;\s*)pagehub_demo=([^;]+)/)?.[1] ?? "";
+    const session = example && admin
+      ? { csrf: "demo-session", expires: exampleExpiry() }
+      : sessions.get(id);
+    const expiresInMs = session ? Math.max(0, session.expires - Date.now()) : 0;
+    const csrf = expiresInMs > 0 ? session?.csrf : undefined;
+    if (url === "/admin/api/session" && get) return Response.json({ expiresInMs });
+    if (url === "/admin/api/session/restore" && method === "POST")
+      return Response.json({ csrf: csrf ?? "", allowToken: !example });
     if (
       admin &&
-      headers.get("X-CSRF-Token") !== "demo-session" &&
+      (!csrf || headers.get("X-CSRF-Token") !== csrf) &&
       !/^Bearer .+/.test(headers.get("Authorization") ?? "")
     )
       return failure(401, "需要管理员凭据");
     if (get && url === "/_pagehub/api/health") return Response.json({ state: "healthy" });
     if (get && url === "/_pagehub/social/health") return Response.json({ ok: true });
-    if (url === "/admin/api/session/logout" && method === "POST")
-      return Response.json({ ok: true });
+    if (url === "/admin/api/session/logout" && method === "POST") {
+      if (example) {
+        exampleExpiry(0);
+        return Response.json({ ok: true });
+      }
+      sessions.delete(id);
+      return Response.json({ ok: true }, {
+        headers: { "Set-Cookie": "pagehub_demo=; Path=/admin/api; HttpOnly; SameSite=Strict; Max-Age=0" },
+      });
+    }
 
     if (method === "POST" && url === "/admin/api/archives/discard") {
       remoteFiles.delete(String(payload.token));

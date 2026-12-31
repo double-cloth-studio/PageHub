@@ -38,7 +38,7 @@ const props = defineProps<{
   catalogError: string;
   refresh: (force?: boolean) => Promise<void>;
 }>();
-const emit = defineEmits<{ logout: [message?: string]; expired: [] }>();
+const emit = defineEmits<{ logout: [message?: string]; expired: []; home: [] }>();
 const settings = defineModel<Presentation>("settings", { required: true });
 const feedback = ref<InstanceType<typeof ToastStack>>();
 const notify: InstanceType<typeof ToastStack>["show"] = (...args) => feedback.value?.show(...args);
@@ -62,7 +62,6 @@ type Section = (typeof sections)[number]["title"];
 const section = ref<Section>("应用管理");
 const confirmation = ref<InstanceType<typeof ConfirmDialog>>();
 const modules = sections.map((item) => ({ ...item, value: item.title }));
-const exitLabel = isExample ? "返回门户" : "退出登录";
 const workspace = ref<HTMLElement>();
 const content = ref<HTMLElement>();
 const editor = ref<InstanceType<typeof ProjectManager>>();
@@ -230,8 +229,10 @@ function beginPlatformUpdate(plan: DeploymentPlan) {
   );
 }
 
-async function logout() {
-  if ((!editor.value || (await editor.value.canLeave())) && !signal.aborted) emit("logout");
+async function leave(home = false) {
+  if ((editor.value && !(await editor.value.canLeave())) || signal.aborted) return;
+  if (home) emit("home");
+  else emit("logout");
 }
 
 watch(section, async (next) => {
@@ -303,7 +304,7 @@ onBeforeUnmount(() => {
 <template>
   <div class="admin-dashboard" :class="{ 'editing-projects': section === '展示配置' && editor?.dirty }">
     <nav aria-label="管理导航">
-      <a v-if="isExample" href="./" class="admin-brand" aria-label="返回 PageHub 首页" @click.exact.prevent="logout">
+      <a v-if="isExample" href="./" class="admin-brand" aria-label="返回 PageHub 首页" @click.exact.prevent="leave(true)">
         <Brand />
       </a>
       <a
@@ -334,8 +335,11 @@ onBeforeUnmount(() => {
         <Icon name="box" :size="16" />演示环境
         <span>仅本页生效，刷新还原</span>
       </p>
-      <button class="logout" :aria-label="exitLabel" :title="exitLabel" @click="logout">
-        <Icon :name="isExample ? 'home' : 'logout'" :size="17" /><span>{{ exitLabel }}</span>
+      <button v-if="isExample" class="logout" aria-label="返回门户" title="返回门户" @click="leave(true)">
+        <Icon name="home" :size="17" /><span>返回门户</span>
+      </button>
+      <button class="logout" aria-label="退出登录" title="退出登录" @click="leave()">
+        <Icon name="logout" :size="17" /><span>退出登录</span>
       </button>
     </nav>
     <main ref="workspace" class="workspace">
