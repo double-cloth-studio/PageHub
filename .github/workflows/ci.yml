@@ -54,14 +54,6 @@ jobs:
         run: |
           docker run --rm --network none --tmpfs /etc/pagehub -v "$PWD/bin:/test:ro" \
             -v "$PWD/tests/integration/https.sh:/verify.sh:ro" "golang:${{ steps.go.outputs.version }}" bash /verify.sh
-      - uses: actions/checkout@v4
-        with:
-          repository: double-cloth-studio/travel-diary
-          ref: ddd2feddbf913d367d90c5652dec55409db8e56f
-          path: tmp/travel-diary
-          persist-credentials: false
-      - name: 构建联调用的日记镜像
-        run: docker build --build-arg "VCS_REF=$(git -C tmp/travel-diary rev-parse HEAD)" -t travel-diary:integration tmp/travel-diary
       - run: |
           bash scripts/package-release.sh source
           mkdir -p /tmp/pagehub-release
@@ -74,7 +66,6 @@ jobs:
           docker volume create pagehub-test-runtime
           root=$(docker volume inspect pagehub-test-runtime --format '{{.Mountpoint}}')
           docker run --rm --network host -e PAGEHUB_ROOT="$root" -e PAGEHUB_GATEWAY_PORT=18080 \
-            -e PAGEHUB_TEST_DIARY_IMAGE=travel-diary:integration -e PAGEHUB_TEST_DIARY_SOURCE=/diary \
-            -v "$PWD/tmp/travel-diary:/diary:ro" -v /var/run/docker.sock:/var/run/docker.sock \
+            -v /var/run/docker.sock:/var/run/docker.sock \
             -v "$root:$root" -v /run/pagehub-public:/run/pagehub-public -v /run/pagehub-social:/run/pagehub-social \
             -v /tmp/pagehub-release:/workspace:ro pagehub-test-tools /workspace/tests/integration/run.sh

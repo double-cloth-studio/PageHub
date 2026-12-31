@@ -4,9 +4,10 @@ set -Eeuo pipefail
 source /workspace/scripts/lib/common.sh
 [[ ! -e "$PAGEHUB_ROOT/config/apps.yaml" ]] || die '测试根目录必须为空'
 docker network inspect pagehub-ingress >/dev/null 2>&1 && die '发现现有 PageHub 网络，请使用独立 Docker Engine 测试'
-for project in pagehub-gateway pagehub-portal pagehub-node-demo pagehub-static-demo pagehub-image-demo pagehub-compose-demo pagehub-private-demo pagehub-preserve-demo pagehub-adopt-demo pagehub-volume-demo pagehub-bundled-demo pagehub-unhealthy-demo pagehub-test-legacy; do
+for project in pagehub-gateway pagehub-portal pagehub-node-demo pagehub-static-demo pagehub-image-demo pagehub-compose-demo pagehub-private-demo pagehub-preserve-demo pagehub-adopt-demo pagehub-volume-demo pagehub-bundled-demo pagehub-unhealthy-demo pagehub-test-legacy team-managed-test; do
   [[ -z "$(docker ps -aq --filter "label=com.docker.compose.project=$project")" ]] || die "发现已有工程 $project，请使用空的隔离 Docker Engine"
 done
+docker volume inspect team-managed-test_files >/dev/null 2>&1 && die '测试卷已存在，请使用空的隔离 Docker Engine'
 mkdir -p "$PAGEHUB_ROOT/"{config,state,gateway/public,apps,secrets,releases/test}
 tar -C /workspace --exclude=./.git --exclude=./frontend/node_modules --exclude=./dist --exclude=./tmp -cf - . | tar -C "$PAGEHUB_ROOT/releases/test" -xf -
 ln -s "$PAGEHUB_ROOT/releases/test" "$PAGEHUB_ROOT/current"
@@ -28,7 +29,7 @@ PAGEHUB_PUBLIC_ORIGIN="http://127.0.0.1:$PAGEHUB_GATEWAY_PORT" "$PAGEHUB_ROOT/cu
 social_pid=$!
 cleanup() {
   kill "$runner_pid" "$manager_pid" "$social_pid" 2>/dev/null || true
-  for id in node-demo static-demo image-demo compose-demo private-demo preserve-demo adopt-demo volume-demo bundled-demo managed-calc managed-diary; do runner remove-app "$id" 2>/dev/null || true; done
+  for id in node-demo static-demo image-demo compose-demo private-demo preserve-demo adopt-demo volume-demo bundled-demo managed-site managed-service; do runner remove-app "$id" 2>/dev/null || true; done
   if [[ -f /tmp/legacy-compose.json ]]; then docker compose -p pagehub-test-legacy -f /tmp/legacy-compose.json down || true; fi
   platform_compose gateway down || true
   platform_compose portal down || true

@@ -23,10 +23,10 @@ bash tests/integration/platform.sh
 git diff --check
 ```
 
-- [平台脚本测试](../tests/integration/platform.sh)在临时目录内执行真实打包、升级、回滚、健康检查和门户备份恢复。用命令桩替换 systemd、容器及权限操作，使用真实 SQLite 校验不完整快照与恢复前的安全备份。[入口测试](../tests/integration/entrypoint.sh)覆盖 `server`、`tunnel`、旧命令 `wsl` 和 `local`，检查双向预切换、取消、凭据保护、启动恢复、保存失败回退及安装与迁移参数。迁移测试核对归档摘要、路径、SQLite、展示配置与图片引用、镜像及卷归属，Docker 和 systemd 仍需在隔离 Linux 环境实测。测试包含预期失败日志，请核对退出码。
+- [平台脚本测试](../tests/integration/platform.sh)在临时目录内执行真实打包、升级、回滚、健康检查和门户备份恢复。用命令桩替换 systemd、容器及权限操作，使用真实 SQLite 校验不完整快照与恢复前的安全备份。[入口测试](../tests/integration/entrypoint.sh)覆盖 `server`、`tunnel`、别名 `wsl` 和 `local`，检查双向预切换、取消、凭据保护、启动恢复、保存失败回退及安装与迁移参数。迁移测试核对归档摘要、路径、SQLite、展示配置与图片引用、镜像及卷归属，Docker 和 systemd 仍需在隔离 Linux 环境实测。测试包含预期失败日志，请核对退出码。
 - [任务并发回归](../backend/internal/control/control_test.go)覆盖提交快照、重复操作、查询与终态。定位时可单独运行 `go -C backend test -race ./internal/control -run '^TestJobSnapshotAndConcurrentSubmission$' -count=100`。
-- 允许访问 GitHub 时，在 Bash 单独执行 `PAGEHUB_TEST_GIT_NETWORK=true go -C backend test -count=1 -v ./internal/managed -run '^TestGitSourceFreeze$'`。该用例只向临时目录导出冻结版本的 Whalgebra 静态文件。
-- 配置变更时用支持 JSON Schema 2020-12 的工具核对[部署示例](../config/pagehub.yaml.example)、[工作台配置](../config/settings.example.json)、[模板](../apps/_template/app.yaml)和三个应用示例，并运行 Go 校验。运行时还检查权限、文件和已登记的资源。
+- 允许访问 GitHub 时，在 Bash 单独执行 `PAGEHUB_TEST_GIT_NETWORK=true go -C backend test -count=1 -v ./internal/managed -run '^TestGitSourceFreeze$'`。该用例向临时目录导出 PageHub 仓库中冻结版本的静态示例文件。
+- 配置变更时用支持 JSON Schema 2020-12 的工具核对[部署示例](../config/pagehub.yaml.example)、合并[托管片段](../config/managed-apps.yaml.example)的配置、[工作台配置](../config/settings.example.json)、[模板](../apps/_template/app.yaml)和三个应用示例，并运行 Go 校验。运行时还检查权限、文件和已登记的资源。
 
 使用 `go -C backend test ./internal/importer -run Node` 检查 npm 启动包的源码过滤、可重复生成、Compose 限制和锁文件分支。安装后的隔离主机可以运行 `sudo pagehub add-node node-demo apps/examples/npm-start --health /health --dry-run` 验证真实 Compose 解析。正式导入后，检查公开路径 `/node-demo/health` 返回 `ok`。
 
@@ -82,7 +82,7 @@ docker run --rm --network none --tmpfs /etc/pagehub -v "$PWD/bin:/test:ro" \
 | 修改密码 | 检查错误高亮、重新输入、显隐切换、原密码错误、长度与确认校验。成功后核对所有会话失效、旧密码被拒绝。确认「忘记密码？」只展示命令说明，并用 CLI 重设后重新登录 |
 | 展示配置 | 保存成功后刷新核对。让保存返回 409，确认草稿保留且可重新加载。让管理读取返回 401，确认回到登录入口 |
 | 图片与排序 | 点击上传头像，拖入项目图标，检查预览、恢复默认和错误提示。保存前公开端不可读取，保存并重新登录后应能预览隐藏图标。拖动后按 Esc 恢复原顺序，松手确认，检查窄屏触摸和上下按钮 |
-| 背景图集 | 在桌面与窄屏确认 8 张内置图片标为「默认图集」。多选或拖入彩色照片后应显示「自定义」和张数，检查黑白预览、移除、排序、撤销、重复与超限提示。保存后核对公开缩略图、配置导出再导入、单张固定、图片损坏回退与恢复默认。导入不含图集的旧配置应保留原图集 |
+| 背景图集 | 在桌面与窄屏确认 8 张内置图片标为「默认图集」。多选或拖入彩色照片后应显示「自定义」和张数，检查黑白预览、移除、排序、撤销、重复与超限提示。保存后核对公开缩略图、配置导出再导入、单张固定、图片损坏回退与恢复默认。导入不含图集的配置应保留原图集 |
 | 棋盘轮播 | 核对 8 张内置风景按顺序循环。第 89 秒首次进食，第 90 秒不切图。每次进食重新计时，第 5 次进食时波纹从被吃掉的食物中心扩散，原点不随蛇头移动。累计 2 颗后连续 90 秒未进食时波纹从画面中心扩散，保留 2 颗，再吃 3 次切图清空。检查暂停、切到后台、进出项目和手动游戏 |
 | 弹幕飘屏 | 在桌面和窄屏连续推送 7 条不同 ID 的消息，检查同屏不超过 6 条、轨道无重叠、长消息完整移出后可复用轨道。缩短视口，核对先用资料上下方空白，再用屏幕边缘，必要时经过头像、姓名和签名。弹幕经过按钮时仍可点击或触摸，打开面板后停播，关闭飘屏仍可读历史 |
 | 弹幕 | 验证发送、冷却、暂停、恢复和删除。发送后切到后台，返回时按实际经过的时间显示剩余冷却。切断 SSE 后恢复连接，延迟历史响应并穿插删除、设置事件，确认消息不重复、状态不回退 |
@@ -131,7 +131,7 @@ go -C backend test ./internal/social -run '^$' -bench '^BenchmarkMessagePages$' 
 
 只在空白、独立的 Linux Docker Engine 上运行。[集成入口](../tests/integration/run.sh)需要宿主网络、Docker Socket 和共享运行目录，会创建和清理容器、网络及测试数据。禁止在业务主机或共享 Docker 环境运行。
 
-1. 按 [CI 工作流](../.github/workflows/ci.yml)构建三个 Linux 程序和门户，获取工作流锁定的日记源码，以相同 commit 构建日记镜像。
+1. 按 [CI 工作流](../.github/workflows/ci.yml)构建三个 Linux 程序和门户，准备网关镜像。托管测试使用本地 Git 命令夹具生成静态文件和单服务 Compose 工程，利用网关基础镜像构建多个提交版本。
 2. 生成源码包并解压到空目录，放入 `bin/` 与 `frontend/dist/`。依照工作流构建测试镜像、创建专用卷并传入挂载和环境变量。测试根目录必须包含 `pagehub-test`。
 3. 在测试容器中执行 `/workspace/tests/integration/run.sh`，核对[导入与网关](../tests/integration/verify.py)、[门户与弹幕](../tests/integration/ui_verify.py)和[托管应用](../tests/integration/managed_verify.py)。`--managed-only` 只验证托管流程。检查退出状态，测试结束后核对隔离环境中的残留资源。
 
