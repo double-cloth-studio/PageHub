@@ -9,7 +9,7 @@ import { pageSize, timeOptions } from "../admin/record-filters";
 import Modal from "../../ui/Modal.vue";
 import ConfirmDialog from "../../ui/ConfirmDialog.vue";
 import Icon from "../../ui/Icon.vue";
-import { insertMessage, mergeHistory, type Message } from "./messages";
+import { insertMessage, isMessage, isMessagePage, mergeHistory, type Message } from "./messages";
 const confirmation = ref<InstanceType<typeof ConfirmDialog>>();
 const props = defineProps<{ open: boolean; token: string }>();
 const emit = defineEmits<{ notify: [message: string, tone?: "error"]; close: []; expired: []; message: [message: Message] }>();
@@ -32,11 +32,18 @@ const sortOptions = [
   { title: "最早优先", value: "old", icon: "arrowUp" },
 ];
 let refreshTimer: ReturnType<typeof setTimeout> | undefined;
+let refreshPending = false;
 function scheduleRefresh() {
-  if (refreshTimer || deleting.value) return;
+  if (refreshTimer || deleting.value || signal.aborted) return;
+  // 连续推送只合并为一次后续刷新，避免慢请求一直被取消。
+  if (loading.value) {
+    refreshPending = true;
+    return;
+  }
   refreshTimer = setTimeout(() => {
     refreshTimer = undefined;
-    if (!deleting.value) void load();
+    if (loading.value) refreshPending = true;
+    else if (!deleting.value) void load();
   }, 400);
 }
 watch([query, days, order], () => { page.value = 1; });
@@ -131,6 +138,9 @@ function receive(message: Message) {
 }
 async function load() {
   if (signal.aborted) return;
+  clearTimeout(refreshTimer);
+  refreshTimer = undefined;
+  refreshPending = false;
   historyRequest?.abort();
   loading.value = true;
   historyRequest = new AbortController();
@@ -143,13 +153,14 @@ async function load() {
       page: String(page.value), limit: String(pageSize), q: query.value.trim(),
       days: days.value, order: order.value,
     });
-    const data = await request<{ messages: Message[]; enabled: boolean; total?: number }>(
+    const data = await request<unknown>(
       props.token ? "/admin/api/social/messages?" + params : "/_pagehub/social/messages",
       props.token,
       "GET",
       requestSignal,
     );
     if (requestSignal.aborted) return;
+    if (!isMessagePage(data, !!props.token)) throw new ApiError("弹幕列表格式无效", 0);
     if (props.token) {
       total.value = data.total ?? data.messages.length;
       const last = Math.max(1, Math.ceil(total.value / pageSize));
@@ -171,7 +182,10 @@ async function load() {
     available.value = false;
     error.value = "弹幕服务暂不可用，请稍后重试。";
   } finally {
-    if (!requestSignal.aborted) loading.value = false;
+    if (!requestSignal.aborted) {
+      loading.value = false;
+      if (refreshPending) scheduleRefresh();
+    }
     if (pending === updates) pending = undefined;
   }
 }
@@ -193,6 +207,7 @@ async function send() {
       content: sent.trim(),
     });
     if (signal.aborted) return;
+    if (!isMessage(message)) throw new ApiError("弹幕回执无效，请刷新后核对", 0);
     receive(message);
     if (props.open && !props.token && flying.value) sentId = message.id;
     if (props.token) emit("notify", "弹幕已发送");
@@ -251,6 +266,7 @@ async function toggle() {
       signal,
       { enabled: !enabled.value },
     );
+    if (typeof result?.enabled !== "boolean") throw new ApiError("弹幕设置回执无效，请刷新后核对", 0);
     // 同一修改也会通过 SSE 到达，不能再把已经更新的值反转一次。
     if (!signal.aborted && version === settingsVersion) setEnabled(result.enabled);
     if (!signal.aborted) emit("notify", result.enabled ? "已恢复弹幕发布" : "已暂停弹幕发布");
@@ -270,14 +286,8 @@ function connect() {
     if (stream !== source) return;
     try {
       const message = JSON.parse(event.data);
-      if (
-        typeof message?.id !== "string" ||
-        typeof message.content !== "string" ||
-        typeof message.created_at !== "string"
-      )
-        return;
+      if (!isMessage(message)) return;
       receive(message);
-      available.value = true;
     } catch {
       /* 忽略损坏的推送，历史接口仍可重载。 */
     }

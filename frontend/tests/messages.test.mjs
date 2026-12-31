@@ -2,7 +2,23 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { loadModule } from "./load-module.mjs";
 
-const { mergeHistory, insertMessage, nextFlightTop } = await loadModule("../src/features/social/messages.ts");
+const { isMessage, isMessagePage, mergeHistory, insertMessage, nextFlightTop } = await loadModule("../src/features/social/messages.ts");
+
+test("弹幕快照、推送和发送响应使用相同的消息校验，拒绝损坏的分页数据", () => {
+  const row = message("a");
+  const page = { enabled: true, messages: [row] };
+  assert.equal(isMessage(row), true);
+  assert.equal(isMessagePage(page), true);
+  assert.equal(isMessagePage({ ...page, total: 1 }, true), true);
+  assert.equal(isMessagePage(page, true), false);
+  for (const invalid of [null, {}, { ...row, id: "" }, { ...row, content: 3 }, { ...row, created_at: null }]) {
+    assert.equal(isMessage(invalid), false);
+    assert.equal(isMessagePage({ ...page, messages: [invalid] }), false);
+  }
+  for (const invalid of [null, {}, { ...page, enabled: "true" }, { ...page, messages: {} },
+    { ...page, total: -1 }, { ...page, total: 0 }, { ...page, total: 1.5 }])
+    assert.equal(isMessagePage(invalid, true), false);
+});
 
 test("桌面和手机同屏最多六条弹幕，上下交替选空轨，离屏后可复用", () => {
   for (const [height, lineHeight, top, bottom] of [[1080, 30, 300, 780], [844, 24, 200, 644]]) {

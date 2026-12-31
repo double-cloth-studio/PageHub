@@ -4,6 +4,25 @@ export interface Message {
   created_at: string;
 }
 
+export function isMessage(value: unknown): value is Message {
+  const row = value as Partial<Message> | null;
+  return typeof row?.id === "string" && row.id.length > 0 &&
+    typeof row.content === "string" && typeof row.created_at === "string" && row.created_at.length > 0;
+}
+
+interface MessagePage {
+  enabled: boolean;
+  messages: Message[];
+  total?: number;
+}
+
+export function isMessagePage(value: unknown, admin = false): value is MessagePage {
+  const page = value as Partial<MessagePage> | null;
+  if (typeof page?.enabled !== "boolean" || !Array.isArray(page.messages) || !page.messages.every(isMessage))
+    return false;
+  return page.total === undefined ? !admin : Number.isSafeInteger(page.total) && page.total >= page.messages.length;
+}
+
 const historyLimit = 50;
 export const flightLimit = 6;
 
