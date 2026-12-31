@@ -212,7 +212,11 @@ type RunnerClient struct {
 
 func (c *RunnerClient) Call(ctx context.Context, method, path string, body io.Reader, out any) error {
 	c.once.Do(func() {
-		c.client = &http.Client{Transport: httpapi.UnixTransport(c.Socket), Timeout: 31 * time.Minute}
+		c.client = &http.Client{
+			Transport: httpapi.UnixTransport(c.Socket), Timeout: 31 * time.Minute,
+			// 私有接口没有跳转协议，不能因重定向重放执行计划。
+			CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+		}
 	})
 	req, err := http.NewRequestWithContext(ctx, method, "http://runner"+path, body)
 	if err != nil {

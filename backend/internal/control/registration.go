@@ -184,7 +184,7 @@ func (m *Manager) registrationRoutes(mux *http.ServeMux) {
 		payload, _ := json.Marshal(approval.registrationRequest)
 		c := approval.Change
 		interactive := c.Mode == "create" && c.Startup != "manual" && slices.Contains([]string{"node", "compose", "image", "managed-compose"}, c.Type)
-		m.queueJob(w, c.ID, c.action(), "/registrations/apply", payload, interactive)
+		m.queueJob(r.Context(), w, c.ID, c.action(), "/registrations/apply", payload, interactive)
 	})
 }
 

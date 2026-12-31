@@ -85,6 +85,12 @@ func (s Service) publishSelf(request SelfRequest) error {
 	return registry.WriteJSON(s.Legacy.Store.Path("state", "self-request.json"), request, 0600)
 }
 
+// 旧任务或旧收据可以只记录请求号，两端都提供版本时必须一致。
+func ConfirmedSelfUpdate(commit string, result map[string]string) bool {
+	return result["state"] == "succeeded" && result["error"] == "" &&
+		(commit == "" || result["commit"] == "" || result["commit"] == commit)
+}
+
 func (s Service) WaitSelf(ctx context.Context, request SelfRequest) error {
 	ticker := time.NewTicker(time.Second)
 	defer ticker.Stop()
@@ -95,6 +101,9 @@ func (s Service) WaitSelf(ctx context.Context, request SelfRequest) error {
 		}
 		switch result["state"] {
 		case "succeeded":
+			if !ConfirmedSelfUpdate(request.Commit, result) {
+				return errors.New("平台更新收据与目标不符，请核对实际版本和独立运维记录")
+			}
 			return nil
 		case "error":
 			return errors.New("平台更新失败，请检查独立运维记录和 pagehub-updater 日志")

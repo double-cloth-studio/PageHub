@@ -92,6 +92,12 @@ func TestSelfResultUsesMatchingReceipt(t *testing.T) {
 	if err := s.WaitSelf(ctx, request); err != nil {
 		t.Fatal("后续任务覆盖全局收据影响了原任务", err)
 	}
+	if err := registry.WriteJSON(file, selfReceipt{ID: request.ID, State: "succeeded", Commit: "other"}, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.WaitSelf(ctx, SelfRequest{ID: request.ID, Commit: "target"}); err == nil {
+		t.Fatal("错误版本被确认为更新成功")
+	}
 	for _, invalid := range []selfReceipt{{ID: "456", State: "succeeded"}, {ID: request.ID, State: "unexpected"}} {
 		if err := registry.WriteJSON(file, invalid, 0600); err != nil {
 			t.Fatal(err)

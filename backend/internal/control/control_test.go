@@ -45,6 +45,12 @@ func TestRunnerResponseBoundary(t *testing.T) {
 			httpapi.JSON(w, 200, map[string]string{"state": "succeeded", "plan_sha256": strings.Repeat("a", 64)})
 		case "/certificate":
 			httpapi.JSON(w, 200, map[string]string{"state": "succeeded", "method": "import"})
+		case "/retry":
+			http.Redirect(w, r, "/finished", http.StatusTemporaryRedirect)
+		case "/finished":
+			httpapi.JSON(w, 200, map[string]string{"state": "succeeded"})
+		case "/contradiction":
+			httpapi.JSON(w, 200, map[string]string{"state": "succeeded", "error": "failed"})
 		case "/invalid-request":
 			httpapi.JSON(w, 200, map[string]string{"state": "running", "request_id": "invalid"})
 		default:
@@ -76,6 +82,8 @@ func TestRunnerResponseBoundary(t *testing.T) {
 		t.Errorf("缺少执行结果时任务未报错 %+v %v", job, err)
 	}
 	for _, tc := range []struct{ action, endpoint, payload, want string }{
+		{"restart", "/retry", "{}", "error"},
+		{"restart", "/contradiction", "{}", "error"},
 		{"update-self", "/invalid-request", "{}", "error"},
 		{"cert-switch", "/certificate", `{"method":"auto"}`, "error"},
 		{"cert-switch", "/certificate", `{"method":"import"}`, "succeeded"},

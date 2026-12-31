@@ -30,6 +30,7 @@ type Manager struct {
 	mu           sync.Mutex
 	initJobs     sync.Once
 	jobFiles     sync.RWMutex
+	pendingSelf  map[string]bool
 	active       map[string]bool
 }
 
