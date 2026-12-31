@@ -206,7 +206,7 @@ export function createDemoApi({
     keywords: [],
   }));
   const jobs = new Map<string, Audit>();
-  const terminals = new Map<string, { output: string; step: number; complete: () => void }>();
+  const terminals = new Map<string, { path: string; output: string; step: number; complete: () => void }>();
   function record(appId: string, action: Audit["action"], details: Partial<Job> = {}) {
     const id = crypto.randomUUID().replaceAll("-", "");
     const now = new Date().toISOString();
@@ -400,9 +400,13 @@ export function createDemoApi({
     }
     if (method === "POST" && ["/admin/api/registrations/preview", "/admin/api/registrations/apply"].includes(url)) {
       const c = payload.change as Registration;
-      if (!c || !/^[a-z][a-z0-9-]{1,47}$/.test(c.id) || ["self", "pagehub"].includes(c.id)
+      if (!c || typeof c.id !== "string" || !/^[a-z][a-z0-9-]{1,47}$/.test(c.id) || ["self", "pagehub"].includes(c.id)
         || !Object.hasOwn(applicationTypes, c.type) || !Object.hasOwn(registrationAction, c.mode))
         return failure(400, "请检查应用 ID、类型和操作");
+      const managed = c.type.startsWith("managed-");
+      if ((managed && (c.archive || c.refresh || c.files)) ||
+          (c.visibility !== undefined && c.visibility !== "public" && c.visibility !== "private"))
+        return failure(400, "请检查应用来源和可见范围");
       const current = apps.find((a) => a.id === c.id);
       if (Array.from(jobs.values()).some(job => job.terminal && job.state === "running" && job.app_id === c.id))
         return failure(409, "该应用有未完成任务");
@@ -422,11 +426,12 @@ export function createDemoApi({
       const path = remove ? current!.path : c.path;
       if (!name || !path || !/^\/(?:[\w-]+\/)+$/.test(path) || /^\/(?:admin|_pagehub|healthz)\//.test(path))
         return failure(400, "请检查应用名称和访问路径");
-      if (!remove && apps.some((a) => a !== current && (path.startsWith(a.path) || a.path.startsWith(path))))
-        return failure(409, "访问路径与已登记的应用冲突");
+      const overlaps = (other: string) => path.startsWith(other) || other.startsWith(path);
+      if (!remove && (apps.some((a) => a !== current && overlaps(a.path)) ||
+          Array.from(terminals.values()).some((session) => overlaps(session.path))))
+        return failure(409, "访问路径与已登记或正在启动的应用冲突");
       const kind = c.type === "managed-static" ? "static"
         : ["managed-compose", "node"].includes(c.type) ? "compose" : c.type as AppEntry["kind"];
-      const managed = c.type.startsWith("managed-");
       const actions: AppEntry["actions"] = managed || ["compose", "image", "external-compose"].includes(kind)
         ? ["start", "stop", "restart"] : [];
       const startup = remove ? current!.startup : c.startup ?? "always";
@@ -473,12 +478,18 @@ export function createDemoApi({
           });
           next.publicUrl = "?project=" + c.id + "#" + preview;
         }
+        function complete() {
+          if (visibility === "private") privateApps.add(next.id);
+          else privateApps.delete(next.id);
+          if (current) apps.splice(apps.indexOf(current), 1, next);
+          else apps.unshift(next);
+        }
         // 模拟进程只保留问题和进度，输入不会写入应用或任务。
         if (c.mode === "create" && c.startup === "always" && ["node", "image", "compose", "managed-compose"].includes(c.type)) {
           const response = record(c.id, "register", { terminal: true, result: { plan_sha256: sha256 } });
           const job = await response.clone().json() as Job;
           const command = c.type === "node" ? (c.script === "start" ? "npm start" : "npm run " + c.script) : name;
-          terminals.set(job.id, { step: 0, complete: () => apps.unshift(next),
+          terminals.set(job.id, { path, step: 0, complete,
             output: "正在启动 " + command + "\n设置初始用户名（回车跳过） " });
           if (typeof window !== "undefined") setTimeout(() => {
             const running = jobs.get(job.id);
@@ -486,10 +497,7 @@ export function createDemoApi({
           }, 300_000);
           return response;
         }
-        if (visibility === "private") privateApps.add(c.id);
-        else privateApps.delete(c.id);
-        if (current) apps.splice(apps.indexOf(current), 1, next);
-        else apps.unshift(next);
+        complete();
       }
       return record(c.id, registrationAction[c.mode], { result: { plan_sha256: sha256 } });
     }

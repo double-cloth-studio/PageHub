@@ -227,6 +227,21 @@ test("静态示例在标签页内完成管理、展示和弹幕操作，刷新�
   assert.ok(!JSON.stringify(await request("/admin/api/audit", auth)).includes("test-only-pass"));
   assert.ok(!JSON.stringify(await loadCatalog(auth, signal)).includes("test-only-pass"));
 
+  const hidden = { ...service, id: "private-image", path: "/private-image/", startup: "always", visibility: "private" };
+  const privateJob = await runAction(hidden.id, "register", auth, {
+    change: hidden, confirm_id: hidden.id, password: "demo", approved_plan_sha256: (await preview(hidden)).sha256,
+  });
+  assert.equal(privateJob.terminal, true);
+  await assert.rejects(preview({ ...service, id: "reserved", path: hidden.path + "more/" }), { status: 409 });
+  assert.equal((await request("/admin/api/jobs/" + privateJob.id + "/terminal", auth, "POST", signal,
+    { line: "", seq: 0 })).state, "succeeded");
+  const registered = (await loadCatalog(auth, signal)).entries.find((app) => app.id === hidden.id);
+  assert.equal(registered.visibility, "private");
+  assert.equal(registered.publicUrl, "?project=private-image#private");
+  assert.ok(!(await loadCatalog("", signal)).entries.some((app) => app.id === hidden.id));
+  await assert.rejects(request("/_pagehub/api/apps/private-image/status"), { status: 404 });
+  await assert.rejects(preview({ ...service, id: "invalid", visibility: "other" }), { status: 400 });
+
   const existing = { id: "old-app", mode: "create", type: "external-compose", name: "旧工程", path: "/old-app/",
     project: "previous", directory: "/srv/previous", actions: ["start"] };
   const review = await preview(existing);
@@ -239,9 +254,14 @@ test("静态示例在标签页内完成管理、展示和弹幕操作，刷新�
   const limits = await preview({ ...existing, mode: "replace", project: undefined, directory: undefined, actions: [] });
   assert.deepEqual(limits.actions, []);
   assert.deepEqual(limits.reviewFields, review.reviewFields);
-  await assert.rejects(request("/admin/api/registrations/preview", auth, "POST", signal, {
-    change: { ...existing, id: "web-board", type: "managed-compose", path: "/web-board/" }, applicationPassword: "123456",
-  }), { status: 400 });
+  const managed = { ...service, id: "web-board", type: "managed-compose", path: "/web-board/" };
+  assert.equal((await preview(managed)).id, managed.id);
+  for (const extra of [{ credentials: "test-only" }, { repository: "example/other" }]) {
+    await assert.rejects(request("/admin/api/registrations/preview", auth, "POST", signal, {
+      change: managed, ...extra,
+    }), { status: 400 });
+  }
+  await assert.rejects(preview({ ...managed, archive: "uploaded" }), { status: 400 });
 
   const { createDemoApi } = await vite.ssrLoadModule("/dev/demo-api.ts");
   const fresh = createDemoApi({ example: true });
