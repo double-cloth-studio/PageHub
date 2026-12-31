@@ -9,6 +9,9 @@ import {
   drawCrash,
   drawFace,
   drawFood,
+  drawHeadPixels,
+  exitDuration,
+  exitScale,
   fillTile,
   heartOrigin,
   type HeartProgress,
@@ -17,7 +20,10 @@ import {
   reactionDuration,
   rippleDuration,
   rippleOpacity,
+  scaledTile,
   slideOrigin,
+  spawnTiming,
+  spawnWave,
   wave,
 } from "./effects";
 
@@ -52,19 +58,33 @@ export function createSnakeRenderer(
   type Reaction = { index: number; start: number } & ({ type: "bite"; point: Cell } | { type: "pet" });
   let reactions: Reaction[] = [];
   let foodStart = -Infinity;
-  let crashStart = -Infinity;
+  let opening: ReturnType<typeof spawnTiming> | undefined;
+  let collision: ReturnType<typeof collisionFrame> | undefined;
   let placed = false;
 
-  function clearEffects() {
+  // reset 会替换整个数组。保留旧引用，快速重开时也能画完上一局，且不复制棋盘。
+  function collisionFrame(start: number) {
+    const { cells, direction, food, isAutomatic } = engine;
+    return { start, cells, direction, food, isAutomatic };
+  }
+
+  function clearInteractions() {
     cancelAnimationFrame(frame);
     frame = 0;
     trail.clear();
     lastHover = -1;
     reactions.length = 0;
-    foodStart = crashStart = -Infinity;
+    foodStart = -Infinity;
+  }
+
+  function clearEffects() {
+    clearInteractions();
+    opening = undefined;
+    collision = undefined;
   }
 
   function interact(clientX: number, clientY: number) {
+    if (collision && engine.isAutomatic) return;
     const bounds = context.canvas.getBoundingClientRect();
     const point = {
       x: Math.floor(((clientX - bounds.left) * engine.columns) / bounds.width),
@@ -245,8 +265,10 @@ export function createSnakeRenderer(
     return Math.min(side / 3, Math.max(1, side * 0.045));
   }
 
-  function resize(width: number, height: number) {
-    clearEffects();
+  function resize(width: number, height: number, firstRound = false) {
+    clearInteractions();
+    // 旋转后沿用当前动画进度，已重开的旧局坐标不能再用于新棋盘。
+    if (collision) collision = engine.mode === "dead" ? collisionFrame(collision.start) : undefined;
     onHearts({ bites: clock.bites });
     transition?.kill();
     cellWidth = width / engine.columns;
@@ -268,7 +290,8 @@ export function createSnakeRenderer(
       layer.setTransform(layer.canvas.width / width, 0, 0, layer.canvas.height / height, 0, 0);
     }
     drawGrid();
-    draw();
+    if (firstRound) spawn();
+    else draw();
   }
 
   function distance(x: number, y: number) {
@@ -341,7 +364,11 @@ export function createSnakeRenderer(
       shadeProfile = auto;
       drawGrid();
     }
-    if (reducedMotion.matches || (crashStart !== -Infinity && engine.mode !== "dead")) clearEffects();
+    if (reducedMotion.matches) clearEffects();
+    if (opening && now >= opening.readyAt) opening = undefined;
+    // 结算时保留最后一帧，切回前台也不重播撞击。只有重开才会安排退场。
+    if (engine.mode === "dead") collision ??= collisionFrame(-Infinity);
+    else if (!opening || now >= opening.spawnAt) collision = undefined;
     if (!auto && trail.size) {
       trail.clear();
       lastHover = -1;
@@ -363,27 +390,50 @@ export function createSnakeRenderer(
     if (reactions.length)
       reactions = reactions.filter(({ start }) => now - start < reactionDuration);
 
+    if (collision || !opening || now >= opening.spawnAt) drawPieces(now);
+    ctx.globalAlpha = 1;
+    const crashing = collision && now - collision.start < crashDuration;
+    if (crashing || opening || trail.size || reactions.length || now - foodStart < placementDuration)
+      requestEffect();
+  }
+
+  function drawPieces(now: number) {
+    const ctx = context;
+    const { cells, direction, food, isAutomatic: auto } = collision ?? engine;
     const opacity = (point: Cell) =>
       auto ? Math.min(1, 0.54 + distance(point.x, point.y) * 1.15) : 1;
     const start = auto ? colors.snake : color("body");
     const end = color(auto ? "nose" : "manual-head");
-    if (tail !== start || headColor !== end || ramp.length !== engine.cells.length) {
+    if (tail !== start || headColor !== end || ramp.length !== cells.length) {
       tail = start;
       headColor = end;
       const mix = gsap.utils.interpolate(tail, headColor);
-      ramp = engine.cells.map((_, i) => mix((1 - i / engine.cells.length) ** 3));
+      ramp = cells.map((_, i) => mix((1 - i / cells.length) ** 3));
     }
-    const head = engine.cells[0]!;
-    const horizontal = engine.direction === "left" || engine.direction === "right";
-    const sign = engine.direction === "left" || engine.direction === "up" ? -1 : 1;
-    const age = now - crashStart;
-    const dead = engine.mode === "dead";
-    const crashing = dead && age < crashDuration;
-    const tile = mark(head, crashing ? 4 : 0.15);
-    const face = crashing ? impactHead(tile, age, horizontal, sign) : tile;
-    for (const [index, point] of engine.cells.entries()) {
-      const rect = index ? mark(point) : face;
-      ctx.globalAlpha = opacity(point);
+    const head = cells[0]!;
+    const horizontal = direction === "left" || direction === "right";
+    const sign = direction === "left" || direction === "up" ? -1 : 1;
+    const age = collision ? now - collision.start : Infinity;
+    const dead = !!collision;
+    const crashing = age < crashDuration;
+    const exitAge = opening ? now - opening.exitAt : -Infinity;
+    const exiting = dead && exitAge >= 0;
+    const spawning = !dead && !!opening;
+    const birth = opening ? now - opening.spawnAt : Infinity;
+    const tile = mark(head, crashing ? 4 : spawning || exiting ? 2 : 0.15);
+    let face = crashing ? impactHead(tile, age, horizontal, sign) : tile;
+    let faceAlpha = 0;
+    for (const [index, point] of cells.entries()) {
+      const grow = spawning ? spawnWave(birth, index, cells.length) : undefined;
+      const shrink = exiting ? exitScale(exitAge, index, cells.length) : 1;
+      const alpha = opacity(point) * (grow?.opacity ?? shrink);
+      if (!alpha) continue;
+      const rect = scaledTile(index ? mark(point) : face, grow?.scale ?? shrink);
+      if (index === 0) {
+        face = rect;
+        faceAlpha = alpha;
+      }
+      ctx.globalAlpha = alpha;
       ctx.fillStyle = ramp[index]!;
       if (dead && index === 0) ctx.fillStyle = color("error");
       if (dead && index > 0) {
@@ -394,19 +444,24 @@ export function createSnakeRenderer(
           ctx.globalAlpha *= 1 - progress;
           fillTile(ctx, rect, scale);
         }
-        ctx.globalAlpha = opacity(point) * progress * (0.8 - 0.3 * index / engine.cells.length);
+        ctx.globalAlpha = alpha * progress * (0.8 - 0.3 * index / cells.length);
         ctx.fillStyle = color("muted");
         fillTile(ctx, rect, scale);
         if (red > 0) {
-          ctx.globalAlpha = opacity(point) * red;
+          ctx.globalAlpha = alpha * red;
           ctx.fillStyle = color("error");
           fillTile(ctx, rect, scale);
         }
       } else ctx.fillRect(rect.x, rect.y, rect.width, rect.height);
+      if (grow?.shine && index) {
+        ctx.globalAlpha = alpha * grow.shine * 0.7;
+        ctx.fillStyle = color("manual-head");
+        fillTile(ctx, rect, 1);
+      }
       for (const reaction of reactions) {
         const strength = wave(now - reaction.start, index - reaction.index);
         if (!strength) continue;
-        ctx.globalAlpha = opacity(point) * strength;
+        ctx.globalAlpha = alpha * strength;
         ctx.fillStyle = color(reaction.type === "bite" ? "error" : "manual-head");
         fillTile(ctx, rect, 1 + strength * 0.18);
       }
@@ -419,16 +474,17 @@ export function createSnakeRenderer(
     }
     ctx.globalAlpha = opacity(head);
     if (crashing) drawCrash(ctx, tile, age, horizontal, sign, color);
-    const blink = dead || reactions.some(({ start }) => now - start < 125);
+    if (spawning || exiting) drawHeadPixels(ctx, tile, exiting ? exitAge : birth, exiting, color);
+    const blink = dead || birth < 110 || reactions.some(({ start }) => now - start < 125);
     const expression = dead && age >= 150 ? "cross" : blink ? "blink" : "open";
-    drawFace(ctx, face, horizontal, sign, expression, color);
-    if (engine.food) {
-      const food = mark(engine.food, 2);
-      ctx.globalAlpha = dead ? 1 - 0.7 * Math.min(1, age / crashDuration) : Math.max(0.8, opacity(engine.food));
-      drawFood(ctx, food, now - foodStart, placed, color);
+    ctx.globalAlpha = faceAlpha;
+    if (faceAlpha > 0) drawFace(ctx, face, horizontal, sign, expression, color);
+    if (food) {
+      const fade = exiting ? 1 - exitAge / exitDuration : 1;
+      ctx.globalAlpha = dead ? fade * (1 - 0.7 * Math.min(1, age / crashDuration)) : Math.max(0.8, opacity(food));
+      const foodAge = dead ? Infinity : Math.min(birth, now - foodStart);
+      drawFood(ctx, scaledTile(mark(food, 2), fade), foodAge, !dead && placed, color);
     }
-    ctx.globalAlpha = 1;
-    if (crashing || trail.size || reactions.length || now - foodStart < placementDuration) requestEffect();
   }
 
   function requestEffect() {
@@ -442,7 +498,15 @@ export function createSnakeRenderer(
   }
   function crash(now: number) {
     clearEffects();
-    if (!reducedMotion.matches) crashStart = now;
+    if (!reducedMotion.matches) collision = collisionFrame(now);
+    draw(now);
+  }
+  function spawn(now = performance.now()) {
+    clearInteractions();
+    if (!reducedMotion.matches) {
+      opening = spawnTiming(now, engine.cells.length, collision?.start);
+      placed = false;
+    }
     draw(now);
   }
   function step(now: number, bite: Cell | null) {
@@ -552,6 +616,8 @@ export function createSnakeRenderer(
     ripple,
     draw,
     crash,
+    spawn,
+    get readyAt() { return opening?.readyAt ?? 0; },
     step,
     stop,
     sources,

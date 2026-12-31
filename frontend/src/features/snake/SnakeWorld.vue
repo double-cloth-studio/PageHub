@@ -43,6 +43,7 @@ function resize() {
     width < 768 || coarsePointer.matches ? 19 : 20,
     Math.sqrt((width * height) / 2200),
   );
+  const opening = !engine && props.active && !document.hidden;
   if (engine) {
     const points = engine.food ? [...engine.cells, engine.food] : engine.cells;
     const xs = points.map((point) => point.x);
@@ -69,7 +70,7 @@ function resize() {
   boardHeight = height;
   // 手动模式只等比收起画面，给上下操作区留空，切换时保持棋盘和寻路状态。
   host.value.style.setProperty("--game-scale", String(Math.max(0.25, 1 - 120 / height)));
-  renderer?.resize(width, height);
+  renderer?.resize(width, height, opening);
   report();
   emit("layout");
   syncClock();
@@ -77,6 +78,8 @@ function resize() {
 
 // 按下一格的截止时间调度，绘制特效或切换页面样式不会重启移动计时。
 function schedule() {
+  // 新局先展示完整的占用格，再走第一步。接管和普通移动仍沿用原截止时间。
+  if (renderer) due = Math.max(due, renderer.readyAt);
   timer = window.setTimeout(step, Math.max(0, due - performance.now()));
 }
 function step() {
@@ -87,7 +90,8 @@ function step() {
   const previousScore = engine.score;
   const previousFood = engine.food;
   engine.tick();
-  if (engine.mode !== "dead") renderer?.step(now, engine.score > previousScore ? previousFood : null);
+  if (previousMode === "dead" && engine.mode === "auto") renderer?.spawn(now);
+  else if (engine.mode !== "dead") renderer?.step(now, engine.score > previousScore ? previousFood : null);
   if (engine.mode !== previousMode || engine.score !== previousScore) report();
   if (!engine.isAutomatic && engine.mode !== "manual") syncClock();
   else schedule();
@@ -170,7 +174,7 @@ function pause() {
 function reset(manual = false) {
   engine.reset(manual ? "manual" : "auto");
   remaining = 1;
-  renderer?.draw();
+  renderer?.spawn();
   syncClock();
   report();
 }

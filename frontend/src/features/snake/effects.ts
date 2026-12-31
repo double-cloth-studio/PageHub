@@ -8,6 +8,10 @@ const crashRange = 40;
 const crashStep = 10;
 const shockTime = 200;
 export const crashDuration = crashRange * crashStep + shockTime;
+const growTime = 180;
+const shrinkTime = 150;
+const exitSpread = 210;
+export const exitDuration = exitSpread + shrinkTime;
 export const placementDuration = 420;
 export const rippleDuration = 340;
 
@@ -45,10 +49,68 @@ export function crashWave(age: number, index: number) {
   return { progress, strength, red: strength + (1 - strength) * tint };
 }
 
+// 先露出蛇头，随后沿实际蛇身展开。长蛇压缩逐节间隔，短蛇不用等满整段时间。
+function spawnDelay(index: number, length: number) {
+  return index === 0 ? 0 : 60 + index * Math.min(36, 340 / (length - 1));
+}
+
+// 只有开新局时才排退场。快速重开先让撞击收尾，在结算页等待的时间不抵扣退场时间。
+export function spawnTiming(now: number, length: number, crashedAt?: number) {
+  const exitAt = crashedAt === undefined ? now : Math.max(now, crashedAt + crashDuration);
+  const spawnAt = crashedAt === undefined ? now : exitAt + exitDuration;
+  return { exitAt, spawnAt, readyAt: spawnAt + spawnDelay(length - 1, length) + growTime };
+}
+
+export function spawnWave(age: number, index: number, length: number) {
+  const t = Math.max(0, Math.min(1, (age - spawnDelay(index, length)) / growTime));
+  // 从格心长起，轻微越过原尺寸再回落。
+  const scale = 1 + (1 - t) ** 2 * (2.6 * t - 1);
+  return { scale, opacity: Math.min(1, 2 * t), shine: (4 * t * (1 - t)) ** 2 };
+}
+
+// 退场从重开时单独计时。按全长分配间隔，长蛇也能在同一时长内从尾部收回。
+export function exitScale(age: number, index: number, length: number) {
+  const start = exitSpread * (1 - index / Math.max(1, length - 1));
+  const t = Math.max(0, Math.min(1, (age - start) / shrinkTime));
+  return 1 - t * t * (3 - 2 * t);
+}
+
+export function scaledTile(tile: Tile, scale: number) {
+  if (scale === 1) return tile;
+  const width = tile.width * scale;
+  const height = tile.height * scale;
+  return {
+    x: tile.x + (tile.width - width) / 2,
+    y: tile.y + (tile.height - height) / 2,
+    width, height,
+  };
+}
+
 export function fillTile(ctx: CanvasRenderingContext2D, tile: Tile, scale: number) {
-  const dx = (tile.width * (scale - 1)) / 2;
-  const dy = (tile.height * (scale - 1)) / 2;
-  ctx.fillRect(tile.x - dx, tile.y - dy, tile.width + 2 * dx, tile.height + 2 * dy);
+  const rect = scaledTile(tile, scale);
+  ctx.fillRect(rect.x, rect.y, rect.width, rect.height);
+}
+
+// 四角的像素在出生时聚向蛇头，退场时从最后一格散开。
+export function drawHeadPixels(
+  ctx: CanvasRenderingContext2D, tile: Tile, age: number, exiting: boolean, color: Color,
+) {
+  const t = exiting ? (age - exitSpread) / shrinkTime : age / growTime;
+  if (t <= 0 || t >= 1) return;
+  const side = Math.min(tile.width, tile.height);
+  const alpha = ctx.globalAlpha;
+  const radius = side * (exiting ? 0.25 + t : 0.45 + (1 - t) ** 2);
+  const size = Math.max(1, Math.round(side * 0.18 * (1 - t * 0.6)));
+  ctx.fillStyle = color(exiting ? "error" : "manual-head");
+  ctx.globalAlpha *= 4 * t * (1 - t);
+  for (const dx of [-1, 1]) {
+    for (const dy of [-1, 1]) {
+      const x = Math.round(tile.x + (tile.width - size) / 2 + dx * radius);
+      const y = Math.round(tile.y + (tile.height - size) / 2 + dy * radius);
+      ctx.fillRect(x, y, size, size);
+    }
+  }
+  ctx.globalAlpha = alpha;
 }
 
 // 先贴着撞击面压扁，再沿来路弹回。两段在起止点减速，眼睛和蛇头共用变形后的矩形。

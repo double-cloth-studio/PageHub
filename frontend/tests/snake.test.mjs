@@ -6,8 +6,9 @@ const { SnakeEngine, hamiltonian, automaticSpeed } = await loadModule(
   "../src/features/snake/engine.ts",
 );
 const {
-  crashDuration, crashWave, drawCrash, drawFace, drawPixelHeart, heartFlight, heartOrigin,
-  impactHead, rippleDuration, rippleOpacity, slideOrigin, wave,
+  crashDuration, crashWave, drawCrash, drawFace, drawHeadPixels, drawPixelHeart, exitDuration,
+  exitScale, heartFlight, heartOrigin, impactHead, rippleDuration, rippleOpacity, scaledTile,
+  slideOrigin, spawnTiming, spawnWave, wave,
 } = await loadModule("../src/features/snake/effects.ts");
 const { createSlideClock, grayLevel, tileShade } = await loadModule("../src/features/snake/background.ts");
 const { limitProjectPan, projectLayout } = await loadModule(
@@ -592,6 +593,65 @@ test("进食与摸蛇的反馈随距离衰减，长蛇尾端不再闪烁", () =>
   assert.equal(wave(1080, 32), 0);
   assert.equal(wave(840, 319), 0);
 });
+test("开局先露出蛇头，亮边依次沿蛇身展开，首步前每格恢复原尺寸", () => {
+  for (const length of [3, 12, 36]) {
+    const { spawnAt, readyAt } = spawnTiming(1000, length);
+    assert.equal(spawnAt, 1000);
+    assert.ok(readyAt - spawnAt <= 600);
+    assert.ok(spawnWave(50, 0, length).scale > 0);
+    let previous = -1;
+    for (let i = 0; i < length; i++) {
+      assert.deepEqual(spawnWave(0, i, length), { scale: 0, opacity: 0, shine: 0 });
+      if (i) assert.equal(spawnWave(50, i, length).opacity, 0);
+      let first = 0;
+      while (first < readyAt - spawnAt && !spawnWave(first, i, length).opacity) first++;
+      assert.ok(first > previous);
+      previous = first;
+      const peak = spawnWave(first + 90, i, length);
+      assert.ok(peak.scale > 1 && peak.scale < 1.15 && peak.shine > 0.9);
+      assert.deepEqual(spawnWave(readyAt - spawnAt, i, length), { scale: 1, opacity: 1, shine: 0 });
+    }
+  }
+});
+
+test("死亡结算停留多久都从重开时才退场，快速重开也先等撞击收尾", () => {
+  const crash = 1200;
+  for (const wait of [500, 1000, 60_000]) {
+    const restart = crash + wait;
+    const { exitAt, spawnAt, readyAt } = spawnTiming(restart, 24, crash);
+    assert.equal(exitAt, Math.max(crash + crashDuration, restart));
+    assert.equal(spawnAt, exitAt + exitDuration);
+    assert.equal(readyAt - spawnAt, spawnTiming(0, 24).readyAt);
+    assert.equal(exitScale(restart - exitAt, 23, 24), 1);
+    assert.equal(exitScale(spawnAt - exitAt, 0, 24), 0);
+  }
+});
+
+test("旧蛇从尾到头逐节收拢，长短蛇退场时间相同，眼睛随蛇头居中缩放", () => {
+  for (const length of [3, 36, 320]) {
+    const halfway = exitDuration / 2;
+    assert.equal(exitScale(halfway, 0, length), 1);
+    assert.equal(exitScale(halfway, length - 1, length), 0);
+    for (let i = 0; i < length; i++) {
+      assert.equal(exitScale(0, i, length), 1);
+      assert.equal(exitScale(exitDuration, i, length), 0);
+      if (i) assert.ok(exitScale(halfway, i, length) <= exitScale(halfway, i - 1, length));
+    }
+  }
+  const tile = { x: 10, y: 20, width: 20, height: 18 };
+  assert.deepEqual(scaledTile(tile, 0.5), { x: 15, y: 24.5, width: 10, height: 9 });
+  const pixels = [];
+  const ctx = { globalAlpha: 0.6, fillRect(x, y) { pixels.push([x, y]); } };
+  for (const exiting of [false, true]) {
+    pixels.length = 0;
+    drawHeadPixels(ctx, tile, exiting ? exitDuration - 70 : 70, exiting, (name) => name);
+    assert.equal(pixels.length, 4);
+    assert.equal(ctx.globalAlpha, 0.6);
+    drawHeadPixels(ctx, tile, exitDuration, exiting, (name) => name);
+    assert.equal(pixels.length, 4);
+  }
+});
+
 test("撞击红光逐节减弱，比进食波纹多传播八格，长蛇尾部只变暗", () => {
   let previous = 1;
   for (let i = 1; i <= 40; i++) {
