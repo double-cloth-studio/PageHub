@@ -320,6 +320,28 @@ func TestHistoryPaginatesWithinTheSameSecond(t *testing.T) {
 	}
 }
 
+func TestEmptyPagesAreArrays(t *testing.T) {
+	s, err := Open(filepath.Join(t.TempDir(), "messages.db"), "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	for _, tc := range []struct {
+		handler http.Handler
+		path    string
+	}{
+		{s.Public(), "/_pagehub/social/messages"},
+		{s.Admin(), "/admin/api/social/messages?limit=20&offset=20"},
+	} {
+		w := httptest.NewRecorder()
+		tc.handler.ServeHTTP(w, httptest.NewRequest("GET", tc.path, nil))
+		var page messagePage
+		if w.Code != 200 || json.Unmarshal(w.Body.Bytes(), &page) != nil || page.Messages == nil || len(page.Messages) != 0 {
+			t.Fatal("空列表必须返回数组", w.Code, w.Body.String())
+		}
+	}
+}
+
 func TestModerationHistory(t *testing.T) {
 	s, err := Open(filepath.Join(t.TempDir(), "messages.db"), "http://pagehub")
 	if err != nil {

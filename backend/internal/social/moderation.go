@@ -69,10 +69,13 @@ func (s *Service) readMessages(ctx context.Context, where, order string, admin *
 		return page, err
 	}
 	defer rows.Close()
+	var m Message
 	for rows.Next() {
-		var m Message
 		if err := rows.Scan(&m.ID, &m.Content, &m.CreatedAt); err != nil {
 			return page, err
+		}
+		if len(page.Messages) == 0 {
+			page.Messages = make([]Message, 0, limit)
 		}
 		page.Messages = append(page.Messages, m)
 	}
