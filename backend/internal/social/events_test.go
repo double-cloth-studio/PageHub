@@ -84,6 +84,9 @@ func TestEventsFollowCommittedChanges(t *testing.T) {
 		t.Fatal("删除 ID 不一致")
 	}
 	check(false)
+	call("POST", admin.URL+"/admin/api/social/messages/"+message.ID+"/delete", "", 200).Body.Close()
+	call("POST", admin.URL+"/admin/api/social/messages/missing/delete", "", 404).Body.Close()
+	call("PUT", admin.URL+"/admin/api/social/settings", `{"enabled":true}`, 200).Body.Close()
 	call("PUT", admin.URL+"/admin/api/social/settings", `{"enabled":false}`, 200).Body.Close()
 	if next("settings") != `{"enabled":false}` {
 		t.Fatal("发布状态不一致")

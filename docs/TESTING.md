@@ -108,9 +108,12 @@ go -C backend test ./internal/presentation -run '^$' -bench BenchmarkPresentatio
 go -C backend test ./internal/desired -run '^$' -bench '^BenchmarkConfigValidate$' -benchmem -benchtime=300ms -count=5 -cpu=1
 go -C backend test ./internal/manifests -run '^$' -bench BenchmarkValidateStatic -benchmem -benchtime=500ms -count=5
 go -C backend test ./internal/importer -run '^$' -bench BenchmarkExtractSiblings -benchmem -benchtime=5x -count=5
+go -C backend test ./internal/social -run '^$' -bench '^BenchmarkMessagePages$' -benchmem -benchtime=400ms -count=5 -cpu=1
 ```
 
 [公开目录基准](../backend/internal/presentation/benchmark_test.go)使用 100 个具有离线审核记录的应用，分别启用 10 个和 100 个展示项。用 `-bench '^BenchmarkPresentationPublicConfigured$'` 单独测量这两组。
+
+[弹幕分页基准](../backend/internal/social/benchmark_test.go)在 SQLite 中写入 10 万条记录，隐藏最近 1 万条。管理端读取前 20 条并统计可见总数，公开端读取最近 50 条。计时包含读事务和结果解码，不含建库、HTTP 与 SSE。
 
 在相同工具链、架构、CPU 配额、磁盘和输入规模下重复采样。保留各次输出，按基准名称分别比较 `ns/op`、`B/op` 与 `allocs/op` 的中位数和波动范围。归档测试包含磁盘读写，累计分配量无法反映峰值内存或部署延迟。
 

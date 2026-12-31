@@ -58,6 +58,7 @@ func Open(path, origin string) (*Service, error) {
 	_, err = db.Exec(`PRAGMA journal_mode=WAL; PRAGMA busy_timeout=5000;
  CREATE TABLE IF NOT EXISTS messages (id TEXT PRIMARY KEY, content TEXT NOT NULL, created_at TEXT NOT NULL, sender_hash TEXT NOT NULL, visible INTEGER NOT NULL DEFAULT 1);
  CREATE INDEX IF NOT EXISTS messages_utc_id ON messages(rtrim(created_at,'Z'),id);
+ CREATE INDEX IF NOT EXISTS messages_visible_utc_id ON messages(rtrim(created_at,'Z'),id) WHERE visible=1;
  DROP INDEX IF EXISTS messages_utc;
  CREATE TABLE IF NOT EXISTS settings (id INTEGER PRIMARY KEY, enabled INTEGER NOT NULL);
  INSERT OR IGNORE INTO settings(id,enabled) VALUES(1,1);`)
@@ -335,20 +336,26 @@ func (s *Service) Admin() http.Handler {
 	mux.HandleFunc("POST /admin/api/social/messages/{id}/delete", func(w http.ResponseWriter, r *http.Request) {
 		s.mu.Lock()
 		id := r.PathValue("id")
-		result, err := s.db.ExecContext(r.Context(), "UPDATE messages SET visible=0 WHERE id=?", id)
+		result, err := s.db.ExecContext(r.Context(), "UPDATE messages SET visible=0 WHERE id=? AND visible=1", id)
 		var count int64
 		if err == nil {
 			count, err = result.RowsAffected()
 		}
-		if err == nil && count > 0 {
-			s.broadcast(event{Kind: "delete", ID: id})
+		found := count > 0
+		if err == nil {
+			if found {
+				s.broadcast(event{Kind: "delete", ID: id})
+			} else {
+				// 已隐藏的记录允许重试，但只在第一次隐藏时通知订阅者。
+				err = s.db.QueryRowContext(r.Context(), "SELECT EXISTS(SELECT 1 FROM messages WHERE id=?)", id).Scan(&found)
+			}
 		}
 		s.mu.Unlock()
 		if err != nil {
 			httpapi.Fail(w, 503, "删除失败")
 			return
 		}
-		if count == 0 {
+		if !found {
 			httpapi.Fail(w, 404, "弹幕不存在")
 			return
 		}
@@ -365,7 +372,7 @@ func (s *Service) Admin() http.Handler {
 		s.mu.Lock()
 		var enabled bool
 		err := s.db.QueryRowContext(r.Context(), "UPDATE settings SET enabled=? WHERE id=1 RETURNING enabled", *body.Enabled).Scan(&enabled)
-		if err == nil {
+		if err == nil && s.enabled != enabled {
 			s.enabled = enabled
 			s.broadcast(event{Kind: "settings", Data: body})
 		}

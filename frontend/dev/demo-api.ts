@@ -248,6 +248,7 @@ export function createDemoApi({
     );
     record("travel-diary", "backup", { result: { backup: "diary-example" } });
   }
+  const hiddenMessages = new Set<string>();
   let lastSent = 0;
   let enabled = true;
   let issuedAt = example ? Date.now() - 78 * 86400000 : 0;
@@ -705,7 +706,8 @@ export function createDemoApi({
       const start = (page - 1) * limit;
       const recent = (date?: string) => !days || (date && Date.parse(date) >= Date.now() - 86400000 * days);
       if (url === "/admin/api/social/messages") {
-        const rows = messages.filter((m) => recent(m.created_at) && [m.content, m.id].some(v => v.toLowerCase().includes(q)));
+        const rows = messages.filter((m) => !hiddenMessages.has(m.id) && recent(m.created_at) &&
+          [m.content, m.id].some(v => v.toLowerCase().includes(q)));
         if (params.get("order") === "old") rows.reverse();
         return Response.json({ messages: rows.slice(start, start + limit), total: rows.length, enabled });
       }
@@ -746,7 +748,17 @@ export function createDemoApi({
       const job = jobs.get(url.slice("/admin/api/jobs/".length));
       if (job) return Response.json(job);
     }
-    if (get && url === "/_pagehub/social/messages") return Response.json({ messages: messages.slice(0, 50), enabled });
+    if (get && url === "/_pagehub/social/messages") {
+      const cursor = params.get("before");
+      const before = cursor ? Date.parse(cursor) : Infinity;
+      if (Number.isNaN(before)) return failure(400, "分页时间无效");
+      const visible = [];
+      for (const message of messages) {
+        if (!hiddenMessages.has(message.id) && Date.parse(message.created_at) < before) visible.push(message);
+        if (visible.length === 50) break;
+      }
+      return Response.json({ messages: visible, enabled });
+    }
     if (url === "/_pagehub/social/messages" && method === "POST") {
       const content =
         typeof payload.content === "string" ? payload.content.replace(/\p{Cc}/gu, "").trim() : "";
@@ -764,7 +776,7 @@ export function createDemoApi({
       lastSent = Date.now();
       const message = { id: String(lastSent), content, created_at: new Date().toISOString() };
       messages.unshift(message);
-      if (messages.length > 100_000) messages.pop();
+      if (messages.length > 100_000) hiddenMessages.delete(messages.pop()!.id);
       emit?.("message", JSON.stringify(message));
       return Response.json(message, { status: 201 });
     }
@@ -773,17 +785,20 @@ export function createDemoApi({
       method === "PUT" &&
       typeof payload.enabled === "boolean"
     ) {
-      enabled = payload.enabled;
-      emit?.("settings", JSON.stringify({ enabled }));
+      if (enabled !== payload.enabled) {
+        enabled = payload.enabled;
+        emit?.("settings", JSON.stringify({ enabled }));
+      }
       record("social", "social.manage");
       return Response.json({ enabled });
     }
     if (method === "POST" && /^\/admin\/api\/social\/messages\/[^/]+\/delete$/.test(url)) {
       const id = url.split("/").at(-2)!;
-      const index = messages.findIndex((message) => message.id === id);
-      if (index < 0) return failure(404, "弹幕不存在");
-      messages.splice(index, 1);
-      emit?.("delete", id);
+      if (!messages.some((message) => message.id === id)) return failure(404, "弹幕不存在");
+      if (!hiddenMessages.has(id)) {
+        hiddenMessages.add(id);
+        emit?.("delete", id);
+      }
       record("social", "social.manage");
       return Response.json({ ok: true });
     }

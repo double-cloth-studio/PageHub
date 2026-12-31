@@ -84,14 +84,14 @@ Manager 复核管理密码，申领与切换通过 Runner 的 `POST /certificate
 | `POST /_pagehub/social/messages` | 必须同源。`{"content":"你好"}` 最多 2 KiB，清理控制字符及首尾空白后允许 1–100 个 Unicode 码点。成功返回 201 |
 | `GET /_pagehub/social/events` | `text/event-stream`，事件 `message` 为消息对象，`delete` 为纯文本 ID，`settings` 含 `enabled`。每 20 秒心跳，重连需重新读取历史 |
 | `GET /admin/api/social/messages` | 仅管理员可查全部可见消息，返回 `{messages,total,enabled}`。按 `q` 搜索内容或 ID，`order=new/old` 选择新旧顺序，默认最新优先 |
-| `POST /admin/api/social/messages/{id}/delete` | 经认证隐藏消息并广播删除 |
+| `POST /admin/api/social/messages/{id}/delete` | 隐藏消息。重复删除已隐藏的记录仍返回 200，不存在的 ID 返回 404 |
 | `PUT /admin/api/social/settings` | `{"enabled":false}` 暂停发布，布尔字段必填，上限 1 KiB |
 
 弹幕不按时间过期。数据库最多保留 100000 条记录，含管理员已隐藏的消息。超过上限时，按创建时间从旧到新移除多出的记录，同一时间先移除 ID 较小的记录。
 
 管理弹幕与审计查询共用 `page`（从 1 开始）、`limit`（默认 20，最多 100）、`days`（最近天数，0 表示全部可用记录）、`q`（最多 200 字符）。按时间和 ID 稳定排序，先筛选再分页。读取不会生成新的管理审计。
 
-消息字段为 `id`、`content` 和 UTC 时间 `created_at`，公开历史按创建时间倒序返回，同一时刻按 ID 倒序排列。消息提交后广播，删除事件只携带 ID。暂停发布时提交返回 403。
+消息字段为 `id`、`content` 和 UTC 时间 `created_at`，公开历史按创建时间倒序返回，同一时刻按 ID 倒序排列。消息提交后广播。仅在消息首次隐藏或发布开关改变时广播对应事件，删除事件只携带 ID。暂停发布时提交返回 403。
 
 同一访客会话冷却 15 秒，不同访客可以连续发送相同内容。历史读取每个客户端每分钟 60 次，发送每分钟每客户端 5 次、全局 120 次。SSE 每客户端最多 6 条，全局最多 256 条。代理转发时，实际配额按网关看到的来源地址计算。
 

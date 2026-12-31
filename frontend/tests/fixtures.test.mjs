@@ -108,8 +108,16 @@ test("演示服务隔离公开与管理接口，并通过任务 ID 查询终态"
   });
   const message = await sent.json();
   assert.equal(await readEvent(), `event: message\ndata: ${JSON.stringify(message)}\n\n`);
+  const history = await call("/_pagehub/social/messages?before=" + encodeURIComponent(message.created_at));
+  assert.ok(!(await history.json()).messages.some((row) => row.id === message.id));
+  assert.equal((await call("/_pagehub/social/messages?before=invalid")).status, 400);
+  await call("/admin/api/social/settings", { method: "PUT", headers, body: '{"enabled":true}' });
   await call("/admin/api/social/settings", { method: "PUT", headers, body: '{"enabled":false}' });
   assert.equal(await readEvent(), 'event: settings\ndata: {"enabled":false}\n\n');
   await call(`/admin/api/social/messages/${message.id}/delete`, { method: "POST", headers });
   assert.equal(await readEvent(), `event: delete\ndata: ${message.id}\n\n`);
+  const retry = await call(`/admin/api/social/messages/${message.id}/delete`, { method: "POST", headers });
+  assert.equal(retry.status, 200);
+  await call("/admin/api/social/settings", { method: "PUT", headers, body: '{"enabled":true}' });
+  assert.equal(await readEvent(), 'event: settings\ndata: {"enabled":true}\n\n');
 });
