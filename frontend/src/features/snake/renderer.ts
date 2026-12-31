@@ -264,6 +264,7 @@ export function createSnakeRenderer(
 
   function resize(width: number, height: number, firstRound = false) {
     clearInteractions();
+    liftedCells.clear();
     // 旋转后沿用当前动画进度，已重开的旧局坐标不能再用于新棋盘。
     if (collision) collision = engine.mode === "dead" ? collisionFrame(collision.start) : undefined;
     onHearts({ bites: clock.bites });
@@ -419,6 +420,7 @@ export function createSnakeRenderer(
     let face = crashing ? impactHead(tile, age, horizontal, sign) : tile;
     let faceAlpha = 0;
     for (const [index, point] of cells.entries()) {
+      if (liftedCells.size && liftedCells.has(point.y * engine.columns + point.x)) continue;
       const grow = spawning ? spawnWave(birth, index, cells.length) : undefined;
       const shrink = exiting ? exitScale(exitAge, index, cells.length) : 1;
       const alpha = opacity(point) * (grow?.opacity ?? shrink);
@@ -523,7 +525,7 @@ export function createSnakeRenderer(
     draw();
   }
 
-  // 项目画布下的棋盘已经暂停。把前景合到背景上只虚化一次，保留原前景以便返回首页。
+  // 项目画布下的棋盘已经暂停。把未取走的前景合到背景上只虚化一次。
   function freezeGrid() {
     if (!("filter" in background) || !liftedCells.size) return;
     const blur = parseFloat(palette.getPropertyValue("--board-blur"));
@@ -544,28 +546,42 @@ export function createSnakeRenderer(
       restoreSources();
       return [];
     }
-    const occupied = new Set(engine.cells.map((point) => point.y * engine.columns + point.x));
-    if (engine.food) occupied.add(engine.food.y * engine.columns + engine.food.x);
     const rect = host.getBoundingClientRect();
-    const available = engine.route.filter(
-      ({ x, y }) =>
-        !occupied.has(y * engine.columns + x) &&
-        y * cellHeight >= bounds.top - rect.top &&
-        (y + 1) * cellHeight <= bounds.bottom - rect.top,
-    );
-    liftedCells.clear();
-    const selected = Array.from({ length: Math.min(count, available.length) }, () => {
-      const point = available.splice(Math.floor(Math.random() * available.length), 1)[0]!;
-      liftedCells.add(point.y * engine.columns + point.x);
+    const key = ({ x, y }: Cell) => y * engine.columns + x;
+    const segments = new Map(engine.cells.map((point, index) => [key(point), index]));
+    const food = engine.food && key(engine.food);
+    const available: Cell[] = [];
+    const body: Cell[] = [];
+    for (const point of engine.route) {
+      const id = key(point);
+      const index = segments.get(id);
+      if (id === food || index === 0) continue;
       const tile = box(point.x, point.y);
+      const left = rect.left + tile.x, top = rect.top + tile.y;
+      if (left < bounds.left || left + tile.width > bounds.right ||
+          top < bounds.top || top + tile.height > bounds.bottom) continue;
+      if (index === undefined) available.push(point);
+      else body.push(point);
+    }
+    // 只改绘制遮罩，蛇身仍按原下标取色，归位后可从同一局继续。
+    liftedCells.clear();
+    const selected = Array.from({ length: Math.min(count, available.length + body.length) }, () => {
+      const pool = available.length ? available : body;
+      const [point] = pool.splice(Math.floor(Math.random() * pool.length), 1);
+      const id = key(point);
+      liftedCells.add(id);
+      const index = segments.get(id);
+      const tile = box(point.x, point.y);
+      const base = tileColor(point.x, point.y);
       return {
         ...tile,
         x: rect.left + tile.x - bounds.left,
         y: rect.top + tile.y - bounds.top,
-        color: tileColor(point.x, point.y),
+        color: index === undefined ? base : gsap.utils.interpolate(base, ramp[index]!, autoOpacity(point)),
       };
     });
     drawGrid();
+    draw();
     freezeGrid();
     return selected;
   }
@@ -574,6 +590,7 @@ export function createSnakeRenderer(
     if (!liftedCells.size) return;
     liftedCells.clear();
     drawGrid();
+    draw();
   }
 
   return {
