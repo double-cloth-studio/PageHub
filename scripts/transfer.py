@@ -183,6 +183,8 @@ def bundle(root, output, stage, canonical):
         database_check(stage / "messages.db")
 
         def safe(item):
+            if item.name == "secrets/admin.token":
+                return None
             check_member(item)
             if item.name.endswith((".lock", ".tmp")) and item.name.startswith("state/"):
                 return None
@@ -255,9 +257,10 @@ def unpack(archive, checksum, stage):
     require(info["version"] == 1 and info["machine"] == platform.machine(), "迁移包版本或 CPU 架构不匹配")
     root = info["root"]
     require(re.fullmatch(r"(/[a-zA-Z0-9_-]+)+", root), "安装目录无效")
+    require((stage / "secrets").is_dir(), "迁移包缺少 secrets 目录")
     for file in ("current/bin/pagehub-runner", "current/bin/pagehub-manager", "current/bin/pagehub-social",
                  "current/scripts/entrypoint.sh", "current/runtime.env", "config/pagehub.env", "config/apps.yaml",
-                 "state/install-state.json", "images.tar", "secrets/admin.token"):
+                 "state/install-state.json", "images.tar"):
         require((stage / file).is_file() and (stage / file).stat().st_size, "迁移包缺少 " + file)
     require(read_json(stage / "state/install-state.json")["root"] == root, "安装目录与快照不符")
     require((stage / "desired.yaml").is_file() == info["canonical"], "正式配置缺失或多余")

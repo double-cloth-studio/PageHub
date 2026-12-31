@@ -23,10 +23,6 @@ func TestManagerTerminal(t *testing.T) {
 	}
 	root := t.TempDir()
 	store := registry.Store{Root: root}
-	file := store.Path("token")
-	if err := os.WriteFile(file, []byte("test-only"), 0600); err != nil {
-		t.Fatal(err)
-	}
 	socket := store.Path("runner.sock")
 	l, err := net.Listen("unix", socket)
 	if err != nil {
@@ -38,7 +34,8 @@ func TestManagerTerminal(t *testing.T) {
 	server := &http.Server{Handler: mux}
 	go server.Serve(l)
 	defer server.Close()
-	m := Manager{Store: store, TokenFile: file, Runner: RunnerClient{Socket: socket}}
+	m := Manager{Store: store, Runner: RunnerClient{Socket: socket}}
+	authorize := testSession(t, &m)
 	handler := m.Admin()
 	id := strings.Repeat("a", 32)
 	job := Job{ID: id, AppID: "new-app", Action: "register", State: "running", Terminal: true}
@@ -57,7 +54,7 @@ func TestManagerTerminal(t *testing.T) {
 		}
 		req := httptest.NewRequest(method, "http://localhost/admin/api/jobs/"+target+"/terminal", strings.NewReader(body))
 		if auth {
-			req.Header.Set("Authorization", "Bearer test-only")
+			authorize(req)
 		}
 		req.Header.Set("Content-Type", "application/json")
 		w := httptest.NewRecorder()

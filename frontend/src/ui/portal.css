@@ -26,8 +26,7 @@
   width: 100%;
   height: 100%;
 }
-.static-grid,
-.login-stage {
+.static-grid {
   background-color: var(--grid);
   background-image:
     linear-gradient(var(--page) 1px, transparent 1px),
@@ -356,44 +355,78 @@
   display: flex;
   overflow: auto;
   padding: 16px;
+  background: radial-gradient(ellipse, #0a0e12dc, #0a0e1266);
 }
 .login-stage .auth-panel {
-  background: var(--surface);
   border-radius: var(--panel-radius);
   margin: auto;
   border: 1px solid var(--line);
-  width: min(100%, 432px);
-  padding: clamp(20px, 4vw, 36px);
+  width: min(100%, 420px);
+  padding: clamp(20px, 5vw, 32px);
 }
+.auth-panel > .panel-heading {
+  align-items: center;
+  margin-bottom: 28px;
+}
+.auth-panel > .panel-heading .icon-button { margin: -6px -8px -6px 0; }
+.auth-panel .brand { font-size: 21px; gap: 9px; }
+.auth-panel .brand svg { width: 21px; height: 21px; }
 .auth-panel h1 {
-  margin: 32px 0 8px;
-}
-.auth-panel p:not(.message) {
-  color: var(--muted);
+  margin-bottom: 24px;
+  font-size: clamp(24px, 5vw, 28px);
 }
 .auth-panel .button {
   width: 100%;
   min-height: 46px;
+  margin-top: 12px;
+  gap: 10px;
+  font-size: 15px;
 }
-.auth-panel form {
-  display: grid;
-  gap: 12px;
-  margin-top: 24px;
-}
-.auth-panel form .button {
-  margin-top: 8px;
-}
-.segmented {
-  display: flex;
-  background: var(--page);
-  padding: 4px;
-  border-radius: 10px;
-  margin-bottom: 8px;
-}
-.segmented button {
-  flex: 1;
+.auth-panel .button.primary:disabled { opacity: 0.75; }
+.auth-panel .button.primary svg { transition: transform var(--ease); }
+.auth-panel .button.primary:hover:enabled svg { transform: translateX(3px); }
+.auth-panel .message { margin-bottom: 16px; }
+.auth-panel .forgot-link {
+  margin-block: -8px;
+  padding-block: 8px;
+  font-size: 13px;
+  font-weight: 400;
   color: var(--muted);
 }
+.auth-panel .forgot-link:hover {
+  color: var(--strong);
+  text-decoration: underline;
+  text-underline-offset: 4px;
+}
+.reset-command {
+  display: block;
+  background: var(--page);
+  padding: 12px;
+  border-radius: var(--radius);
+  margin-block: 16px;
+  overflow-wrap: anywhere;
+  user-select: all;
+}
+.login-duration, .login-demo {
+  display: flex;
+  gap: 8px;
+  color: var(--muted);
+  font-size: 13px;
+}
+.login-duration {
+  align-items: center;
+  justify-content: center;
+  margin-top: 16px;
+}
+.login-demo {
+  margin-top: 24px;
+  border-top: 1px solid var(--line);
+  padding-top: 18px;
+  line-height: 1.75;
+  text-wrap: balance;
+}
+.login-demo svg { margin-top: 3px; color: var(--warning); }
+.login-demo code { color: var(--fg); font-weight: 600; }
 .game-active .snake-world {
   transform: translateY(12px) scale(var(--game-scale));
   outline: 1px solid var(--control);
@@ -671,37 +704,6 @@
 .side-panel .dialog-body > .button {
   width: 100%;
 }
-.login-stage {
-  background-image:
-    radial-gradient(ellipse, #0a0e12 0%, transparent 80%),
-    linear-gradient(var(--page) 1px, transparent 1px),
-    linear-gradient(90deg, var(--page) 1px, transparent 1px);
-  background-size:
-    auto,
-    24px 24px,
-    24px 24px;
-}
-.segmented {
-  position: relative;
-  isolation: isolate;
-}
-.segmented::before {
-  content: "";
-  position: absolute;
-  inset: 4px auto 4px 4px;
-  width: calc(50% - 4px);
-  background: var(--pressed);
-  border-radius: var(--radius);
-  z-index: -1;
-  box-shadow: var(--inset);
-  transition: transform var(--panel);
-}
-.segmented:has(button:last-child[aria-pressed="true"])::before {
-  transform: translateX(100%);
-}
-.segmented button[aria-pressed="true"] {
-  background: transparent;
-}
 .game-hud strong,
 .game-result {
   animation: settle var(--panel);
@@ -737,11 +739,4 @@
 }
 .game-result .broken-heart canvas {
   animation-delay: 580ms;
-}
-@media (max-width: 370px) {
-  .segmented .text-button {
-    padding-inline: 4px;
-    gap: 4px;
-    font-size: 13px;
-  }
 }

@@ -25,10 +25,8 @@ func TestPortalImages(t *testing.T) {
 	if err := store.Save(registry.Registry{SchemaVersion: 1, Apps: []registry.Record{app}}); err != nil {
 		t.Fatal(err)
 	}
-	m := Manager{Store: store, TokenFile: store.Path("token")}
-	if err := os.WriteFile(m.TokenFile, []byte("test-token"), 0600); err != nil {
-		t.Fatal(err)
-	}
+	m := Manager{Store: store}
+	authorize := testSession(t, &m)
 	admin, public := m.Admin(), m.Public()
 	const endpoint = "/admin/api/portal/images"
 	call := func(handler http.Handler, method, path string, body any, auth bool, status int) []byte {
@@ -39,7 +37,7 @@ func TestPortalImages(t *testing.T) {
 		}
 		r := httptest.NewRequest(method, "http://localhost"+path, bytes.NewReader(data))
 		if auth {
-			r.Header.Set("Authorization", "Bearer test-token")
+			authorize(r)
 		}
 		w := httptest.NewRecorder()
 		handler.ServeHTTP(w, r)

@@ -38,7 +38,8 @@ class TransferTest(unittest.TestCase):
         files = {
             "config/apps.yaml": json.dumps({"schema_version": 1, "apps": [self.record]}),
             "config/pagehub.env": "PAGEHUB_ROOT=/srv/pagehub\n",
-            "secrets/admin.token": "fake",
+            "secrets/admin.token": "legacy",
+            "secrets/admin-password.json": "fake",
             "secrets/natfrp.env": "NATFRP_TOKEN=example",
             "state/install-state.json": json.dumps({"root": self.origin}),
             "state/portal/ui-settings.json": '{"schemaVersion":1,"revision":7}',
@@ -106,6 +107,8 @@ class TransferTest(unittest.TestCase):
         result = transfer.unpack(self.archive, transfer.digest(self.archive), self.stage)
         self.assertEqual(result, self.origin)
         self.assertEqual((self.stage / "desired.yaml").read_bytes(), self.source.read_bytes())
+        self.assertFalse((self.stage / "secrets/admin.token").exists())
+        self.assertEqual((self.stage / "secrets/admin-password.json").read_text(), "fake")
         self.assertTrue((self.stage / "secrets/natfrp.env").is_file())
         self.assertEqual(transfer.read_json(self.stage / "state/portal/ui-settings.json")["revision"], 7)
         self.assertFalse((self.stage / "state/manager").exists())

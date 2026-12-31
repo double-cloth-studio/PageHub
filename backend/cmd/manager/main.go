@@ -36,7 +36,7 @@ func main() {
 			if err = auth.SetPassword(store.Path("secrets", "admin-password.json"), strings.TrimSpace(password)); err != nil {
 				log.Fatal(err)
 			}
-			fmt.Println("管理密码已更新，重启 Manager 后旧会话将失效")
+			fmt.Println("管理密码已更新，旧会话已失效")
 		case "approve-offline":
 			if len(os.Args) != 4 {
 				log.Fatal("用法: pagehub-manager approve-offline <app-id> <验收记录.json>")
@@ -71,7 +71,7 @@ func main() {
 		}
 		return
 	}
-	m := control.Manager{Store: registry.Store{Root: root}, Runner: control.RunnerClient{Socket: "/run/pagehub/runner.sock"}, TokenFile: filepath.Join(root, "secrets", "admin.token"), Frontend: filepath.Join(root, "current", "frontend", "dist"), PublicOrigin: os.Getenv("PAGEHUB_PUBLIC_ORIGIN")}
+	m := control.Manager{Store: registry.Store{Root: root}, Runner: control.RunnerClient{Socket: "/run/pagehub/runner.sock"}, Frontend: filepath.Join(root, "current", "frontend", "dist"), PublicOrigin: os.Getenv("PAGEHUB_PUBLIC_ORIGIN")}
 	if err := m.Sessions.LoadSessions(m.Store.Path("state", "manager", "sessions.json"), m.Store.Path("secrets", "admin-password.json")); err != nil {
 		log.Printf("未恢复管理会话: %v", err)
 	}

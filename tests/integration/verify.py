@@ -1,6 +1,7 @@
 import base64
 import hashlib
 import http.client
+import http.cookiejar
 import json
 import copy
 import os
@@ -24,11 +25,14 @@ def runner(*args, ok=True):
     return result.stdout
 
 
+browser = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(http.cookiejar.CookieJar()))
+
+
 def request(path, data=None, headers=None, status=200, admin=False):
     url = ('http://127.0.0.1:8091' if admin else base) + path
     req = urllib.request.Request(url, data=data, headers=headers or {})
     try:
-        response = urllib.request.urlopen(req, timeout=10)
+        response = (browser.open if admin else urllib.request.urlopen)(req, timeout=10)
     except urllib.error.HTTPError as error:
         response = error
     assert response.status == status, (path, response.status, response.read())
@@ -99,9 +103,12 @@ with socket.create_connection(('127.0.0.1', port), timeout=5) as connection:
     connection.sendall(b'\x81\x82\x01\x02\x03\x04ik')
     assert connection.recv(4) == b'\x81\x02hi'
 
-auth = {'Authorization': 'Bearer test-only-admin-token'}
+password = 'app-integration-password'
+subprocess.run([root / 'current/bin/pagehub-manager', 'set-password'], input=password + '\n', text=True, check=True, stdout=subprocess.DEVNULL)
+login = request('/admin/api/session', data=json.dumps({'password': password}).encode(), admin=True)
+auth = {'X-CSRF-Token': json.loads(login)['csrf']}
 request('/admin/api/apps', admin=True, status=401)
-request('/admin/api/apps', headers={**auth, 'Origin': 'http://evil.example'}, admin=True, status=403)
+request('/admin/api/apps', headers={**auth, 'Origin': 'http://evil.example'}, admin=True, status=401)
 assert b'<div id="app">' in request('/admin/')
 request('/admin/api/apps', headers=auth, status=401)
 request('/admin/api/apps/image-demo/start', data=b'', status=403)

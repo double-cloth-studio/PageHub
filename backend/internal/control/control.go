@@ -2,8 +2,6 @@ package control
 
 import (
 	"context"
-	"crypto/sha256"
-	"crypto/subtle"
 	"encoding/hex"
 	"errors"
 	"net"
@@ -25,7 +23,6 @@ import (
 type Manager struct {
 	Store        registry.Store
 	Runner       RunnerClient
-	TokenFile    string
 	Frontend     string
 	PublicOrigin string
 	Sessions     auth.Store
@@ -39,7 +36,7 @@ func (m *Manager) Public() http.Handler {
 	return m.public("")
 }
 
-// GatewayAdmin 仅服务门户登录页和管理 API。网关不能使用本机的兼容 Token。
+// GatewayAdmin 仅服务门户登录页和管理 API。
 func (m *Manager) GatewayAdmin() http.Handler {
 	admin := m.Admin()
 	mux := http.NewServeMux()
@@ -134,28 +131,8 @@ func (m *Manager) authorized(w http.ResponseWriter, r *http.Request) bool {
 	if m.Sessions.Authorized(r) {
 		return true
 	}
-	value, bearer := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
-	if !bearer || value == "" || !auth.LocalAccess(r) {
-		httpapi.Fail(w, 401, "需要管理员凭据")
-		return false
-	}
-	b, err := os.ReadFile(m.TokenFile)
-	if err != nil {
-		httpapi.Fail(w, 503, "管理凭据不可用")
-		return false
-	}
-	provided := sha256.Sum256([]byte(value))
-	expected := sha256.Sum256([]byte(strings.TrimSpace(string(b))))
-	if subtle.ConstantTimeCompare(provided[:], expected[:]) != 1 {
-		httpapi.Fail(w, 401, "需要管理员凭据")
-		return false
-	}
-	if !auth.SafeOrigin(r) {
-		httpapi.Fail(w, 403, "请求来源不允许")
-		return false
-	}
-
-	return true
+	httpapi.Fail(w, 401, "请登录后再试")
+	return false
 }
 
 func (m *Manager) Admin() http.Handler {

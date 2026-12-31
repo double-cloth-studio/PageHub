@@ -39,7 +39,7 @@ portal = call(public, "/_pagehub/api/portal")
 assert portal["projects"] == [], "未通过离线验证的应用进入了项目空间"
 restore = "/admin/api/session/restore"
 login_state = call(public, restore, "POST")
-assert login_state == {"csrf": "", "allowToken": public == admin}
+assert login_state == {"csrf": ""}
 assert call(public, "/admin/api/session") == {"expiresInMs": 0}
 csrf = call(public, "/admin/api/session", "POST", {"password": password})["csrf"]
 assert 0 < call(public, "/admin/api/session")["expiresInMs"] <= 604800000
@@ -79,4 +79,17 @@ audit = call(admin, "/admin/api/audit", csrf=csrf)
 assert any(item["action"] == "portal.update" for item in audit)
 call(admin, "/admin/api/session/logout", "POST", {}, csrf=csrf)
 call(admin, "/admin/api/portal", csrf=csrf, expected=401)
+csrf = call(admin, "/admin/api/session", "POST", {"password": password})["csrf"]
+new_password = "changed-ui-integration-password"
+change = {"currentPassword": password, "newPassword": new_password}
+call(admin, "/admin/api/password", "POST", change, expected=401)
+call(admin, "/admin/api/password", "POST", {**change, "currentPassword": "invalid"}, csrf=csrf, expected=400)
+call(admin, "/admin/api/portal", csrf=csrf)
+call(admin, "/admin/api/password", "POST", change, csrf=csrf)
+assert call(admin, restore, "POST") == {"csrf": ""}
+call(admin, "/admin/api/session", "POST", {"password": password}, expected=401)
+csrf = call(admin, "/admin/api/session", "POST", {"password": new_password})["csrf"]
+subprocess.run([str(root / "current/bin/pagehub-manager"), "set-password"], input=password + "\n", text=True, check=True, stdout=subprocess.DEVNULL)
+call(admin, "/admin/api/portal", csrf=csrf, expected=401)
+assert call(admin, "/admin/api/session", "POST", {"password": password})["csrf"]
 print("真实 UI 配套接口验收通过")

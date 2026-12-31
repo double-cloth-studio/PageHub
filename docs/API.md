@@ -19,9 +19,10 @@
 
 - `GET /admin/api/session` 只返回 `{"expiresInMs":0}` 形式的剩余毫秒数，零表示需要登录。首页用它显示锁状态。
 - `POST /admin/api/session` 接收 `{"password":"…"}`，上限 1 KiB。成功后返回 `csrf` 和有效期固定为七天的 HttpOnly 会话 Cookie，作用域为 `/admin/api`。
-- `POST /admin/api/session/restore` 无请求体，凭 Cookie 返回 `{csrf,allowToken}`，不续期。无有效会话时 `csrf` 为空字符串，只有独立本机管理端允许 Token。上述会话响应均禁止缓存。
-- 访问管理数据和注销时，使用会话的请求包括 GET 都必须带 `X-CSRF-Token`。网关仅接受配置的 HTTPS 地址或本机回环地址，写请求含登录与恢复必须提供同源 `Origin`。独立本机管理端还可逐次发送 `Authorization: Bearer <token>`，提供 Origin 时须同源，拒绝跨站请求。
-- `POST /admin/api/session/logout` 撤销当前会话并清除 Cookie。兼容 Token 通过更换服务器凭据撤销。
+- `POST /admin/api/session/restore` 无请求体，凭 Cookie 返回 `{csrf}`，不续期。无有效会话时 `csrf` 为空字符串。上述会话响应均禁止缓存。
+- 访问管理数据、改密和注销都需要有效会话，包括 GET 在内的请求必须带 `X-CSRF-Token`。网关仅接受配置的 HTTPS 地址或本机回环地址，写请求含登录与恢复必须提供同源 `Origin`。本机管理端也只接受密码会话，提供 Origin 时须同源，拒绝跨站请求。
+- `POST /admin/api/session/logout` 撤销当前会话并清除 Cookie。
+- `POST /admin/api/password` 接收 `{"currentPassword":"…","newPassword":"…"}`，上限 4 KiB。验证当前密码并原子替换密码散列，成功返回 `{"ok":true}`、清除 Cookie 并撤销全部会话。未通过会话或 CSRF 验证返回 401，密码或输入不符合要求返回 400，无法确认写入返回 503。无网页重设接口。
 
 ## 应用与任务
 
@@ -47,7 +48,7 @@
 
 `profile.backgroundPaths` 按播放顺序列出最多 8 条不重复的路径，每条最长 300 字节。允许站内 `/assets/` 图片和已上传的 `/_pagehub/api/portal/images/background-<摘要>.png`。空数组恢复内置图集，单张固定显示。读取配置时缺少该字段则使用内置图集，提交修改时省略该字段则保留当前图集。保存前上传的文件不可公开读取，撤下后也不再公开。
 
-`start`、`stop`、`restart` 无需请求体。以下维护动作仅适用于托管应用或平台自更新，请求体最大 4 KiB，均需 `confirm_id` 与 `password` 重新核实操作范围和管理员身份，包括使用 Token 登录的场景。
+`start`、`stop`、`restart` 无需请求体。以下维护动作仅适用于托管应用或平台自更新，请求体最大 4 KiB，均需 `confirm_id` 与 `password` 重新核实操作范围和管理员身份。
 
 | 动作 | 附加参数或限制 |
 | --- | --- |

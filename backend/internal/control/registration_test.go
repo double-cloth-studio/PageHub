@@ -15,7 +15,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/double-cloth-studio/PageHub/backend/internal/auth"
 	"github.com/double-cloth-studio/PageHub/backend/internal/gateway"
 	"github.com/double-cloth-studio/PageHub/backend/internal/lifecycle"
 	"github.com/double-cloth-studio/PageHub/backend/internal/manifests"
@@ -25,11 +24,8 @@ import (
 func TestRegistrationAccess(t *testing.T) {
 	root := t.TempDir()
 	store := registry.Store{Root: root}
-	file := store.Path("token")
-	if err := os.WriteFile(file, []byte("token"), 0600); err != nil {
-		t.Fatal(err)
-	}
-	m := Manager{Store: store, TokenFile: file, Frontend: root}
+	m := Manager{Store: store, Frontend: root}
+	authorize := testSession(t, &m)
 	handler := m.Admin()
 	for _, tc := range []struct {
 		path, body string
@@ -49,7 +45,7 @@ func TestRegistrationAccess(t *testing.T) {
 	} {
 		req := httptest.NewRequest("POST", "http://localhost/admin/api/"+tc.path, strings.NewReader(tc.body))
 		if tc.auth {
-			req.Header.Set("Authorization", "Bearer token")
+			authorize(req)
 		}
 		w := httptest.NewRecorder()
 		handler.ServeHTTP(w, req)
@@ -231,13 +227,6 @@ func TestManagerRegistrationJob(t *testing.T) {
 	}
 	t.Setenv("PATH", root)
 	const password = "temporary-test-password"
-	if err := auth.SetPassword(store.Path("secrets", "admin-password.json"), password); err != nil {
-		t.Fatal(err)
-	}
-	token := store.Path("token")
-	if err := os.WriteFile(token, []byte("test-only-token"), 0600); err != nil {
-		t.Fatal(err)
-	}
 	socket := store.Path("runner.sock")
 	listener, err := net.Listen("unix", socket)
 	if err != nil {
@@ -247,7 +236,8 @@ func TestManagerRegistrationJob(t *testing.T) {
 	server := &http.Server{Handler: RunnerHandler(service)}
 	go server.Serve(listener)
 	defer server.Close()
-	m := Manager{Store: store, TokenFile: token, Runner: RunnerClient{Socket: socket}}
+	m := Manager{Store: store, Runner: RunnerClient{Socket: socket}}
+	authorize := testSession(t, &m)
 	handler := m.Admin()
 	request := func(path string, payload any, status int, dst any) {
 		t.Helper()
@@ -264,7 +254,7 @@ func TestManagerRegistrationJob(t *testing.T) {
 			}
 		}
 		r := httptest.NewRequest(method, "http://localhost/admin/api/"+path, bytes.NewReader(data))
-		r.Header.Set("Authorization", "Bearer test-only-token")
+		authorize(r)
 		r.Header.Set("Content-Type", media)
 		w := httptest.NewRecorder()
 		handler.ServeHTTP(w, r)

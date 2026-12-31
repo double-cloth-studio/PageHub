@@ -12,10 +12,12 @@ import (
 	"unicode/utf8"
 
 	"github.com/double-cloth-studio/PageHub/backend/internal/adapters"
+	"github.com/double-cloth-studio/PageHub/backend/internal/auth"
 	"github.com/double-cloth-studio/PageHub/backend/internal/httpapi"
 	"github.com/double-cloth-studio/PageHub/backend/internal/lifecycle"
 	"github.com/double-cloth-studio/PageHub/backend/internal/managed"
 	"github.com/double-cloth-studio/PageHub/backend/internal/manifests"
+	"github.com/double-cloth-studio/PageHub/backend/internal/registry"
 )
 
 func maintenanceAction(action string) bool {
@@ -29,6 +31,24 @@ func maintenanceAction(action string) bool {
 func RunnerHandler(service lifecycle.Service) http.Handler {
 	mux := http.NewServeMux()
 	runnerRegistrationRoutes(mux, service)
+	mux.HandleFunc("POST /admin/password", func(w http.ResponseWriter, r *http.Request) {
+		var change auth.PasswordChange
+		if httpapi.Decode(w, r, 1024, &change) != nil {
+			httpapi.Fail(w, 400, "密码变更请求无效")
+			return
+		}
+		unlock, err := registry.Lock(service.Store.Path("state", "platform.lock"))
+		if err != nil {
+			httpapi.Fail(w, 409, "平台正忙")
+			return
+		}
+		defer unlock()
+		if err := change.Apply(service.Store.Path("secrets", "admin-password.json")); err != nil {
+			httpapi.Fail(w, 409, "无法更新密码")
+			return
+		}
+		httpapi.JSON(w, 200, map[string]bool{"ok": true})
+	})
 	mux.HandleFunc("GET /managed/self/{id}", func(w http.ResponseWriter, r *http.Request) {
 		result, err := (managed.Service{Legacy: service}).SelfResult(r.Context(), r.PathValue("id"))
 		if err != nil {

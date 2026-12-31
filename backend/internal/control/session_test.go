@@ -2,24 +2,92 @@ package control
 
 import (
 	"encoding/json"
+	"net"
 	"net/http"
 	"net/http/httptest"
-	"os"
+	"runtime"
 	"strings"
 	"testing"
 
 	"github.com/double-cloth-studio/PageHub/backend/internal/auth"
+	"github.com/double-cloth-studio/PageHub/backend/internal/lifecycle"
 	"github.com/double-cloth-studio/PageHub/backend/internal/registry"
 )
+
+func testSession(t *testing.T, m *Manager) func(*http.Request) {
+	t.Helper()
+	const password = "temporary-test-password"
+	file := m.Store.Path("secrets", "admin-password.json")
+	if err := auth.SetPassword(file, password); err != nil {
+		t.Fatal(err)
+	}
+	r := httptest.NewRequest("POST", "http://localhost/admin/api/session", nil)
+	id, csrf, err := m.Sessions.Login(file, password, r)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return func(r *http.Request) {
+		r.AddCookie(&http.Cookie{Name: "pagehub_admin", Value: id})
+		r.Header.Set("X-CSRF-Token", csrf)
+	}
+}
+
+func TestPasswordChange(t *testing.T) {
+	store := registry.Store{Root: t.TempDir()}
+	m := Manager{Store: store, Runner: RunnerClient{Socket: store.Path("runner.sock")}}
+	handler := m.Admin()
+	authorize := testSession(t, &m)
+	const change = `{"currentPassword":"temporary-test-password","newPassword":"new-test-password"}`
+	call := func(body string, signed bool, status int) *httptest.ResponseRecorder {
+		t.Helper()
+		req := httptest.NewRequest("POST", "http://localhost/admin/api/password", strings.NewReader(body))
+		authorize(req)
+		if !signed {
+			req.Header.Del("X-CSRF-Token")
+		}
+		w := httptest.NewRecorder()
+		handler.ServeHTTP(w, req)
+		if w.Code != status || strings.Contains(w.Body.String(), "test-password") {
+			t.Fatalf("改密响应异常 %d，预期 %d", w.Code, status)
+		}
+		return w
+	}
+	call(change, false, 401)
+	call(strings.Replace(change, "temporary", "incorrect", 1), true, 400)
+	call(strings.Replace(change, "new-test-password", "short", 1), true, 400)
+	call(strings.Replace(change, "new-test-password", "temporary-test-password", 1), true, 400)
+	call(change, true, 503)
+	if runtime.GOOS == "windows" {
+		return
+	}
+	listener, err := net.Listen("unix", m.Runner.Socket)
+	if err != nil {
+		t.Fatal(err)
+	}
+	server := &http.Server{Handler: RunnerHandler(lifecycle.Service{Store: store})}
+	go server.Serve(listener)
+	defer server.Close()
+	unlock, err := registry.Lock(store.Path("state", "platform.lock"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	call(change, true, 503)
+	unlock()
+	if cookies := call(change, true, 200).Result().Cookies(); len(cookies) != 1 || cookies[0].MaxAge >= 0 {
+		t.Fatal("未清除登录 Cookie")
+	}
+	call(change, true, 401)
+	file := store.Path("secrets", "admin-password.json")
+	if m.Sessions.VerifyPassword(file, "temporary-test-password", "") == nil || m.Sessions.VerifyPassword(file, "new-test-password", "") != nil {
+		t.Fatal("未切换至新密码")
+	}
+}
 
 func TestGatewayPasswordSession(t *testing.T) {
 	const origin = "https://hub.example.org:63445"
 	store := registry.Store{Root: t.TempDir()}
-	m := Manager{Store: store, PublicOrigin: origin, Frontend: store.Path("frontend"), TokenFile: store.Path("token")}
+	m := Manager{Store: store, PublicOrigin: origin, Frontend: store.Path("frontend")}
 	if err := registry.AtomicWrite(store.Path("frontend", "index.html"), []byte("登录页"), 0600); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(m.TokenFile, []byte("test-token"), 0600); err != nil {
 		t.Fatal(err)
 	}
 	gateway := m.GatewayAdmin()
@@ -79,11 +147,8 @@ func TestGatewayPasswordSession(t *testing.T) {
 			t.Fatal("首页只能读取当前会话的剩余时间")
 		}
 		w := call(gateway, "POST", restore, origin, "", "", 200)
-		var session struct {
-			CSRF       string
-			AllowToken bool
-		}
-		if json.Unmarshal(w.Body.Bytes(), &session) != nil || session.CSRF != expected || session.AllowToken ||
+		var session map[string]string
+		if json.Unmarshal(w.Body.Bytes(), &session) != nil || session["csrf"] != expected || len(session) != 1 ||
 			w.Header().Get("Cache-Control") != "no-store" || len(w.Result().Cookies()) != 0 {
 			t.Fatal("恢复接口返回状态不正确或意外续期")
 		}

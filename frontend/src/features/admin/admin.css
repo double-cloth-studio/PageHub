@@ -998,10 +998,7 @@
   }
 }
 @media (max-width: 370px) {
-  .admin-brand .brand {
-    font-size: 18px;
-    gap: 6px;
-  }
+  .admin-brand .brand { font-size: 0; gap: 0; }
   .editor-save span {
     flex-basis: 100%;
   }

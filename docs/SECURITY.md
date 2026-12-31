@@ -11,11 +11,13 @@
 
 ## 凭据与输入
 
-管理密码通过 `sudo pagehub admin set-password` 交互设置，要求 12–256 字节。以 Argon2id、随机盐和版本号保存。每个来源十分钟内最多五次失败尝试。上游代理或隧道可能使多个用户共用同一来源。公网管理要求配置的 HTTPS 地址与实际 Host、Origin 匹配，代理须保留主机名和外部端口。只有回环地址允许 HTTP。会话的管理读写请求均校验来源和 `X-CSRF-Token`，登录及恢复接口见[管理凭据](API.md#管理凭据)。
+首次设置或忘记管理密码时只能在部署主机通过 `sudo pagehub admin set-password` 交互设置，要求 12–256 字节。以 Argon2id、随机盐和版本号保存。每个来源十分钟内最多五次失败尝试。上游代理或隧道可能使多个用户共用同一来源。公网管理要求配置的 HTTPS 地址与实际 Host、Origin 匹配，代理须保留主机名和外部端口。只有回环地址允许 HTTP。会话的管理读写请求均校验来源和 `X-CSRF-Token`，登录及恢复接口见[管理凭据](API.md#管理凭据)。
 
-登录会话最多 100 个，从登录时起七天有效，绑定登录网址，恢复不续期。Cookie 限定在 `/admin/api`，使用 HttpOnly 和 SameSite=Strict，HTTPS 入口设置 Secure。Manager 将会话 ID 摘要、CSRF 值、来源、到期时间与密码盐原子写入权限为 `0600` 的 `state/manager/sessions.json`。正常重启保留有效会话，重设密码后重启使原会话失效。退出登录撤销当前会话。整机迁移包不含登录会话。
+登录会话最多 100 个，从登录时起七天有效，绑定登录网址，恢复不续期。Cookie 限定在 `/admin/api`，使用 HttpOnly 和 SameSite=Strict，HTTPS 入口设置 Secure。Manager 将会话 ID 摘要、CSRF 值、来源、到期时间与密码盐原子写入权限为 `0600` 的 `state/manager/sessions.json`。正常重启保留有效会话，每次恢复或使用会话都核对当前密码盐。网页改密和命令行重设均撤销所有旧会话。退出登录撤销当前会话。整机迁移包不含登录会话。
 
-兼容 Token 位于安装目录的 `secrets/admin.token`，替换后新请求立即使用新值。前端在内存中使用 Token 或 CSRF 值，会话 ID 由浏览器以 HttpOnly Cookie 发送。托管维护操作另需管理员密码和目标 ID。请勿在 URL、日志、命令历史、截图或版本库中保留凭据。配置、快照、Compose 审批内容与备份可能含敏感值，按需授权并单独保管。
+登录后在「修改密码」中验证当前密码，新密码不能和当前密码相同，也不能包含换行或首尾空白。Manager 沿用密码尝试限制，只把原盐和新密码的盐及散列传给 Runner。Runner 持有平台锁时再次核对原盐，原子更新 `secrets/admin-password.json`。Manager 无需凭据目录写权限。
+
+前端只在内存中使用会话的 CSRF 值，会话 ID 由浏览器以 HttpOnly Cookie 发送。托管维护操作另需管理员密码和目标 ID。请勿在 URL、日志、命令历史、截图或版本库中保留凭据。配置、快照、Compose 审批内容与备份可能含敏感值，按需授权并单独保管。
 
 部署终端只在管理端提供，须按管理会话和 CSRF 规则访问。Manager 核对运行中的新增任务，Runner 只连接该任务新建的 Web 容器或日记初始化进程。单服务使用 [Docker start 的交互模式](https://docs.docker.com/reference/cli/docker/container/start/)，多服务保留 Compose 依赖启动并通过 [Docker attach](https://docs.docker.com/reference/cli/docker/container/attach/) 附加。服务运行配置只增加 `stdin_open`。终端只能回答目标进程，不接受主机命令、容器 ID 或路径。
 

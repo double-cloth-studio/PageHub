@@ -30,6 +30,7 @@ import type { RegistrationMode } from "./registration";
 import PlatformMaintenance from "./PlatformMaintenance.vue";
 import MaintenancePanel from "./MaintenancePanel.vue";
 import ProjectManager from "./ProjectManager.vue";
+import ChangePassword from "./ChangePassword.vue";
 
 const props = defineProps<{
   apps: AppEntry[];
@@ -38,7 +39,8 @@ const props = defineProps<{
   catalogError: string;
   refresh: (force?: boolean) => Promise<void>;
 }>();
-const emit = defineEmits<{ logout: [message?: string]; expired: []; home: [] }>();
+const emit = defineEmits<{ logout: [message?: string]; expired: []; home: []; passwordChanged: [] }>();
+const changingPassword = ref(false);
 const settings = defineModel<Presentation>("settings", { required: true });
 const feedback = ref<InstanceType<typeof ToastStack>>();
 const notify: InstanceType<typeof ToastStack>["show"] = (...args) => feedback.value?.show(...args);
@@ -229,6 +231,14 @@ function beginPlatformUpdate(plan: DeploymentPlan) {
   );
 }
 
+function openPasswordForm() {
+  if (editor.value?.dirty) {
+    notify("请先保存或撤销展示配置的修改", "error");
+    return;
+  }
+  changingPassword.value = true;
+}
+
 async function leave(home = false) {
   if ((editor.value && !(await editor.value.canLeave())) || signal.aborted) return;
   if (home) emit("home");
@@ -338,6 +348,9 @@ onBeforeUnmount(() => {
       <button v-if="isExample" class="logout" aria-label="返回门户" title="返回门户" @click="leave(true)">
         <Icon name="home" :size="17" /><span>返回门户</span>
       </button>
+      <button class="logout" aria-label="修改密码" title="修改密码" @click="openPasswordForm">
+        <Icon name="key" :size="17" /><span>修改密码</span>
+      </button>
       <button class="logout" aria-label="退出登录" title="退出登录" @click="leave()">
         <Icon name="logout" :size="17" /><span>退出登录</span>
       </button>
@@ -409,6 +422,8 @@ onBeforeUnmount(() => {
       </div>
     </main>
     <ToastStack ref="feedback" />
+    <ChangePassword v-if="changingPassword" :token="token" @close="changingPassword = false"
+      @changed="emit('passwordChanged')" @expired="emit('expired')" />
     <ConfirmDialog ref="confirmation" />
     <DeploymentTerminal v-if="terminal" :key="terminal.id" :job="terminal" :token="token" @expired="emit('expired')"
       @close="terminal = undefined; if (showAudit) refreshAudit()" />

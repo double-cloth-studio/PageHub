@@ -19,6 +19,8 @@ import type { ProjectSource } from "./features/projects/project-layout";
 import type { Message } from "./features/social/messages";
 import Icon from "./ui/Icon.vue";
 import { assetUrl, defaultPresentation, type Presentation } from "./models/presentation";
+import PasswordField from "./ui/PasswordField.vue";
+import Modal from "./ui/Modal.vue";
 import Brand from "./ui/Brand.vue";
 import "./ui/portal.css";
 import type { Direction } from "./features/snake/engine";
@@ -63,12 +65,11 @@ const universe = ref<InstanceType<typeof ProjectUniverse>>();
 const hero = ref<HTMLElement>();
 const flights = ref<HTMLElement>();
 const managementLink = ref<HTMLAnchorElement>();
-const credentialField = ref<HTMLInputElement>();
+const credentialField = ref<InstanceType<typeof PasswordField>>();
 const loginBusy = ref(false);
 const restoring = ref(false);
 const restoreError = ref("");
-const allowToken = ref(false);
-const loginMethod = ref("password");
+const recoveryOpen = ref(false);
 
 const score = ref(0);
 const heartProgress = shallowRef<HeartProgress>({ bites: 0 });
@@ -111,7 +112,7 @@ let returning = false;
 const reducedMotion = matchMedia("(prefers-reduced-motion: reduce)");
 const homeUrl = import.meta.env.BASE_URL;
 const apps = ref<AppEntry[]>([]);
-const tokenInput = ref("");
+const passwordInput = ref("");
 const token = ref("");
 const adminMode = computed(() =>
   isExample ? mode.value === "ADMIN_AUTH_ENTRY" || !!token.value : /^\/admin\/?$/.test(location.pathname),
@@ -124,6 +125,7 @@ let sessionChannel: BroadcastChannel | undefined;
 const loading = ref(false);
 const notice = ref("");
 const error = ref("");
+const passwordError = ref("");
 const catalogError = ref("");
 const snapshot = ref(false);
 const busy = ref<Record<string, boolean>>({});
@@ -219,32 +221,30 @@ function navigateExample(event: MouseEvent) {
 }
 
 async function login(restore = false) {
-  const credential = tokenInput.value.trim();
+  const credential = passwordInput.value.trim();
   if ((!restore && !credential) || loginBusy.value) return;
   error.value = "";
+  passwordError.value = "";
   notice.value = "";
   restoreError.value = "";
   restoring.value = restore;
   loginBusy.value = true;
-  let auth = credential;
+  let auth = "";
   try {
-    if (restore || loginMethod.value === "password") {
-      const session = await request<{ csrf: string; allowToken?: boolean }>(
-        restore ? "/admin/api/session/restore" : "/admin/api/session",
-        "",
-        "POST",
-        lifetime.signal,
-        restore ? undefined : { password: credential },
-      );
-      if (restore) {
-        allowToken.value = !!session.allowToken;
-        if (!session.csrf) return;
-      }
-      auth = `session:${session.csrf}`;
-      tokenInput.value = "";
-      void prepareDashboard();
+    const session = await request<{ csrf: string }>(
+      restore ? "/admin/api/session/restore" : "/admin/api/session",
+      "",
+      "POST",
+      lifetime.signal,
+      restore ? undefined : { password: credential },
+    );
+    if (!session.csrf) {
+      if (restore) return;
+      throw new Error("未能建立登录会话，请重试");
     }
-    // 以管理员资料读取验证两种凭据，避免提前展示控制面或重复拉取清单。
+    auth = session.csrf;
+    passwordInput.value = "";
+    void prepareDashboard();
     const profile = await request<Presentation>("/admin/api/portal", auth, "GET", lifetime.signal);
     const dashboard = await prepareDashboard();
     if (disposed || (isExample && !authOpen.value)) return;
@@ -252,10 +252,9 @@ async function login(restore = false) {
     AdminDashboard.value = dashboard.default;
     settings.value = profile;
     token.value = auth;
-    tokenInput.value = "";
     panel.value = "";
     mode.value = "ADMIN_PROJECTS";
-    if (!restore && loginMethod.value === "password") sessionChannel?.postMessage("changed");
+    if (!restore) sessionChannel?.postMessage("changed");
     void refresh(true);
   } catch (cause) {
     if (disposed) return;
@@ -263,8 +262,12 @@ async function login(restore = false) {
       restoreError.value = cause instanceof Error ? cause.message : "无法检查登录状态";
       return;
     }
+    if (!auth && cause instanceof Error && sessionExpired(cause)) {
+      passwordError.value = cause.message;
+      return;
+    }
     error.value = cause instanceof Error ? cause.message : "连接失败";
-    if (auth !== credential) {
+    if (auth) {
       try {
         await request("/admin/api/session/logout", auth, "POST", lifetime.signal);
       } catch {
@@ -277,6 +280,11 @@ async function login(restore = false) {
   }
 }
 
+function passwordChanged() {
+  sessionChannel?.postMessage("password-changed");
+  void logout(isExample ? "演示改密成功，仍可使用任意非空密码登录（0000 除外）。" : "密码已更新，请使用新密码登录。");
+}
+
 function expireSession() {
   void logout("管理会话已过期，请重新登录。");
 }
@@ -286,27 +294,29 @@ async function logout(message = "", keepExampleSession = false) {
   if (!previous && !isExample) return;
   probes?.abort();
   token.value = "";
-  tokenInput.value = "";
+  passwordInput.value = "";
   apps.value = [];
   settings.value = structuredClone(defaultPresentation);
   lastUpdated.value = "";
   error.value = "";
+  passwordError.value = "";
   catalogError.value = "";
   notice.value = message;
   panel.value = "";
   busy.value = {};
   loading.value = false;
-  mode.value = isExample ? "HOME_AUTO" : "ADMIN_AUTH_ENTRY";
-  if (isExample) {
+  recoveryOpen.value = false;
+  mode.value = isExample && !message ? "HOME_AUTO" : "ADMIN_AUTH_ENTRY";
+  if (isExample && !message) {
     history.replaceState(null, "", location.pathname);
     void loadPresentation();
     void refresh(true);
-    if (keepExampleSession || !previous || message) {
+    if (keepExampleSession || !previous) {
       void checkLock();
       return;
     }
   }
-  if (!previous.startsWith("session:") || message) return;
+  if (!previous || message) return;
   loginBusy.value = true;
   try {
     await request("/admin/api/session/logout", previous, "POST", lifetime.signal);
@@ -575,7 +585,10 @@ onMounted(() => {
   document.addEventListener("visibilitychange", visibility);
   if ("BroadcastChannel" in window) {
     sessionChannel = new BroadcastChannel("pagehub-session");
-    sessionChannel.onmessage = checkLock;
+    sessionChannel.onmessage = ({ data }) => {
+      if (data === "password-changed" && token.value) expireSession();
+      else void checkLock();
+    };
   }
   window.addEventListener("pageshow", pageShown);
   if (adminMode.value) {
@@ -620,10 +633,10 @@ onBeforeUnmount(() => {
     :class="{ 'game-active': isGame, 'projects-active': inProjects }"
     @click="clickBoard"
   >
-    <!-- 管理演示和门户共用同一页，切换时隐藏棋盘并暂停计时，保留本局进度。 -->
+    <!-- 登录时暂停棋盘作为背景。示例进入工作台后保留本局进度。 -->
     <SnakeWorld
-      v-if="isExample || !adminMode"
-      v-show="!adminMode"
+      v-if="isExample || !adminMode || authOpen"
+      v-show="!token"
       ref="world"
       :backgrounds="adminMode ? undefined : settings.profile.backgroundPaths"
       :active="isGame || (mode === 'HOME_AUTO' && !paused && !panel)"
@@ -754,58 +767,46 @@ onBeforeUnmount(() => {
             <Icon name="close" />
           </a>
         </div>
-        <h1>管理员登录</h1>
-        <p v-if="restoring" role="status">正在检查登录状态…</p>
+        <h1>项目管理</h1>
+        <p v-if="restoring" role="status" class="muted">正在检查登录状态…</p>
         <template v-else-if="restoreError">
           <p class="message error" role="alert">{{ restoreError }}</p>
-          <button class="button" @click="login(true)">重试</button>
+          <button class="button retry" @click="login(true)">重试</button>
         </template>
-        <p v-else-if="isExample">输入 0000 可演示密码错误。<br />其他密码可登录，请勿使用真实密码。</p>
-        <p v-else-if="loginMethod === 'password'">此浏览器将保持登录 7 天。使用共用设备时，请在离开前退出。</p>
-        <p v-else>兼容 Token 仅在当前页面有效。</p>
-        <form v-if="!restoring && !restoreError" autocomplete="off" @submit.prevent="login()">
-          <div v-if="allowToken" class="segmented" role="group" aria-label="验证方式">
-            <button
-              v-for="method in ['password', 'token']"
-              :key="method"
-              type="button"
-              class="text-button"
-              :aria-pressed="loginMethod === method"
-              :disabled="loginBusy"
-              @click="
-                loginMethod = method;
-                tokenInput = '';
-                error = '';
-                credentialField?.focus();
-              "
-            >
-              <Icon :name="method === 'password' ? 'lock' : 'key'" :size="16" />
-              {{ method === "password" ? "密码登录" : "兼容 Token" }}
-            </button>
-          </div>
-          <label for="admin-token">{{
-            loginMethod === "password" ? "管理员密码" : "管理 Token"
-          }}</label>
-          <input
-            id="admin-token"
-            ref="credentialField"
-            v-model="tokenInput"
-            :readonly="loginBusy"
-            type="password"
-            autocomplete="off"
-            required
-            :placeholder="loginMethod === 'password' ? '输入管理员密码' : '输入兼容 Token'"
-          />
+        <form v-else autocomplete="off" @submit.prevent="login()">
           <p v-if="error" class="message error" role="alert">{{ error }}</p>
           <p v-if="notice" class="message" role="status">{{ notice }}</p>
+          <PasswordField
+            id="admin-password" ref="credentialField" v-model="passwordInput"
+            label="管理员密码" placeholder="请输入管理员密码"
+            :busy="loginBusy" :error="passwordError"
+            @update:model-value="passwordError = ''; notice = ''"
+          >
+            <button type="button" class="forgot-link" @click="recoveryOpen = true">忘记密码？</button>
+          </PasswordField>
           <button
             class="button primary"
             :aria-busy="loginBusy"
-            :disabled="loginBusy || !tokenInput.trim()"
+            :disabled="loginBusy || !passwordInput.trim()"
           >
             {{ loginBusy ? "登录中…" : "登录" }}<Icon name="arrow" :size="18" />
           </button>
+          <p class="login-duration"><Icon name="clock" :size="15" />此浏览器将保持登录 7 天</p>
+          <div v-if="isExample" class="login-demo">
+            <Icon name="box" :size="17" />
+            <p>输入 <code>0000</code> 可模拟密码错误。<br />其他密码可登录，请勿输入真实密码。</p>
+          </div>
         </form>
+        <Modal v-if="recoveryOpen" label="忘记密码" dismissible @close="recoveryOpen = false">
+          <div class="panel-heading">
+            <h2>忘记密码</h2>
+            <button type="button" class="icon-button" aria-label="关闭提示" @click="recoveryOpen = false"><Icon name="close" /></button>
+          </div>
+          <p v-if="isExample" class="message">演示环境无需重设密码，输入 0000 以外的任意非空密码即可登录。</p>
+          <p>请在部署 PageHub 的主机上运行以下命令，按提示输入两次新密码。</p>
+          <code class="reset-command">sudo pagehub admin set-password</code>
+          <p class="muted">重设后，所有设备都需要重新登录。</p>
+        </Modal>
       </section>
     </main>
     <AdminDashboard
@@ -818,6 +819,7 @@ onBeforeUnmount(() => {
       :catalog-error="catalogError"
       :refresh="refresh"
       @logout="logout"
+      @password-changed="passwordChanged"
       @home="logout('', true)"
       @expired="expireSession"
     />

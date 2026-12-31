@@ -8,6 +8,7 @@ import tempfile
 import time
 import urllib.error
 import urllib.request
+import http.cookiejar
 
 
 root = Path(os.environ["PAGEHUB_ROOT"])
@@ -169,11 +170,14 @@ if image:
     # 通过真实 Manager/Runner 异步 API 执行原生备份。
     password = "managed-integration-password"
     subprocess.run([str(root / "current/bin/pagehub-manager"), "set-password"], input=password + "\n", text=True, check=True, stdout=subprocess.PIPE)
+    browser = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(http.cookiejar.CookieJar()))
+    csrf = ""
     def admin(path, body=None):
-        headers = {"Authorization": "Bearer test-only-admin-token", "Content-Type": "application/json"}
+        headers = {"X-CSRF-Token": csrf, "Content-Type": "application/json"}
         payload = json.dumps(body).encode() if body is not None else None
         request = urllib.request.Request("http://127.0.0.1:8091/admin/api/" + path, payload, headers)
-        return json.load(urllib.request.urlopen(request, timeout=30))
+        return json.load(browser.open(request, timeout=30))
+    csrf = admin("session", {"password": password})["csrf"]
     job = admin("apps/managed-diary/backup", {"confirm_id": "managed-diary", "password": password})
     deadline = time.monotonic() + 120
     while job["state"] in ("queued", "running"):

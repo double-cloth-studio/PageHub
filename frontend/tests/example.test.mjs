@@ -45,8 +45,8 @@ test("静态示例在标签页内完成管理、展示和弹幕操作，刷新�
   assert.equal((await request(session + "/restore", "", "POST")).csrf, "");
   const { csrf } = await request(session, "", "POST", signal, { password: "任意演示密码" });
   assert.ok((await request(session)).expiresInMs > 0);
-  assert.deepEqual(await request(session + "/restore", "", "POST"), { csrf, allowToken: false });
-  const auth = "session:" + csrf;
+  assert.deepEqual(await request(session + "/restore", "", "POST"), { csrf });
+  const auth = csrf;
   const { entries } = await loadCatalog(auth, signal);
   const gallery = entries.find(a => a.id === "gallery");
   assert.equal(gallery.github.repository, "example/gallery");
@@ -225,6 +225,14 @@ test("静态示例在标签页内完成管理、展示和弹幕操作，刷新�
   await request(session + "/logout", auth, "POST");
   assert.deepEqual(await request(session), { expiresInMs: 0 });
   await assert.rejects(request("/admin/api/apps", auth), { status: 401 });
+  const { csrf: freshCSRF } = await request(session, "", "POST", signal, { password: "demo" });
+  const change = (currentPassword, newPassword) => request("/admin/api/password", freshCSRF, "POST", signal, { currentPassword, newPassword });
+  await assert.rejects(change("0000", "test-new-password"), { status: 400 });
+  await assert.rejects(change("demo", "short"), { status: 400 });
+  assert.ok((await request(session)).expiresInMs > 0);
+  await change("demo", "test-new-password");
+  assert.deepEqual(await request(session), { expiresInMs: 0 });
+  await assert.rejects(change("demo", "test-new-password"), { status: 401 });
   assert.equal(fetch.mock.callCount(), 0);
 });
 

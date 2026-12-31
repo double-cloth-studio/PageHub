@@ -16,7 +16,7 @@
 
 默认安装根目录为 `/srv/pagehub`。无声明式配置时，首次运行可传入 `PAGEHUB_ROOT`、`PAGEHUB_PUBLIC_ORIGIN`、`PAGEHUB_GATEWAY_PORT` 和 `PAGEHUB_ADMIN_PORT`。两个监听端口必须不同，均使用 1024–65535 的十进制整数。公开 Origin 仅包含 HTTP(S) 协议、主机及可选端口，默认值为 `http://localhost:8080`，端口随网关设置变化。显式端口为 1–65535，IPv6 地址用方括号包围。安装目录使用专属绝对路径，仅含字母、数字、下划线、横线和斜杠，禁止使用文件系统根目录。派生环境保存在 `config/pagehub.env`，权限为 `0600`。
 
-安装器初始化 `secrets/admin.token` 和应用登记，准备 `pagehub-ingress` 网络和固定镜像 ID，启用[开机恢复服务](STARTUP_AND_REBOOT.md)并安装 `pagehub` 命令。包模式按 `config/policies/bundled-apps.json` 导入启用且摘要匹配的应用。声明式安装在平台就绪后执行应用计划。应用计划中断时，先检查 `sudo pagehub status`，再用 `sudo pagehub plan` 和 `sudo pagehub apply` 核对并继续。
+安装器初始化应用登记，准备 `pagehub-ingress` 网络和固定镜像 ID，启用[开机恢复服务](STARTUP_AND_REBOOT.md)并安装 `pagehub` 命令。包模式按 `config/policies/bundled-apps.json` 导入启用且摘要匹配的应用。声明式安装在平台就绪后执行应用计划。应用计划中断时，先检查 `sudo pagehub status`，再用 `sudo pagehub plan` 和 `sudo pagehub apply` 核对并继续。
 
 安装状态已存在时，再执行安装器会恢复现有平台，复用已有环境、凭据和应用数据。自定义安装目录的独立脚本仍需传入相同的 `PAGEHUB_ROOT`。已安装的 `pagehub` 命令会自动选择该目录。
 
@@ -37,7 +37,7 @@ ssh -L 8091:127.0.0.1:8091 user@server
 
 ## 升级与回滚
 
-升级后请核对网关、Manager 和门户均使用新版本，首页「项目管理」可见。已有管理员密码可继续使用。旧环境文件中的 `PAGEHUB_ADMIN_ACCESS=local` 不参与路由控制，不能用来关闭网关登录。仅限本机管理时请在外层代理限制 `/admin` 和全部子路径。升级前请核对[同源应用的信任范围](SECURITY.md#入口隔离)。
+升级后请核对网关、Manager、Runner 和门户均使用新版本，首页「项目管理」可见。已有管理员密码可继续使用。新版不再创建或接受旧管理 Token，原有 `secrets/admin.token` 文件不会被自动删除。此前只用 Token 的站点需要在主机上运行 `sudo pagehub admin set-password` 设置密码。旧环境文件中的 `PAGEHUB_ADMIN_ACCESS=local` 不参与路由控制，不能用来关闭网关登录。仅限本机管理时请在外层代理限制 `/admin` 和全部子路径。升级前请核对[同源应用的信任范围](SECURITY.md#入口隔离)。
 
 声明式部署使用 `sudo pagehub update self`。如已取得审核通过的完整发布目录，可直接运行以下命令。先保留平台与应用的独立备份，在维护窗口执行。
 

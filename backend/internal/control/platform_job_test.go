@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
-	"os"
 	"strings"
 	"testing"
 	"time"
@@ -34,14 +33,11 @@ func TestPlatformJobSurvivesManagerRestart(t *testing.T) {
 	server := &http.Server{Handler: RunnerHandler(lifecycle.Service{Store: store})}
 	go server.Serve(listener)
 	defer server.Close()
-	token := store.Path("token")
-	if err = os.WriteFile(token, []byte("test-only-token"), 0600); err != nil {
-		t.Fatal(err)
-	}
-	m := Manager{Store: store, Runner: RunnerClient{Socket: socket}, TokenFile: token, Frontend: store.Root}
+	m := Manager{Store: store, Runner: RunnerClient{Socket: socket}, Frontend: store.Root}
+	authorize := testSession(t, &m)
 	handler := m.Admin()
 	req := httptest.NewRequest("GET", "http://localhost/admin/api/jobs/"+job.ID, nil)
-	req.Header.Set("Authorization", "Bearer test-only-token")
+	authorize(req)
 	response := httptest.NewRecorder()
 	handler.ServeHTTP(response, req)
 	var actual Job

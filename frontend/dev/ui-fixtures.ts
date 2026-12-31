@@ -49,7 +49,6 @@ export function uiFixtures(): Plugin {
         const response = await handle(req.url || url, {
           method: req.method,
           headers: {
-            Authorization: req.headers.authorization ?? "",
             Cookie: req.headers.cookie ?? "",
             "X-CSRF-Token": String(req.headers["x-csrf-token"] ?? ""),
           },

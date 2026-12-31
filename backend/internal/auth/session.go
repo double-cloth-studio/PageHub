@@ -8,6 +8,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"log"
 	"net"
 	"net/http"
 	"os"
@@ -26,6 +27,15 @@ type Password struct {
 	Hash    string `json:"hash"`
 	Version int    `json:"version"`
 }
+
+// PasswordChange 只在 Manager 和 Runner 间传递，旧盐用来检测并发重设。
+type PasswordChange struct {
+	PreviousSalt string   `json:"previousSalt"`
+	Next         Password `json:"next"`
+}
+
+var ErrPasswordWrite = errors.New("未能确认密码已更新，请重新登录或稍后重试")
+
 type Session struct {
 	CSRF    string
 	Expires time.Time
@@ -37,11 +47,12 @@ type attempt struct {
 	Since time.Time
 }
 type Store struct {
-	mu       sync.Mutex
-	verifyMu sync.Mutex
-	sessions map[string]Session
-	file     string
-	attempts map[string]attempt
+	mu           sync.Mutex
+	verifyMu     sync.Mutex
+	sessions     map[string]Session
+	file         string
+	passwordFile string
+	attempts     map[string]attempt
 }
 
 func random() string {
@@ -51,24 +62,83 @@ func random() string {
 	}
 	return base64.RawURLEncoding.EncodeToString(data)
 }
-func SetPassword(path, password string) error {
+
+func validatePassword(password string) error {
 	if len(password) < 12 || len(password) > 256 {
 		return errors.New("密码长度须为 12–256 字节")
 	}
+	if strings.TrimSpace(password) != password || strings.ContainsAny(password, "\r\n") {
+		return errors.New("密码不能包含换行或首尾空白")
+	}
+	return nil
+}
+
+func hashPassword(password string) Password {
 	salt := random()
 	hash := argon2.IDKey([]byte(password), []byte(salt), 3, 64*1024, 2, 32)
-	return registry.WriteJSON(path, Password{Salt: salt, Hash: base64.RawStdEncoding.EncodeToString(hash), Version: 1}, 0640)
+	return Password{Salt: salt, Hash: base64.RawStdEncoding.EncodeToString(hash), Version: 1}
+}
+
+func SetPassword(path, password string) error {
+	if err := validatePassword(password); err != nil {
+		return err
+	}
+	return registry.WriteJSON(path, hashPassword(password), 0640)
+}
+
+// Apply 在 Runner 持有平台锁时执行。网页不能初始化密码或覆盖命令行刚重设的密码。
+func (change PasswordChange) Apply(file string) error {
+	previous, err := readPassword(file)
+	if err != nil || previous.Salt != change.PreviousSalt || previous.Salt == change.Next.Salt {
+		return errors.New("管理密码已变化或尚未设置")
+	}
+	salt, saltErr := base64.RawURLEncoding.DecodeString(change.Next.Salt)
+	hash, hashErr := base64.RawStdEncoding.DecodeString(change.Next.Hash)
+	if change.Next.Version != 1 || saltErr != nil || len(salt) != 32 || hashErr != nil || len(hash) != 32 {
+		return errors.New("新密码配置无效")
+	}
+	return registry.WriteJSON(file, change.Next, 0640)
+}
+
+func (s *Store) ChangePassword(file, current, next string, r *http.Request, commit func(PasswordChange) error) error {
+	if err := validatePassword(next); err != nil {
+		return err
+	}
+	s.verifyMu.Lock()
+	defer s.verifyMu.Unlock()
+	if !s.Authorized(r) {
+		return errors.New("登录已失效，请重新登录")
+	}
+	salt, err := s.verifyPasswordLocked(file, current, r.RemoteAddr)
+	if err != nil {
+		return err
+	}
+	if current == next {
+		return errors.New("新密码不能与当前密码相同")
+	}
+	change := PasswordChange{PreviousSalt: salt, Next: hashPassword(next)}
+	if err := commit(change); err != nil {
+		return ErrPasswordWrite
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	clear(s.sessions)
+	// 即使清理文件失败，旧盐也无法通过恢复校验。
+	if err := s.save(); err != nil {
+		log.Printf("旧会话已失效，未能清理会话文件: %v", err)
+	}
+	return nil
 }
 
 // VerifyPassword 串行运行 Argon2，独立于已登录会话的读取和注销。
 func (s *Store) VerifyPassword(file, password, remote string) error {
-	_, err := s.verifyPassword(file, password, remote)
+	s.verifyMu.Lock()
+	defer s.verifyMu.Unlock()
+	_, err := s.verifyPasswordLocked(file, password, remote)
 	return err
 }
 
-func (s *Store) verifyPassword(file, password, remote string) (string, error) {
-	s.verifyMu.Lock()
-	defer s.verifyMu.Unlock()
+func (s *Store) verifyPasswordLocked(file, password, remote string) (string, error) {
 	if s.attempts == nil {
 		s.attempts = map[string]attempt{}
 	}
@@ -94,11 +164,11 @@ func (s *Store) verifyPassword(file, password, remote string) (string, error) {
 	}
 	expected, err := base64.RawStdEncoding.DecodeString(stored.Hash)
 	if err != nil || len(expected) != 32 || len(password) > 256 {
-		return "", errors.New("密码验证失败")
+		return "", errors.New("密码错误，请重试")
 	}
 	hash := argon2.IDKey([]byte(password), []byte(stored.Salt), 3, 64*1024, 2, 32)
 	if subtle.ConstantTimeCompare(hash, expected) != 1 {
-		return "", errors.New("密码验证失败")
+		return "", errors.New("密码错误，请重试")
 	}
 	delete(s.attempts, host)
 	return stored.Salt, nil
@@ -119,6 +189,7 @@ func readPassword(file string) (Password, error) {
 // LoadSessions 仅在 Manager 启动时调用。重设密码会生成新盐，旧登录无法恢复。
 func (s *Store) LoadSessions(file, passwordFile string) error {
 	s.file = file
+	s.passwordFile = passwordFile
 	data, err := os.ReadFile(file)
 	if os.IsNotExist(err) {
 		return nil
@@ -158,18 +229,21 @@ func sessionKey(id string) string {
 }
 
 func (s *Store) Login(file, password string, r *http.Request) (string, string, error) {
-	salt, err := s.verifyPassword(file, password, r.RemoteAddr)
+	s.verifyMu.Lock()
+	defer s.verifyMu.Unlock()
+	salt, err := s.verifyPasswordLocked(file, password, r.RemoteAddr)
 	if err != nil {
 		return "", "", err
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	s.passwordFile = file
 	if s.sessions == nil {
 		s.sessions = map[string]Session{}
 	}
 	now := time.Now()
 	for key, value := range s.sessions {
-		if !now.Before(value.Expires) {
+		if value.Salt != salt || !now.Before(value.Expires) {
 			delete(s.sessions, key)
 		}
 	}
@@ -230,10 +304,6 @@ func SafeOrigin(r *http.Request) bool {
 	return (origin == "" || origin == requestOrigin(r)) && r.Header.Get("Sec-Fetch-Site") != "cross-site"
 }
 
-func LocalAccess(r *http.Request) bool {
-	return r.Context().Value(gatewayOriginKey{}) == nil && loopback(r)
-}
-
 func (s *Store) Resume(r *http.Request) (Session, bool) {
 	cookie, err := r.Cookie("pagehub_admin")
 	if err != nil || !SafeOrigin(r) {
@@ -248,6 +318,11 @@ func (s *Store) Resume(r *http.Request) (Session, bool) {
 		return Session{}, false
 	}
 	if value.Origin != requestOrigin(r) {
+		return Session{}, false
+	}
+	// 命令行重设和 Runner 回包丢失时，也要立即拒绝旧会话。
+	stored, err := readPassword(s.passwordFile)
+	if err != nil || stored.Salt != value.Salt {
 		return Session{}, false
 	}
 	return value, true

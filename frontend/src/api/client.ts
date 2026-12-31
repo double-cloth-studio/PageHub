@@ -31,11 +31,7 @@ export async function request<T>(
     method,
     signal: lifetime,
     headers: {
-      ...(token.startsWith("session:")
-        ? { "X-CSRF-Token": token.slice(8) }
-        : token
-          ? { Authorization: `Bearer ${token}` }
-          : {}),
+      ...(token ? { "X-CSRF-Token": token } : {}),
       ...(body === undefined ? {} : { "Content-Type": body instanceof Blob ? "application/octet-stream" : "application/json" }),
     },
     body: body instanceof Blob ? body : body === undefined ? undefined : JSON.stringify(body),

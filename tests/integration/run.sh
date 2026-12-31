@@ -12,7 +12,6 @@ tar -C /workspace --exclude=./.git --exclude=./frontend/node_modules --exclude=.
 ln -s "$PAGEHUB_ROOT/releases/test" "$PAGEHUB_ROOT/current"
 chmod +x "$PAGEHUB_ROOT/current/bin/"*
 printf '{"schema_version":1,"apps":[]}\n' > "$PAGEHUB_ROOT/config/apps.yaml"
-printf 'test-only-admin-token\n' > "$PAGEHUB_ROOT/secrets/admin.token"
 printf 'PAGEHUB_ROOT=%s\nPAGEHUB_GATEWAY_PORT=%s\nPAGEHUB_CADDY_IMAGE=%s\nPAGEHUB_PORTAL_IMAGE=%s\nPAGEHUB_OFFLINE=false\n' "$PAGEHUB_ROOT" "$PAGEHUB_GATEWAY_PORT" "$PAGEHUB_CADDY_IMAGE" "$PAGEHUB_PORTAL_IMAGE" > "$PAGEHUB_ROOT/config/pagehub.env"
 printf '{"version":"test","root":"%s"}\n' "$PAGEHUB_ROOT" > "$PAGEHUB_ROOT/state/install-state.json"
 mkdir -p /run/pagehub /run/pagehub-public /run/pagehub-social

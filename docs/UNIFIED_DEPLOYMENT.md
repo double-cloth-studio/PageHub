@@ -14,7 +14,7 @@ sudo pagehub status
 sudo pagehub doctor
 ```
 
-安装时检查输出的计划，输入 JSON 最外层的 `sha256` 确认。空日记卷通过原生终端工具设置密码，已有认证文件、PageHub Token 和日记数据卷会被复用。后续编辑 `/etc/pagehub/pagehub.yaml`，目录权限为 `0700`，配置文件归 root 所有，权限为 `0600`。
+安装时检查输出的计划，输入 JSON 最外层的 `sha256` 确认。空日记卷通过原生终端工具设置密码，已有认证文件、PageHub 管理密码 和日记数据卷会被复用。后续编辑 `/etc/pagehub/pagehub.yaml`，目录权限为 `0700`，配置文件归 root 所有，权限为 `0600`。
 
 ### 配置约束
 

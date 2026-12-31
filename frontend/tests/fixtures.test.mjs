@@ -18,7 +18,7 @@ test("演示服务隔离公开与管理接口，并通过任务 ID 查询终态"
   server.listen(0, "127.0.0.1");
   await once(server, "listening");
   const call = (path, init) => fetch(`http://127.0.0.1:${server.address().port}${path}`, init);
-  const headers = { Authorization: "Bearer test-only" };
+  assert.equal((await call("/admin/api/apps", { headers: { Authorization: "Bearer test-only" } })).status, 401);
   const apps = await (await call("/_pagehub/api/apps")).json();
   assert.ok(apps.length > 0);
   for (const app of apps) {
@@ -41,6 +41,8 @@ test("演示服务隔离公开与管理接口，并通过任务 ID 查询终态"
   assert.match(logout.headers.get("set-cookie"), /Max-Age=0/);
   assert.equal((await (await restore(Cookie)).json()).csrf, "");
   assert.equal((await call("/admin/api/apps", { headers: auth })).status, 401);
+  const again = await call(session, { method: "POST", body: '{"password":"test-only"}' });
+  const headers = { Cookie: again.headers.get("set-cookie").split(";")[0], "X-CSRF-Token": (await again.json()).csrf };
   assert.equal(
     (await call("/admin/api/portal", { method: "PUT", headers, body: "null" })).status,
     400,

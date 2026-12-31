@@ -26,7 +26,7 @@ test('管理清单与已取消的公开请求不会回退到静态文件', async
     if (path === "/_pagehub/api/apps") controller.abort()
     return Response.json({error: "请重新登录"}, {status: 401})
   })
-  await assert.rejects(loadCatalog("session:test", controller.signal), {status: 401})
+  await assert.rejects(loadCatalog("test", controller.signal), {status: 401})
   await assert.rejects(loadCatalog("", controller.signal), {name: "AbortError"})
   assert.equal(fetch.mock.callCount(), 2)
 })

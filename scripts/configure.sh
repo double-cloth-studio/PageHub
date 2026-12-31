@@ -24,13 +24,6 @@ if [[ ! -f "$PAGEHUB_ROOT/config/pagehub.env" ]]; then
     if [[ -n "${PAGEHUB_CONFIG_FILE:-}" ]]; then printf 'PAGEHUB_CONFIG_FILE=%s\n' "$PAGEHUB_CONFIG_FILE"; fi
   } | write_initial_file "$PAGEHUB_ROOT/config/pagehub.env" 0600
 fi
-if [[ ! -f "$PAGEHUB_ROOT/secrets/admin.token" ]]; then
-  token="$(python3 -c 'import secrets; print(secrets.token_urlsafe(48))')"
-  printf '%s\n' "$token" | write_initial_file "$PAGEHUB_ROOT/secrets/admin.token" 0640
-  unset token
-fi
-chown root:pagehub "$PAGEHUB_ROOT/secrets/admin.token"
-chmod 640 "$PAGEHUB_ROOT/secrets/admin.token"
 if [[ ! -f "$PAGEHUB_ROOT/config/apps.yaml" ]]; then
   printf '{"schema_version":1,"apps":[]}\n' | write_initial_file "$PAGEHUB_ROOT/config/apps.yaml" 0640
 fi

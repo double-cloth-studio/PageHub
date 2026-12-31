@@ -1,8 +1,11 @@
 package control
 
 import (
+	"bytes"
+	"context"
 	"crypto/rand"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"log"
 	"net"
@@ -49,7 +52,43 @@ func (m *Manager) portalRoutes(mux *http.ServeMux) {
 			return
 		}
 		session, _ := m.Sessions.Resume(r)
-		httpapi.JSON(w, 200, map[string]any{"csrf": session.CSRF, "allowToken": auth.LocalAccess(r)})
+		httpapi.JSON(w, 200, map[string]string{"csrf": session.CSRF})
+	})
+	mux.HandleFunc("POST /admin/api/password", func(w http.ResponseWriter, r *http.Request) {
+		if !m.authorized(w, r) {
+			return
+		}
+		var body struct {
+			Current string `json:"currentPassword"`
+			Next    string `json:"newPassword"`
+		}
+		if httpapi.Decode(w, r, 4096, &body) != nil || body.Current == "" || body.Next == "" {
+			httpapi.Fail(w, 400, "请输入当前密码和新密码")
+			return
+		}
+		err := m.Sessions.ChangePassword(m.Store.Path("secrets", "admin-password.json"), body.Current, body.Next, r, func(change auth.PasswordChange) error {
+			ctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
+			defer cancel()
+			data, err := json.Marshal(change)
+			if err != nil {
+				return err
+			}
+			var result struct{ OK bool }
+			if m.Runner.Call(ctx, "POST", "/admin/password", bytes.NewReader(data), &result) != nil || !result.OK {
+				return auth.ErrPasswordWrite
+			}
+			return nil
+		})
+		if err != nil {
+			status := 400
+			if errors.Is(err, auth.ErrPasswordWrite) {
+				status = 503
+			}
+			httpapi.Fail(w, status, err.Error())
+			return
+		}
+		auth.Cookie(w, r, "")
+		httpapi.JSON(w, 200, map[string]bool{"ok": true})
 	})
 	mux.HandleFunc("POST /admin/api/session/logout", func(w http.ResponseWriter, r *http.Request) {
 		if !m.authorized(w, r) {

@@ -328,13 +328,25 @@ export function createDemoApi({
     const csrf = expiresInMs > 0 ? session?.csrf : undefined;
     if (url === "/admin/api/session" && get) return Response.json({ expiresInMs });
     if (url === "/admin/api/session/restore" && method === "POST")
-      return Response.json({ csrf: csrf ?? "", allowToken: !example });
-    if (
-      admin &&
-      (!csrf || headers.get("X-CSRF-Token") !== csrf) &&
-      !/^Bearer .+/.test(headers.get("Authorization") ?? "")
-    )
-      return failure(401, "需要管理员凭据");
+      return Response.json({ csrf: csrf ?? "" });
+    if (admin && (!csrf || headers.get("X-CSRF-Token") !== csrf))
+      return failure(401, "请登录后再试");
+    if (url === "/admin/api/password" && method === "POST") {
+      const { currentPassword, newPassword } = payload;
+      if (typeof currentPassword !== "string" || !currentPassword || typeof newPassword !== "string")
+        return failure(400, "请输入当前密码和新密码");
+      if (currentPassword === "0000") return failure(400, "密码错误，请重试");
+      const bytes = new TextEncoder().encode(newPassword).length;
+      if (bytes < 12 || bytes > 256 || newPassword.trim() !== newPassword || /[\r\n]/.test(newPassword))
+        return failure(400, "新密码格式无效");
+      if (currentPassword === newPassword) return failure(400, "新密码不能与当前密码相同");
+      // 演示只模拟会话失效，不存储输入的密码。
+      sessions.clear();
+      if (example) exampleExpiry(0);
+      return Response.json({ ok: true }, example ? {} : {
+        headers: { "Set-Cookie": "pagehub_demo=; Path=/admin/api; HttpOnly; SameSite=Strict; Max-Age=0" },
+      });
+    }
     if (get && url === "/_pagehub/api/health") return Response.json({ state: "healthy" });
     if (get && url === "/_pagehub/social/health") return Response.json({ ok: true });
     if (url === "/admin/api/session/logout" && method === "POST") {

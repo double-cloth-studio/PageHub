@@ -5,7 +5,7 @@ import { loadModule } from "./load-module.mjs";
 const { request, ApiError, refreshStatuses, waitForJob } =
   await loadModule("../src/api/client.ts");
 
-test("会话与 Token 使用不同请求头，错误保留状态与限流等待时间", async (t) => {
+test("管理请求只发送 CSRF 请求头，错误保留状态与限流等待时间", async (t) => {
   const sent = [];
   t.mock.method(globalThis, "fetch", async (path, init) => {
     sent.push(init);
@@ -13,16 +13,14 @@ test("会话与 Token 使用不同请求头，错误保留状态与限流等待�
       status: 429, headers: { "Retry-After": "15" },
     });
   });
-  for (const token of ["session:csrf", "secret", ""]) {
+  for (const token of ["csrf", ""]) {
     await assert.rejects(request("/example", token, "POST", undefined, { id: 1 }),
       (e) => e instanceof ApiError && e.status === 429 &&
         e.retryAfter === 15 && e.message === "暂不可用");
   }
   assert.deepEqual(sent[0].headers, { "X-CSRF-Token": "csrf", "Content-Type": "application/json" });
-  assert.equal(sent[1].headers.Authorization, "Bearer secret");
-  assert.equal(sent[1].headers["X-CSRF-Token"], undefined);
-  assert.equal(sent[2].headers.Authorization, undefined);
-  assert.equal(sent[2].body, '{"id":1}');
+  assert.deepEqual(sent[1].headers, { "Content-Type": "application/json" });
+  assert.equal(sent[1].body, '{"id":1}');
 });
 
 test("状态探测并发上限为四，单个服务失败不会阻塞其余服务", async (t) => {
@@ -57,7 +55,7 @@ test("退出会话后，旧队列即使收到响应也不能回写或启动下�
   const entries = Array.from({ length: 20 }, (_, i) => ({ id: String(i), state: "unknown" }));
   const controller = new AbortController();
   const fetch = t.mock.method(globalThis, "fetch", async (path) => Response.json({ id: path.split("/").at(-2), state: "healthy" }));
-  const pending = refreshStatuses(entries, "session:csrf", controller.signal);
+  const pending = refreshStatuses(entries, "csrf", controller.signal);
   controller.abort();
   await pending;
   assert.equal(fetch.mock.callCount(), 4);
@@ -84,7 +82,7 @@ test("会话失效立即取消其他探测，禁止旧状态回写", async (t) =
     await new Promise((resolve) => setImmediate(resolve));
     return Response.json({ id: path.split("/").at(-2), state: "healthy" });
   });
-  await assert.rejects(refreshStatuses(apps, "session:csrf", new AbortController().signal), { status: 401 });
+  await assert.rejects(refreshStatuses(apps, "csrf", new AbortController().signal), { status: 401 });
   await new Promise((resolve) => setImmediate(resolve));
   assert.equal(fetch.mock.callCount(), 4);
   assert.ok(apps.every((app) => app.state === "unknown"));

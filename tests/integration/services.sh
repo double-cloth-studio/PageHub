@@ -11,7 +11,6 @@ export PAGEHUB_ROOT=/run/pagehub-test PAGEHUB_ADMIN_PORT=18091 PAGEHUB_GATEWAY_P
 export PAGEHUB_PUBLIC_ORIGIN="http://127.0.0.1:$PAGEHUB_GATEWAY_PORT"
 export NO_PROXY=127.0.0.1,localhost no_proxy=127.0.0.1,localhost
 mkdir -p /run/{pagehub,pagehub-public,pagehub-social} "$PAGEHUB_ROOT"/{current/bin,secrets,state/social}
-printf 'test-only\n' > "$PAGEHUB_ROOT/secrets/admin.token"
 for name in runner manager social; do
   install -m 0700 "$1/$name" "$PAGEHUB_ROOT/current/bin/pagehub-$name"
 done
@@ -35,7 +34,7 @@ curl -fsS --unix-socket "$public_socket" http://localhost/_pagehub/api/apps | gr
 [[ "$(curl -sS --unix-socket "$public_socket" -o /dev/null -w '%{http_code}' http://localhost/admin/api/apps)" == 404 ]]
 gateway_socket=/run/pagehub-public/admin.sock
 [[ "$(curl -sS --unix-socket "$gateway_socket" -H 'Authorization: Bearer test-only' -o /dev/null -w '%{http_code}' "$PAGEHUB_PUBLIC_ORIGIN/admin/api/apps")" == 401 ]]
-curl -fsS --unix-socket "$gateway_socket" -H "Origin: $PAGEHUB_PUBLIC_ORIGIN" -X POST "$PAGEHUB_PUBLIC_ORIGIN/admin/api/session/restore" | grep -q '"allowToken":false'
+curl -fsS --unix-socket "$gateway_socket" -H "Origin: $PAGEHUB_PUBLIC_ORIGIN" -X POST "$PAGEHUB_PUBLIC_ORIGIN/admin/api/session/restore" | grep -q '"csrf":""'
 # 无 Caddy 时，通过 Manager 的同源代理访问公开接口，Social 使用独立的公开 Origin。
 PAGEHUB_GATEWAY_PORT="$PAGEHUB_ADMIN_PORT" python3 tests/integration/ui_verify.py
 kill "$social"
