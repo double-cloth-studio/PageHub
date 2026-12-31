@@ -25,7 +25,7 @@ Windows 可运行前端和跨平台 Go 用例。文件锁、进程组、运维�
 
 示例和正式门户共用 Vue 组件。Vite 的 `example` 模式使用相对资源路径和独立输出目录，禁用后端代理。管理、公开目录和弹幕请求由 [模拟接口](../frontend/dev/demo-api.ts) 在当前标签页中处理。关闭标签页或刷新就会清空修改。无需输入真实凭据，也不会执行服务器操作。项目链接在新标签页中使用 `?project=应用ID` 展示各自的访问路径和路由方式。
 
-本仓库的[示例工作流](../.github/workflows/pages.yml)在推送到 `main` 或从 `main` 手动触发时运行。工作流只检出根目录的 `package.json`、`frontend/` 和配置迁移测试所需的 `config/settings.example.json`。前端测试依赖的仓库文件须同时列入工作流的 `sparse-checkout` 和[源码包清单](../scripts/lib/release.sh)。通过测试与构建后仅上传 `dist/example/`。在自己的仓库中启用时，将 **Settings → Pages → Build and deployment → Source** 设为 **GitHub Actions**，发布地址见工作流的部署结果。无需提交构建产物。
+本仓库的[示例工作流](../.github/workflows/pages.yml)在推送到 `main` 或从 `main` 手动触发时运行。工作流只检出根目录的 `package.json`、`frontend/` 和配置迁移测试所需的 `config/settings.example.json`。通过测试与构建后仅上传 `dist/example/`。在自己的仓库中启用时，将 **Settings → Pages → Build and deployment → Source** 设为 **GitHub Actions**，发布地址见工作流的部署结果。无需提交构建产物。
 
 ## 前端
 
@@ -40,5 +40,5 @@ npm --prefix frontend run dev:ui -- --port 15174 --strictPort
 ## 后端
 
 - `backend/cmd/manager` 需要现有前端产物、登记、凭据和运行时 Socket 目录，单独启动不会创建部署环境。`backend/cmd/runner` 同时提供 CLI 和本机执行服务。`backend/cmd/social` 提供持久化弹幕和一致性快照。
-- 修改接口请同步 [API 文档](API.md)、`frontend/src/models`、`frontend/src/api` 与 `frontend/dev/demo-api.ts`，涉及 HTTP 或 SSE 时核对 `frontend/dev/ui-fixtures.ts`。应用准入以 [APP_SPEC.md](APP_SPEC.md) 和 [UNIFIED_DEPLOYMENT.md](UNIFIED_DEPLOYMENT.md) 为准。
+- [API](API.md) 对应 `frontend/src/models` 和 `frontend/src/api`。静态示例与 `dev:ui` 共用 [模拟接口](../frontend/dev/demo-api.ts)，[开发中间件](../frontend/dev/ui-fixtures.ts) 处理 HTTP 和 SSE。应用包与 Git 托管分别使用[应用清单](APP_SPEC.md)和[主机配置](UNIFIED_DEPLOYMENT.md)。
 - 测试入口、基准命令和验收标准见[测试指南](TESTING.md)。[容器集成测试](TESTING.md#容器集成)使用空白、独立的 Linux Docker Engine。

@@ -103,4 +103,4 @@ sudo pagehub cert stage import /root/fullchain.pem /root/private.key
 - `sudo pagehub cert renew` 仅在 Caddy 判断已进入续期窗口时可用。管理页使用同一条件，需输入 `self` 和管理密码。续期由原实例执行，复核实际证书已更新。正常运行无需定时调用。CA 限流时请遵守 [Retry-After 与官方限额](https://letsencrypt.org/docs/rate-limits/)，不要清空存储或不断重启。
 - `sudo pagehub cert logs` 显示最近 20 条脱敏事件。若签发失败，核对系统时间、网络、解析、CAA、DNS 权限与 TXT 传播。Caddy 按策略重试，续期失败时保留原证书，失效后不能继续保证信任。修复后再次执行检查。策略损坏时先备份现场，切换 `local`，重新执行 `cert setup` 或 `cert import`，再切回原模式。
 - 同域名切换先在直连端选择 DNS-01 或导入证书，再按[预切换](DEPLOYMENT.md#同机热切换)操作。保持相同域名和外部端口。直连与透传复用同一进程和存储，独占穿透时只绑定回环，预切直连将开启公共监听。frpc 托管证书不会被取出或复制到 Caddy。
-- 升级保留旧策略。旧版直连仍运行时，旧进程的管理接口关闭，状态可查，新的热加载和手动续期等到下一次正常开机或维护窗口内执行 `sudo systemctl restart pagehub-server` 后生效。该操作会中断入口连接。回滚到不支持新策略的版本前先恢复兼容入口并核对隧道目标。跨机恢复见[迁移说明](RESTORE.md#空白主机整机恢复)。
+- 入口进程的管理接口关闭时仍可查看状态。若需热加载或手动续期，在维护窗口执行 `sudo systemctl restart pagehub-server`，重启会中断入口连接。回滚前确认目标版本支持当前证书策略，必要时先恢复兼容入口并核对隧道目标。跨机恢复见[迁移说明](RESTORE.md#空白主机整机恢复)。

@@ -41,4 +41,4 @@ curl -fsS --max-time 5 http://127.0.0.1:8091/_pagehub/api/health
 
 **导入失败。** 查看安装目录下的 `state/failures/` 与原命令错误，核对 `config/apps.yaml` 中当前和回滚版本的引用及卷状态。失败候选可能保留在 `apps/<id>/releases/<摘要>/`。保留证据，在确认候选确未使用并有备份后再处理。若报告旧路由恢复失败，请先确认登记正确，再执行 `sudo pagehub gateway reload`。
 
-**平台切换失败。** 比较 `current` 实际指向、`state/previous-release` 和 `backups/platform-*`。自动恢复已成功时无需再次回滚。仍不可用时保留失败现场，核对旧版本镜像、服务单元和配置，按[平台升级与回滚](DEPLOYMENT.md#升级与回滚)恢复。涉及应用数据时先核对[备份与恢复流程](BACKUP_AND_RECOVERY.md)。
+**平台切换失败。** 比较 `current` 实际指向、`state/previous-release` 和 `backups/platform-*`。自动恢复已成功时无需再次回滚。仍不可用时保留失败现场，核对回滚目标的镜像、服务单元和配置，按[平台升级与回滚](DEPLOYMENT.md#升级与回滚)恢复。涉及应用数据时先核对[备份与恢复流程](BACKUP_AND_RECOVERY.md)。

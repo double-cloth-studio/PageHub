@@ -37,7 +37,9 @@ ssh -L 8091:127.0.0.1:8091 user@server
 
 ## 升级与回滚
 
-升级后请核对网关、Manager、Runner 和门户均使用新版本，首页「项目管理」可见。已有管理员密码可继续使用。新版不再创建或接受旧管理 Token，原有 `secrets/admin.token` 文件不会被自动删除。此前只用 Token 的站点需要在主机上运行 `sudo pagehub admin set-password` 设置密码。旧环境文件中的 `PAGEHUB_ADMIN_ACCESS=local` 不参与路由控制，不能用来关闭网关登录。仅限本机管理时请在外层代理限制 `/admin` 和全部子路径。升级前请核对[同源应用的信任范围](SECURITY.md#入口隔离)。
+升级前核对[同源应用的信任范围](SECURITY.md#入口隔离)和[托管配置要求](UNIFIED_DEPLOYMENT.md#已有部署的配置核对)。升级后确认网关、门户和三个后端服务的版本一致，验证登录、目录和弹幕。
+
+管理端使用密码登录。未设置密码时执行 `sudo pagehub admin set-password`。管理 Token 无法登录，主机上留存的 `secrets/admin.token` 仍需按敏感文件保管。`PAGEHUB_ADMIN_ACCESS=local` 不控制网关路由。仅限本机管理时，请在外层代理限制 `/admin` 和全部子路径。
 
 声明式部署使用 `sudo pagehub update self`。如已取得审核通过的完整发布目录，可直接运行以下命令。先保留平台与应用的独立备份，在维护窗口执行。
 

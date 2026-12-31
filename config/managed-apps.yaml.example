@@ -6,7 +6,7 @@ apps:
   - id: board
     name: 团队看板
     description: 查看团队工作进度。
-    icon_path: /assets/avatar.webp
+    icon_path: /assets/default-avatar.webp
     enabled: false
     path: /board/
     source:
