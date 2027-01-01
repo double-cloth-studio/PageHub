@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { onMounted, onUnmounted, ref, watch } from "vue";
+import { createStepClock } from "./clock";
 import type { HeartProgress } from "./effects";
 import { automaticSpeed, SnakeEngine, type Direction } from "./engine";
 import { createSnakeRenderer } from "./renderer";
@@ -17,10 +18,8 @@ let observer: ResizeObserver;
 let resizeFrame = 0;
 let boardWidth = 0;
 let boardHeight = 0;
-let timer = 0;
-let interval = 0;
-let due = 0;
-let remaining = 1;
+const clock = createStepClock();
+let frame = 0;
 let swipe: Touch | undefined;
 const coarsePointer = matchMedia("(pointer: coarse)");
 
@@ -75,16 +74,14 @@ function resize() {
   syncClock();
 }
 
-// 按下一格的截止时间调度，绘制特效或切换页面样式不会重启移动计时。
-function schedule() {
-  // 新局先展示完整的占用格，再走第一步。接管和普通移动仍沿用原截止时间。
-  if (renderer) due = Math.max(due, renderer.readyAt);
-  timer = window.setTimeout(step, Math.max(0, due - performance.now()));
+// 移步和特效共用浏览器的帧时间。窗口失焦但仍可见时不依赖定时器唤醒。
+function animate(now: number) {
+  frame = 0;
+  if (clock.tick(now, renderer?.readyAt)) step(now);
+  const animating = renderer?.drawEffects(now);
+  if (clock.running || animating) frame = requestAnimationFrame(animate);
 }
-function step() {
-  const now = performance.now();
-  due += interval;
-  if (due <= now) due = now + interval;
+function step(now: number) {
   const previousMode = engine.mode;
   const previousScore = engine.score;
   const previousFood = engine.food;
@@ -96,7 +93,6 @@ function step() {
   }
   if (engine.mode !== previousMode || engine.score !== previousScore) report();
   if (!engine.isAutomatic && engine.mode !== "manual") syncClock();
-  else schedule();
   // 先停下手动步进，再单独播放一次撞击。自动重开前的等待步不重复触发。
   if (engine.mode === "dead" && previousMode !== "dead") renderer?.crash(now);
 }
@@ -109,23 +105,18 @@ function syncClock() {
     !document.hidden &&
     (engine.isAutomatic || engine.mode === "manual");
   if (!active || engine.isAutomatic) swipe = undefined;
-  const next = active ? 1000 / (engine.isAutomatic ? automaticSpeed : engine.speed) : 0;
-  if (interval === next) {
-    if (engine?.mode === "dead" && (!props.active || document.hidden)) renderer?.stop();
-    return;
+  const speed = active ? (engine.isAutomatic ? automaticSpeed : engine.speed) : 0;
+  const changed = clock.setSpeed(speed, performance.now());
+  if (clock.running) {
+    if (!frame) frame = requestAnimationFrame(animate);
+  } else if (changed || (frame && (!props.active || document.hidden))) {
+    cancelAnimationFrame(frame);
+    frame = 0;
+    renderer?.stop();
   }
-  const now = performance.now();
-  if (interval) {
-    clearTimeout(timer);
-    remaining = Math.min(1, Math.max(0, (due - now) / interval));
-  }
-  interval = next;
-  if (!interval) return renderer?.stop();
-  due = now + remaining * interval;
-  schedule();
 }
 function interact(x: number, y: number) {
-  if (interval) renderer?.interact(x, y);
+  if (clock.running) renderer?.interact(x, y);
 }
 function startSwipe(event: TouchEvent) {
   if (!engine || engine.isAutomatic) return;
@@ -150,7 +141,7 @@ function moveSwipe(event: TouchEvent) {
   if (event.type === "touchmove") swipe = to;
 }
 function ripple(event: PointerEvent) {
-  if (interval) renderer?.ripple(event);
+  if (clock.running) renderer?.ripple(event);
 }
 function start(direction?: Direction) {
   engine.manual(direction);
@@ -175,7 +166,7 @@ function pause() {
 
 function reset(manual = false) {
   engine.reset(manual ? "manual" : "auto");
-  remaining = 1;
+  clock.reset();
   renderer?.spawn();
   syncClock();
   report();
@@ -216,7 +207,7 @@ onUnmounted(() => {
   observer?.disconnect();
   document.removeEventListener("visibilitychange", syncClock);
   window.removeEventListener("pointermove", ripple);
-  clearTimeout(timer);
+  cancelAnimationFrame(frame);
   renderer?.dispose();
 });
 </script>

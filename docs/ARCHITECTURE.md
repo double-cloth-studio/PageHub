@@ -19,7 +19,7 @@
 | `lifecycle`、`gateway`、`docker` | 生命周期、恢复和备份通过适配器或 Docker CLI 执行。网关校验候选配置，提交路由和公开快照。 |
 | `social` | 公开和管理接口使用不同的 Socket。历史列表、发布开关和分页总数来自同一 SQLite 读事务。写入提交后按顺序广播，响应前释放事务和广播锁。 |
 
-门户的 [SnakeWorld.vue](../frontend/src/features/snake/SnakeWorld.vue) 处理输入、视口与计时。[engine.ts](../frontend/src/features/snake/engine.ts) 负责游戏规则和自动寻路，棋盘尺寸变化时重建搜索缓冲区。[background.ts](../frontend/src/features/snake/background.ts) 负责背景灰度取样、明暗映射和轮播计数，复用游戏步进时钟。[renderer.ts](../frontend/src/features/snake/renderer.ts) 分层绘制棋盘与前景，进食动效和移步只清理上一帧画过的区域。切图期间临时保留旧棋盘快照，不复制前景。
+门户的 [SnakeWorld.vue](../frontend/src/features/snake/SnakeWorld.vue) 处理输入和视口，用同一个动画帧调度移步和特效。[clock.ts](../frontend/src/features/snake/clock.ts) 按帧时间判断下一步是否到期，暂停和调速时保留当前一步的剩余比例。[engine.ts](../frontend/src/features/snake/engine.ts) 负责游戏规则和自动寻路，棋盘尺寸变化时重建搜索缓冲区。[background.ts](../frontend/src/features/snake/background.ts) 负责背景灰度取样、明暗映射和轮播计数，复用游戏步进时钟。[renderer.ts](../frontend/src/features/snake/renderer.ts) 分层绘制棋盘与前景，进食动效和移步只清理上一帧画过的区域。切图期间临时保留旧棋盘快照，不复制前景。
 
 ## 三条主路径
 

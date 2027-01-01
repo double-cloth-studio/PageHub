@@ -26,6 +26,31 @@ export function isMessagePage(value: unknown, admin = false): value is MessagePa
 const historyLimit = 50;
 export const flightLimit = 6;
 
+export interface Flight {
+  line: HTMLSpanElement;
+  motion: Animation;
+  top: number;
+  bottom: number;
+  speed: number;
+}
+
+// 飘屏穿透点击，只测量鼠标所在轨道。若弹幕还在右侧，返回抵达指针前的等待毫秒数。
+export function syncFlightHover(flights: Iterable<Flight>, pointer?: { x: number; y: number }) {
+  let delay: number | undefined;
+  for (const { line, motion, top, bottom, speed } of flights) {
+    let hovered = false;
+    if (pointer && pointer.y >= top && pointer.y < bottom) {
+      const { left, right } = line.getBoundingClientRect();
+      const gap = left - pointer.x;
+      if (gap > 0) delay = Math.max(16, gap * 1000 / speed);
+      else hovered = pointer.x < right;
+    }
+    if (hovered && motion.playState === "running") motion.pause();
+    else if (!hovered && motion.playState === "paused") motion.play();
+  }
+  return delay;
+}
+
 // 从屏幕两端交替向中间选轨。矮屏先缩小行距，放不下时也不叠放两行。
 export function nextFlightTop(
   height: number, lineHeight: number, headerBottom: number, dockTop: number,

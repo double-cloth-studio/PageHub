@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { loadModule } from "./load-module.mjs";
 
-const { isMessage, isMessagePage, mergeHistory, insertMessage, nextFlightTop } = await loadModule("../src/features/social/messages.ts");
+const { isMessage, isMessagePage, mergeHistory, insertMessage, nextFlightTop, syncFlightHover } = await loadModule("../src/features/social/messages.ts");
 
 test("弹幕快照、推送和发送响应使用相同的消息校验，拒绝损坏的分页数据", () => {
   const row = message("a");
@@ -35,6 +35,33 @@ test("桌面和手机同屏最多六条弹幕，上下交替选空轨，离屏�
     const [free] = occupied.splice(2, 1);
     assert.equal(next(), free);
   }
+});
+
+test("鼠标只暂停命中的弹幕，移到另一轨或离开窗口时续播，静止时等弹幕抵达", () => {
+  const flights = [50, 90].map((top) => ({
+    top, bottom: top + 24, speed: 95,
+    line: { getBoundingClientRect: () => ({ left: 300, right: 420 }) },
+    motion: {
+      playState: "running",
+      pause() { this.playState = "paused"; },
+      play() { this.playState = "running"; },
+    },
+  }));
+  const states = () => flights.map(({ motion }) => motion.playState);
+  assert.equal(syncFlightHover(flights, { x: 330, y: 50 }), undefined);
+  assert.deepEqual(states(), ["paused", "running"]);
+  syncFlightHover(flights, { x: 330, y: 96 });
+  assert.deepEqual(states(), ["running", "paused"]);
+  syncFlightHover(flights);
+  assert.deepEqual(states(), ["running", "running"]);
+  const pointer = { x: 205, y: 62 };
+  assert.equal(syncFlightHover(flights, pointer), 1000);
+  assert.deepEqual(states(), ["running", "running"]);
+  flights[0].line.getBoundingClientRect = () => ({ left: 205, right: 325 });
+  assert.equal(syncFlightHover(flights, pointer), undefined);
+  assert.deepEqual(states(), ["paused", "running"]);
+  assert.equal(syncFlightHover(flights, { x: 325, y: 62 }), undefined);
+  assert.deepEqual(states(), ["running", "running"]);
 });
 
 test("不同访客的相同内容按消息 ID 保留，重复推送同一 ID 不复制", () => {

@@ -5,6 +5,7 @@ import { loadModule } from "./load-module.mjs";
 const { SnakeEngine, hamiltonian, automaticSpeed } = await loadModule(
   "../src/features/snake/engine.ts",
 );
+const { createStepClock } = await loadModule("../src/features/snake/clock.ts");
 const {
   crashDuration, crashWave, drawCrash, drawFace, drawHeadPixels, drawPixelHeart, exitDuration,
   exitScale, heartFlight, heartOrigin, impactHead, rippleDuration, rippleOpacity, scaledTile,
@@ -17,6 +18,46 @@ const { limitProjectPan, projectLayout } = await loadModule(
 const { searchProjects } = await loadModule(
   "../src/features/projects/project-search.ts",
 );
+
+test("不同刷新率和掉帧下按截止时间走格，长时间停顿后不连续补步", () => {
+  for (const hz of [15, 30, 60, 120, 144, 240]) {
+    const clock = createStepClock();
+    clock.setSpeed(automaticSpeed, 0);
+    let steps = 0;
+    for (let frame = 0; frame <= hz * 3; frame++) {
+      if (clock.tick(frame * 1000 / hz)) steps++;
+    }
+    assert.equal(steps, 24);
+    assert.equal(clock.tick(8_000), true);
+    assert.equal(clock.tick(8_016), false);
+    assert.equal(clock.tick(8_125), true);
+    assert.equal(clock.tick(8_365), true);
+    assert.equal(clock.tick(8_381), false);
+    assert.equal(clock.tick(8_428), true);
+  }
+});
+
+test("接管不重排步进，调速、暂停和恢复按剩余比例续走，重开等待展开完成", () => {
+  const clock = createStepClock();
+  clock.setSpeed(8, 0);
+  assert.equal(clock.setSpeed(8, 50), false);
+  assert.equal(clock.tick(125), true);
+  clock.setSpeed(10, 175);
+  clock.setSpeed(0, 215);
+  assert.equal(clock.running, false);
+  assert.equal(clock.tick(5000), false);
+  clock.setSpeed(5, 5000);
+  assert.equal(clock.tick(5039), false);
+  assert.equal(clock.tick(5040), true);
+  clock.setSpeed(0, 5200);
+  clock.reset();
+  clock.setSpeed(8, 6000);
+  assert.equal(clock.tick(6124), false);
+  assert.equal(clock.tick(6125, 6580), false);
+  assert.equal(clock.tick(6579, 6580), false);
+  assert.equal(clock.tick(6580, 6580), true);
+  assert.equal(clock.tick(6705), true);
+});
 
 test("每次进食重新计时，累计运行超过 90 秒仍等到第 5 次进食才切图", () => {
   const clock = createSlideClock();

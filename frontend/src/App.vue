@@ -16,7 +16,7 @@ import GameHud from "./features/snake/GameHud.vue";
 import SnakeWorld from "./features/snake/SnakeWorld.vue";
 import ProjectUniverse from "./features/projects/ProjectUniverse.vue";
 import type { ProjectSource } from "./features/projects/project-layout";
-import { flightLimit, nextFlightTop, type Message } from "./features/social/messages";
+import { flightLimit, nextFlightTop, syncFlightHover, type Flight, type Message } from "./features/social/messages";
 import Icon from "./ui/Icon.vue";
 import { assetUrl, defaultPresentation, portalEntries, type Presentation } from "./models/presentation";
 import PasswordField from "./ui/PasswordField.vue";
@@ -505,10 +505,31 @@ function visibility() {
 function pageShown(event: PageTransitionEvent) {
   if (event.persisted) void checkLock();
 }
+
+const activeFlights = new Set<Flight>();
+let flightPointer: { x: number; y: number } | undefined;
+let hoverTimer = 0;
+
+function updateFlightHover() {
+  clearTimeout(hoverTimer);
+  const delay = syncFlightHover(activeFlights, flightPointer);
+  if (delay !== undefined) hoverTimer = window.setTimeout(updateFlightHover, delay);
+}
+function moveFlightPointer(event: PointerEvent) {
+  if (event.pointerType !== "mouse" || !flying.value || mode.value !== "HOME_AUTO" || panel.value) return;
+  flightPointer = { x: event.clientX, y: event.clientY };
+  if (activeFlights.size) updateFlightHover();
+}
+function leaveFlights() {
+  flightPointer = undefined;
+  updateFlightHover();
+}
 function clearFlights() {
-  if (!flights.value?.childElementCount) return;
-  gsap.killTweensOf(flights.value.children);
-  flights.value.replaceChildren();
+  clearTimeout(hoverTimer);
+  flightPointer = undefined;
+  for (const { motion } of activeFlights) motion.cancel();
+  activeFlights.clear();
+  flights.value?.replaceChildren();
 }
 watch([mode, panel, flying], clearFlights);
 
@@ -520,16 +541,17 @@ function fly(message: Message) {
     panel.value ||
     document.hidden ||
     !layer ||
-    layer.childElementCount >= flightLimit ||
+    activeFlights.size >= flightLimit ||
     !hero.value
   )
     return;
   const line = document.createElement("span");
   line.textContent = message.content;
-  const occupied = Array.from(layer.querySelectorAll("span"), (item) => item.offsetTop);
+  const occupied = Array.from(activeFlights, (item) => item.top);
   layer.appendChild(line);
+  const height = line.offsetHeight;
   const y = nextFlightTop(
-    layer.clientHeight, line.offsetHeight,
+    layer.clientHeight, height,
     document.querySelector(".site-header")!.getBoundingClientRect().bottom,
     document.querySelector(".bottom-dock")!.getBoundingClientRect().top,
     hero.value.getBoundingClientRect(), occupied,
@@ -537,16 +559,19 @@ function fly(message: Message) {
   if (y === undefined) return line.remove();
   line.style.top = `${y}px`;
   const width = line.offsetWidth;
-  gsap.fromTo(
-    line,
-    { x: innerWidth },
-    {
-      x: -width,
-      duration: (innerWidth + width) / (desktop.value ? 95 : 68),
-      ease: "none",
-      onComplete: () => line.remove(),
-    },
+  const speed = desktop.value ? 95 : 68;
+  // 匀速平移交给浏览器合成，主线程忙时也无需逐帧改写样式。
+  const motion = line.animate(
+    [{ transform: `translateX(${innerWidth}px)` }, { transform: `translateX(${-width}px)` }],
+    { duration: (innerWidth + width) * 1000 / speed, fill: "both" },
   );
+  const flight = { line, motion, top: y, bottom: y + height, speed };
+  activeFlights.add(flight);
+  motion.onfinish = () => {
+    activeFlights.delete(flight);
+    line.remove();
+  };
+  updateFlightHover();
 }
 function resize() {
   clearFlights();
@@ -556,6 +581,7 @@ onMounted(() => {
   checkDesktop();
   window.addEventListener("keydown", keyboard);
   window.addEventListener("resize", resize);
+  window.addEventListener("blur", leaveFlights);
   window.addEventListener("popstate", popstate);
   document.addEventListener("visibilitychange", visibility);
   if ("BroadcastChannel" in window) {
@@ -585,6 +611,7 @@ onMounted(() => {
 onBeforeUnmount(() => {
   window.removeEventListener("keydown", keyboard);
   window.removeEventListener("resize", resize);
+  window.removeEventListener("blur", leaveFlights);
   window.removeEventListener("popstate", popstate);
   document.removeEventListener("visibilitychange", visibility);
   window.removeEventListener("pageshow", pageShown);
@@ -606,6 +633,9 @@ onBeforeUnmount(() => {
     class="portal-shell"
     :class="{ 'portal-motion': !adminMode, 'game-active': isGame, 'projects-active': inProjects }"
     @click="clickBoard"
+    @pointermove.passive="moveFlightPointer"
+    @pointerleave="leaveFlights"
+    @pointercancel="leaveFlights"
   >
     <!-- 登录时暂停棋盘作为背景。示例进入工作台后保留本局进度。 -->
     <SnakeWorld

@@ -49,7 +49,7 @@ export function createSnakeRenderer(
   let shadowRadiusY = 1;
 
   let lastDraw = 0;
-  let frame = 0;
+  let animating = false;
   const liftedCells = new Set<number>();
   const trail = new Map<number, Cell & { start: number; direct: boolean }>();
   let lastHover = -1;
@@ -67,8 +67,7 @@ export function createSnakeRenderer(
   }
 
   function clearInteractions() {
-    cancelAnimationFrame(frame);
-    frame = 0;
+    animating = false;
     trail.clear();
     lastHover = -1;
     reactions.length = 0;
@@ -126,7 +125,7 @@ export function createSnakeRenderer(
       trail.set(key, { x: x + dx, y: y + dy, start: now + (direct ? 0 : 40), direct });
       if (trail.size > 48) trail.delete(trail.keys().next().value!);
     }
-    requestEffect();
+    animating = true;
   }
 
   const palette = getComputedStyle(host);
@@ -391,8 +390,7 @@ export function createSnakeRenderer(
     if (collision || !opening || now >= opening.spawnAt) drawPieces(now);
     ctx.globalAlpha = 1;
     const crashing = collision && now - collision.start < crashDuration;
-    if (crashing || opening || trail.size || reactions.length || now - foodStart < placementDuration)
-      requestEffect();
+    animating = !!(crashing || opening || trail.size || reactions.length || now - foodStart < placementDuration);
   }
 
   function drawPieces(now: number) {
@@ -405,7 +403,7 @@ export function createSnakeRenderer(
       tail = start;
       headColor = end;
       const mix = gsap.utils.interpolate(tail, headColor);
-      ramp = cells.map((_, i) => mix((1 - i / cells.length) ** 3));
+      ramp = cells.map((_, i) => mix((1 - i / cells.length) ** 2));
     }
     const head = cells[0]!;
     const horizontal = direction === "left" || direction === "right";
@@ -485,14 +483,10 @@ export function createSnakeRenderer(
     }
   }
 
-  function requestEffect() {
-    if (frame) return;
-    frame = requestAnimationFrame(() => {
-      frame = 0;
-      const now = performance.now();
-      if (now - lastDraw < 1000 / 60 - 1) requestEffect();
-      else draw(now);
-    });
+  function drawEffects(now: number) {
+    // 移步已经画过当前帧，特效无需重复清除和绘制前景。
+    if (animating && now - lastDraw >= 1000 / 60 - 1) draw(now);
+    return animating;
   }
   function crash(now: number) {
     clearEffects();
@@ -608,6 +602,7 @@ export function createSnakeRenderer(
     interact,
     ripple,
     draw,
+    drawEffects,
     crash,
     spawn,
     get readyAt() { return opening?.readyAt ?? 0; },
